@@ -3,7 +3,7 @@
   "name": "Review PRs when I am requested",
   "category": "GitHub",
   "categoryIcon": "githubTemplate.png",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Fires when a pull request newly requests your review (directly or via one of your teams). PRs already awaiting your review when the trigger starts do not fire.",
   "login": {
     "command": [
@@ -56,6 +56,9 @@
       "Bash(git show *)"
     ],
     "permissionMode": "default",
-    "autoRun": false
+    "autoRun": false,
+    "env": {
+      "GH_CONFIG_DIR": "~/Library/Application Support/Redcar/accounts/github"
+    }
   }
 }
