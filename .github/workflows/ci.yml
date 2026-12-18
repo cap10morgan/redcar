@@ -16,3 +16,5 @@ jobs:
       - run: swift --version
       - run: swift build
       - run: swift test
+      - name: Plugin trigger tests
+        run: Tests/plugins/run.sh

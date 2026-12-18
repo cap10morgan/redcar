@@ -1,0 +1,72 @@
+{
+  "id": "github-issue-in-progress",
+  "name": "Issue is assigned to me and moved to 'In Progress'",
+  "category": "GitHub",
+  "categoryIcon": "githubTemplate.png",
+  "version": "0.1.0",
+  "description": "Fires when an open GitHub issue assigned to you has its GitHub Projects Status set to In Progress, and starts a session that implements it. Issues already in progress when the trigger starts do not fire. Needs the read:project scope (gh auth refresh -s read:project).",
+  "config": [
+    {
+      "key": "repo_path",
+      "label": "Local checkout to work in",
+      "type": "path",
+      "required": true
+    },
+    {
+      "key": "status",
+      "label": "Project status to watch",
+      "type": "string",
+      "required": false,
+      "default": "In Progress"
+    },
+    {
+      "key": "project",
+      "label": "Only this project board (optional)",
+      "type": "string",
+      "required": false,
+      "default": ""
+    },
+    {
+      "key": "extra_query",
+      "label": "Extra search qualifiers (e.g. repo:acme/app)",
+      "type": "string",
+      "required": false,
+      "default": ""
+    },
+    {
+      "key": "token",
+      "label": "GitHub token (leave empty to use gh's login)",
+      "type": "secret",
+      "required": false,
+      "shared": true
+    }
+  ],
+  "trigger": {
+    "command": [
+      "./trigger.sh"
+    ],
+    "mode": "poll",
+    "intervalSeconds": 120
+  },
+  "action": {
+    "prompt": "Implement GitHub issue {{event.data.repo}}#{{event.data.number}}: \"{{event.data.issueTitle}}\"\n{{event.url}}\n\nRead it with `gh issue view {{event.data.number}} --repo {{event.data.repo}} --comments`. Then:\n1. Create a branch named after the issue, e.g. `{{event.data.number}}-short-description`.\n2. Implement the change, following this repository's conventions and CLAUDE.md.\n3. Add or update tests, and run them.\n4. Commit with a message that references #{{event.data.number}}.\n\nDo not push, open a pull request, or comment on the issue. Finish with a short summary of what you changed and anything left open.",
+    "workingDirectory": "{{config.repo_path}}",
+    "allowedTools": [
+      "Bash(gh issue view *)",
+      "Read",
+      "Grep",
+      "Glob",
+      "Edit",
+      "Write",
+      "Bash(git status)",
+      "Bash(git diff *)",
+      "Bash(git log *)",
+      "Bash(git switch -c *)",
+      "Bash(git checkout -b *)",
+      "Bash(git add *)",
+      "Bash(git commit *)"
+    ],
+    "permissionMode": "acceptEdits",
+    "autoRun": false
+  }
+}
