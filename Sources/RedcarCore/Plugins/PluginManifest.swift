@@ -14,10 +14,13 @@ public struct PluginManifest: Codable, Equatable, Sendable {
     public var version: String
     public var description: String?
     public var author: String?
-    /// SF Symbol name shown in the plugin list.
+    /// An SF Symbol name, or an image file in the plugin folder (`icon.png`, `icon.pdf`).
     public var icon: String?
     /// The tool the trigger mainly works with ("Jira", "GitHub"). Triggers are grouped by it.
     public var category: String?
+    /// The tool's logo: an image file in the plugin folder, shown beside the category name.
+    /// Shipping it in the plugin keeps service-specific assets out of the app.
+    public var categoryIcon: String?
     public var config: [ConfigField]
     public var trigger: Trigger
     public var action: Action
@@ -31,6 +34,7 @@ public struct PluginManifest: Codable, Equatable, Sendable {
         author: String? = nil,
         icon: String? = nil,
         category: String? = nil,
+        categoryIcon: String? = nil,
         config: [ConfigField] = [],
         trigger: Trigger,
         action: Action
@@ -43,13 +47,14 @@ public struct PluginManifest: Codable, Equatable, Sendable {
         self.author = author
         self.icon = icon
         self.category = category
+        self.categoryIcon = categoryIcon
         self.config = config
         self.trigger = trigger
         self.action = action
     }
 
     enum CodingKeys: String, CodingKey {
-        case schemaVersion, id, name, version, description, author, icon, category, config, trigger, action
+        case schemaVersion, id, name, version, description, author, icon, category, categoryIcon, config, trigger, action
     }
 
     public init(from decoder: Decoder) throws {
@@ -62,6 +67,7 @@ public struct PluginManifest: Codable, Equatable, Sendable {
         author = try c.decodeIfPresent(String.self, forKey: .author)
         icon = try c.decodeIfPresent(String.self, forKey: .icon)
         category = try c.decodeIfPresent(String.self, forKey: .category)
+        categoryIcon = try c.decodeIfPresent(String.self, forKey: .categoryIcon)
         config = try c.decodeIfPresent([ConfigField].self, forKey: .config) ?? []
         trigger = try c.decode(Trigger.self, forKey: .trigger)
         action = try c.decode(Action.self, forKey: .action)

@@ -27,8 +27,12 @@ struct TriggersView: View {
                                     PluginRow(plugin: plugin).tag(plugin.id)
                                 }
                             } label: {
-                                Text(category.name).font(.headline)
-                                    .badge(category.plugins.count)
+                                Label {
+                                    Text(category.name).font(.headline)
+                                } icon: {
+                                    PluginImage(file: category.icon, symbol: "folder")
+                                }
+                                .badge(category.plugins.count)
                             }
                         }
                     }
@@ -76,7 +80,7 @@ private struct PluginRow: View {
                     .lineLimit(1)
             }
         } icon: {
-            Image(systemName: plugin.manifest?.icon ?? "puzzlepiece.extension")
+            PluginImage(file: plugin.iconFile, symbol: plugin.manifest?.icon ?? "puzzlepiece.extension")
         }
     }
 }
@@ -213,5 +217,19 @@ private struct ConfigFieldEditor: View {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         if panel.runModal() == .OK, let url = panel.url { value = url.path }
+    }
+}
+
+/// An image file from a plugin folder (logos keep their own colors), else an SF Symbol.
+private struct PluginImage: View {
+    let file: URL?
+    let symbol: String
+
+    var body: some View {
+        if let file, let image = NSImage(contentsOf: file) {
+            Image(nsImage: image).resizable().scaledToFit().frame(width: 16, height: 16)
+        } else {
+            Image(systemName: symbol)
+        }
     }
 }

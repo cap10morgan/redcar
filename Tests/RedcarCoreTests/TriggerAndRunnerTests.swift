@@ -200,7 +200,9 @@ final class PluginRegistryTests: XCTestCase {
         for (id, category) in [("b", "jira"), ("a", "GitHub"), ("c", nil), ("d", "Jira")] {
             let dir = paths.plugins.appendingPathComponent(id)
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let cat = category.map { "\"category\":\"\($0)\"," } ?? ""
+            try Data().write(to: dir.appendingPathComponent("logo.png"))
+            let logo = id == "d" ? "\"categoryIcon\":\"logo.png\"," : id == "a" ? "\"categoryIcon\":\"../d/logo.png\"," : ""
+            let cat = logo + (category.map { "\"category\":\"\($0)\"," } ?? "")
             try """
             {"id":"\(id)","name":"\(id.uppercased())",\(cat)"trigger":{"command":["/bin/sh","-c","true"]},
              "action":{"prompt":"p","workingDirectory":"/tmp"}}
@@ -211,5 +213,7 @@ final class PluginRegistryTests: XCTestCase {
         defer { registry.stop() }
         XCTAssertEqual(registry.categories.map(\.name), ["GitHub", "Jira", "jira", "Other"])
         XCTAssertEqual(registry.categories.first?.plugins.map(\.id), ["a"])
+        XCTAssertNil(registry.categories[0].icon, "icons outside the plugin folder are ignored")
+        XCTAssertEqual(registry.categories[1].icon?.lastPathComponent, "logo.png")
     }
 }

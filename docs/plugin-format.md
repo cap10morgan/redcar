@@ -35,6 +35,7 @@ error in the Triggers screen instead of crashing anything.
   "author": "you",
   "icon": "eye",
   "category": "GitHub",
+  "categoryIcon": "github.pdf",
 
   "config": [
     { "key": "repo_path", "label": "Local checkout", "type": "path",   "required": true },
@@ -70,8 +71,9 @@ error in the Triggers screen instead of crashing anything.
 | `id` | yes | Lowercase letters, digits, dashes. Should match the folder name. |
 | `name` | yes | Shown in the app. |
 | `version`, `description`, `author` | no | Shown in the app. |
-| `icon` | no | An SF Symbol name. |
+| `icon` | no | An SF Symbol name, or an image file in the plugin folder (`icon.png`). |
 | `category` | no | The tool the trigger mainly works with, e.g. `"Jira"` or `"GitHub"`. The Triggers screen groups by it (collapsed by default); missing means "Other". |
+| `categoryIcon` | no | The tool's logo, an image file in the plugin folder (PDF or PNG work best; SVG works where macOS can read it). Shown beside the category name. |
 | `config[]` | no | Settings the user fills in. See below. |
 | `trigger` | yes | How events are produced. See below. |
 | `action` | yes | What Claude Code is asked to do. See below. |

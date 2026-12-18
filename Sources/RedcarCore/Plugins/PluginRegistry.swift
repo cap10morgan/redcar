@@ -22,6 +22,19 @@ public final class LoadedPlugin: Identifiable {
 
     public var id: String { manifest?.id ?? folderName }
     public var displayName: String { manifest?.name ?? folderName }
+    /// `icon` as an image file inside the plugin folder, or nil when it's an SF Symbol name.
+    public var iconFile: URL? { file(named: manifest?.icon) }
+    public var categoryIconFile: URL? { file(named: manifest?.categoryIcon) }
+
+    /// Only files that exist and stay inside the plugin folder.
+    func file(named name: String?) -> URL? {
+        guard let name, !name.isEmpty else { return nil }
+        let url = directory.appendingPathComponent(name).standardizedFileURL
+        guard url.path.hasPrefix(directory.standardizedFileURL.path + "/"),
+              FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return url
+    }
+
     public var category: String {
         let c = manifest?.category?.trimmingCharacters(in: .whitespaces) ?? ""
         return c.isEmpty ? PluginRegistry.otherCategory : c
@@ -80,9 +93,13 @@ public final class PluginRegistry {
     static let otherCategory = "Other"
 
     /// Plugins grouped by category, categories by name with "Other" last.
-    public var categories: [(name: String, plugins: [LoadedPlugin])] {
+    public var categories: [(name: String, icon: URL?, plugins: [LoadedPlugin])] {
         Dictionary(grouping: plugins, by: \.category)
-            .map { (name: $0.key, plugins: $0.value.sorted { $0.displayName < $1.displayName }) }
+            .map { name, members in
+                let sorted = members.sorted { $0.displayName < $1.displayName }
+                // Any member's logo will do; they all name the same tool.
+                return (name: name, icon: sorted.lazy.compactMap(\.categoryIconFile).first, plugins: sorted)
+            }
             .sorted { a, b in
                 if (a.name == Self.otherCategory) != (b.name == Self.otherCategory) { return b.name == Self.otherCategory }
                 return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
