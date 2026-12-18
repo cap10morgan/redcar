@@ -92,7 +92,7 @@ The trigger:
 user to copy and paste.** Never ask the user to create an API token and paste it
 into a settings field when a browser sign-in exists.
 
-- Declare `"login": {"command": ["./login.sh"], "check": ["./check-login.sh"]}`.
+- Declare `"login": {"command": ["./login.sh"], "check": ["./check-login.sh"], "logout": ["./logout.sh"]}`.
   Redcar shows a single "Log in" button for the category and runs `login.sh`
   without a terminal (stdin closed), streaming its stdout to the user.
 - `login.sh` opens the browser itself (`open <url>`) on the exact page where the
@@ -101,6 +101,12 @@ into a settings field when a browser sign-in exists.
   line. Request every scope the trigger needs in the same sign-in.
 - `check-login.sh` exits 0 and prints "Signed in as <who>", or exits 1 with one
   short line saying why not (not installed, signed out, missing a scope).
+- Add `"logout": ["./logout.sh"]` to `login`. `logout.sh` removes only what
+  `login.sh` stored (Keychain item, Redcar's own CLI config), never the user's
+  own logins, and keeps non-secret settings such as site and email.
+- If the sign-in discovers settings (a site, an email, an org), write them as a
+  JSON object of strings to `$REDCAR_LOGIN_CONFIG` from both `login.sh` and
+  `check-login.sh`, so Redcar fills in the matching empty settings.
 - Prefer a browser (OAuth) sign-in that works without a terminal, such as
   GitHub's device flow done with curl (see the GitHub triggers' `login.sh`).
   Interactive CLIs that need a TTY don't work: Redcar runs `login.sh` in the
