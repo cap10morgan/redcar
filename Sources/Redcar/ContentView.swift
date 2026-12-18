@@ -1,28 +1,28 @@
 import SwiftUI
 
 enum SidebarItem: String, CaseIterable, Identifiable {
-    case plugins
-    case runs
+    case triggers
+    case sessions
 
     var id: Self { self }
 
     var title: String {
         switch self {
-        case .plugins: "Plugins"
-        case .runs: "Runs"
+        case .triggers: "Triggers"
+        case .sessions: "Sessions"
         }
     }
 
     var systemImage: String {
         switch self {
-        case .plugins: "puzzlepiece.extension"
-        case .runs: "play.circle"
+        case .triggers: "bolt"
+        case .sessions: "play.circle"
         }
     }
 }
 
 struct ContentView: View {
-    @State private var selection: SidebarItem? = .plugins
+    @State private var selection: SidebarItem? = .triggers
     @State private var showingCreatePlugin = false
 
     var body: some View {
@@ -33,10 +33,10 @@ struct ContentView: View {
             .navigationSplitViewColumnWidth(min: 180, ideal: 200)
         } detail: {
             switch selection {
-            case .plugins, nil:
-                PluginsView()
-            case .runs:
-                RunsView()
+            case .triggers, nil:
+                TriggersView()
+            case .sessions:
+                SessionsView()
             }
         }
         .toolbar {

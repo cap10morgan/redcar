@@ -1,7 +1,7 @@
 # Redcar
 
 A native macOS SwiftUI app that turns events (Jira, GitHub, and more via plugins) into
-Claude Code runs.
+Claude Code sessions.
 
 ## Rules
 

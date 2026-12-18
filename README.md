@@ -13,7 +13,7 @@ Triggers and actions come from plugins. Plugins live in
 `~/Library/Application Support/Redcar/plugins` and load while the app is running.
 
 > **Status: early skeleton.** The app opens a window with placeholder screens. Plugins,
-> triggers and Claude Code runs are not built yet.
+> triggers and Claude Code sessions are not built yet.
 
 ## Requirements
 
@@ -36,7 +36,7 @@ You can also open `Package.swift` in Xcode and run the `Redcar` scheme.
 | Path | What it is |
 | --- | --- |
 | `Sources/Redcar` | The SwiftUI app. Views only. |
-| `Sources/RedcarCore` | Plugins, triggers and Claude Code runs. Pure Foundation, no SwiftUI. |
+| `Sources/RedcarCore` | Plugins, triggers and Claude Code sessions. Pure Foundation, no SwiftUI. |
 | `Tests/RedcarCoreTests` | Tests for `RedcarCore`. |
 
 ## Contributing

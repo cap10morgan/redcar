@@ -2,12 +2,12 @@ import RedcarCore
 import SwiftUI
 
 /// Placeholder until the plugin registry exists.
-struct PluginsView: View {
+struct TriggersView: View {
     var body: some View {
         ContentUnavailableView {
-            Label("No plugins yet", systemImage: "puzzlepiece.extension")
+            Label("No triggers yet", systemImage: "bolt")
         } description: {
-            Text("Plugins connect triggers, like a Jira ticket moving to In Progress, to Claude Code actions.")
+            Text("Triggers come from plugins and start Claude Code when something happens, like a Jira ticket moving to In Progress.")
         } actions: {
             Button("Open plugins folder") {
                 let folder = RedcarPaths.plugins
@@ -15,6 +15,6 @@ struct PluginsView: View {
                 NSWorkspace.shared.open(folder)
             }
         }
-        .navigationTitle("Plugins")
+        .navigationTitle("Triggers")
     }
 }
