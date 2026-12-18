@@ -26,9 +26,23 @@ public enum ServiceLogin {
 
     /// Runs `command`, streaming its output (stdout and stderr) to `onLine`. Allows
     /// five minutes to finish signing in in the browser.
-    public static func login(_ ctx: Context, onLine: @escaping @Sendable (String) -> Void) async -> Bool {
-        let (code, _, _) = await run(ctx.login.command, ctx, timeout: 300, onLine: onLine)
-        return code == 0
+    ///
+    /// The command may write a JSON object of string values to `$REDCAR_LOGIN_CONFIG`: settings
+    /// it discovered while signing in (a Jira site, an email). They come back in `discovered`;
+    /// `PluginRegistry.applyDiscovered` saves the ones the plugins declare.
+    public static func login(_ ctx: Context, onLine: @escaping @Sendable (String) -> Void) async -> (ok: Bool, discovered: [String: String]) {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("redcar-login-\(UUID().uuidString)", isDirectory: true)
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { try? fm.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("config.json")
+        var withFile = ctx
+        withFile.environment["REDCAR_LOGIN_CONFIG"] = file.path
+        let (code, _, _) = await run(ctx.login.command, withFile, timeout: 300, onLine: onLine)
+        guard code == 0 else { return (false, [:]) }
+        let discovered = (try? Data(contentsOf: file))
+            .flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
+        return (true, discovered)
     }
 
     static func run(_ command: [String], _ ctx: Context, timeout: TimeInterval,

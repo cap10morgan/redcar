@@ -131,6 +131,26 @@ public final class PluginRegistry {
         return nil
     }
 
+    /// Saves settings a login discovered into every plugin of the category that declares
+    /// them: shared keys once for the category, others per plugin. Undeclared keys and
+    /// secrets are ignored, so a login script can't plant credentials. Restarts the category.
+    public func applyDiscovered(_ values: [String: String], category: String) throws {
+        let members = plugins.filter { $0.category == category }
+        let shared = sharedFields(category: category).filter { $0.type != .secret }
+        if !values.isEmpty, shared.contains(where: { values[$0.key] != nil }) {
+            try configStore.saveShared(values, fields: shared, category: category)
+        }
+        for p in members {
+            guard let m = p.manifest else { continue }
+            let own = m.config.filter { !$0.shared && $0.type != .secret && values[$0.key] != nil }
+            guard !own.isEmpty else { continue }
+            var only = m
+            only.config = own
+            try configStore.save(values, for: only)
+        }
+        restart(category: category)
+    }
+
     /// Restarts a category's triggers, e.g. after signing in.
     public func restart(category: String) {
         for p in plugins where p.category == category { configChanged(p) }

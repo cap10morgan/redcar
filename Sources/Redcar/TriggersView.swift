@@ -105,6 +105,8 @@ private struct TriggerDialog: View {
     let plugin: LoadedPlugin
     let modify: ((LoadedPlugin) throws -> Void)?
     @State private var modifyError: String?
+    /// Bumped when a login fills in settings, so the settings form reloads.
+    @State private var configVersion = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -112,7 +114,7 @@ private struct TriggerDialog: View {
             Divider()
             Form {
                 if let login = engine.registry.login(category: plugin.category) {
-                    AccountSection(category: plugin.category, login: login)
+                    AccountSection(category: plugin.category, login: login) { configVersion += 1 }
                 }
                 if let m = plugin.manifest, !m.config.isEmpty {
                     ConfigSection(
@@ -124,6 +126,7 @@ private struct TriggerDialog: View {
                             engine.registry.configChanged(plugin)
                         }
                     )
+                    .id(configVersion)
                 }
                 statusSection
                 Section("Log") {
@@ -214,6 +217,8 @@ private struct AccountSection: View {
     @Environment(RedcarEngine.self) private var engine
     let category: String
     let login: ServiceLogin.Context
+    /// Called when signing in filled in settings.
+    let onDiscovered: () -> Void
     @State private var status: ServiceLogin.Status?
     @State private var signingIn = false
     @State private var output: [String] = []
@@ -258,10 +263,15 @@ private struct AccountSection: View {
     private func signIn() async {
         signingIn = true
         output = []
-        let ok = await ServiceLogin.login(login) { line in
+        let (ok, discovered) = await ServiceLogin.login(login) { line in
             Task { @MainActor in output.append(line) }
         }
-        status = await ServiceLogin.check(login)
+        if ok, !discovered.isEmpty {
+            try? engine.registry.applyDiscovered(discovered, category: category)
+            onDiscovered()
+        }
+        // Re-read the context: discovered settings change what check sees.
+        status = await ServiceLogin.check(engine.registry.login(category: category) ?? login)
         if ok {
             if case .unknown = status { status = .signedIn("Signed in to \(category)") }
             engine.registry.restart(category: category)

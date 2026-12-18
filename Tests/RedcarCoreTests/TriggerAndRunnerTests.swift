@@ -233,11 +233,13 @@ final class ServiceLoginTests: XCTestCase {
             try ("#!/bin/sh\n" + body).write(to: url, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
         }
-        try script("login.sh", "echo opening browser\ntouch \"$REDCAR_STATE_DIR/ok\"\n")
+        try script("login.sh", "echo opening browser\ntouch \"$REDCAR_STATE_DIR/ok\"\necho '{\"user\":\"cap\",\"repo\":\"r\",\"token\":\"no\",\"junk\":\"x\"}' > \"$REDCAR_LOGIN_CONFIG\"\n")
         try script("check.sh", "if [ -f \"$REDCAR_STATE_DIR/ok\" ]; then echo \"Signed in as $REDCAR_CONFIG_USER\"; else echo nope; exit 1; fi\n")
         try """
         {"id":"gh","name":"GH","category":"GitHub",
-         "config":[{"key":"user","label":"User","default":"wes","shared":true}],
+         "config":[{"key":"user","label":"User","default":"wes","shared":true},
+                   {"key":"repo","label":"Repo"},
+                   {"key":"token","label":"Token","type":"secret","shared":true}],
          "login":{"command":["./login.sh"],"check":["./check.sh"]},
          "trigger":{"command":["/bin/sh","-c","true"]},"action":{"prompt":"p","workingDirectory":"/tmp"}}
         """.write(to: dir.appendingPathComponent("plugin.json"), atomically: true, encoding: .utf8)
@@ -252,11 +254,20 @@ final class ServiceLoginTests: XCTestCase {
         let before = await ServiceLogin.check(ctx)
         XCTAssertEqual(before, .signedOut("nope"))
         let lines = LockedLines()
-        let ok = await ServiceLogin.login(ctx) { lines.append($0) }
-        XCTAssertTrue(ok)
+        let result = await ServiceLogin.login(ctx) { lines.append($0) }
+        XCTAssertTrue(result.ok)
         XCTAssertEqual(lines.all, ["opening browser"])
         let after = await ServiceLogin.check(ctx)
         XCTAssertEqual(after, .signedIn("Signed in as wes"))
+
+        try registry.applyDiscovered(result.discovered, category: "GitHub")
+        let m = try XCTUnwrap(registry.plugin(id: "gh")?.manifest)
+        let values = registry.configStore.resolvedValues(for: m)
+        XCTAssertEqual(values["user"], "cap")
+        XCTAssertEqual(values["repo"], "r")
+        XCTAssertNil(values["token"], "logins can't set secrets")
+        let check2 = await ServiceLogin.check(try XCTUnwrap(registry.login(category: "GitHub")))
+        XCTAssertEqual(check2, .signedIn("Signed in as cap"))
     }
 }
 

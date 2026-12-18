@@ -119,6 +119,10 @@ the category: the first plugin in the category that declares one is used. Each t
 - `command`: exit 0 once signed in (up to 5 minutes). Its output is shown live and
   prominently in the dialog, so print what the user needs to know there ("Your code is
   ABCD-1234 (already copied)"). Never open a Terminal window.
+- Settings the login discovers (a site URL, an email) can be written as a JSON object of
+  strings to the file named by `$REDCAR_LOGIN_CONFIG`. On exit 0 Redcar saves each value
+  whose key a plugin in the category declares (shared keys once for the category, others
+  per plugin) and the dialog shows them. Secret-typed and undeclared keys are ignored.
 - `check`: exit 0 when signed in and print who as the first line ("Signed in as wes"); exit
   non-zero when not, with the reason as the first line. Optional, but without it Redcar can't
   show the status.
