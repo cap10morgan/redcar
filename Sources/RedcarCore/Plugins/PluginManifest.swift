@@ -22,6 +22,9 @@ public struct PluginManifest: Codable, Equatable, Sendable {
     /// Shipping it in the plugin keeps service-specific assets out of the app.
     public var categoryIcon: String?
     public var config: [ConfigField]
+    /// How to sign in to the category's service. Shared by the category: the first plugin
+    /// that declares it wins.
+    public var login: Login?
     public var trigger: Trigger
     public var action: Action
 
@@ -36,6 +39,7 @@ public struct PluginManifest: Codable, Equatable, Sendable {
         category: String? = nil,
         categoryIcon: String? = nil,
         config: [ConfigField] = [],
+        login: Login? = nil,
         trigger: Trigger,
         action: Action
     ) {
@@ -49,12 +53,13 @@ public struct PluginManifest: Codable, Equatable, Sendable {
         self.category = category
         self.categoryIcon = categoryIcon
         self.config = config
+        self.login = login
         self.trigger = trigger
         self.action = action
     }
 
     enum CodingKeys: String, CodingKey {
-        case schemaVersion, id, name, version, description, author, icon, category, categoryIcon, config, trigger, action
+        case schemaVersion, id, name, version, description, author, icon, category, categoryIcon, config, login, trigger, action
     }
 
     public init(from decoder: Decoder) throws {
@@ -69,6 +74,7 @@ public struct PluginManifest: Codable, Equatable, Sendable {
         category = try c.decodeIfPresent(String.self, forKey: .category)
         categoryIcon = try c.decodeIfPresent(String.self, forKey: .categoryIcon)
         config = try c.decodeIfPresent([ConfigField].self, forKey: .config) ?? []
+        login = try c.decodeIfPresent(Login.self, forKey: .login)
         trigger = try c.decode(Trigger.self, forKey: .trigger)
         action = try c.decode(Action.self, forKey: .action)
     }
@@ -125,6 +131,22 @@ public struct PluginManifest: Codable, Equatable, Sendable {
             } else {
                 defaultValue = nil
             }
+        }
+    }
+
+    // MARK: - Login
+
+    /// Signs in with a single button, so users don't copy tokens around. Both commands
+    /// run like a trigger (plugin folder, config env) but non-interactively.
+    public struct Login: Codable, Equatable, Sendable {
+        /// Signs in, usually by opening the browser. Exit 0 means signed in.
+        public var command: [String]
+        /// Exits 0 when signed in; its first stdout line is shown ("Signed in as wes").
+        public var check: [String]?
+
+        public init(command: [String], check: [String]? = nil) {
+            self.command = command
+            self.check = check
         }
     }
 

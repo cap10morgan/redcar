@@ -44,12 +44,8 @@ public final class TriggerSupervisor: @unchecked Sendable {
         self.stateDirectory = stateDirectory
         self.queue = DispatchQueue(label: "redcar.trigger.\(manifest.id)")
         self.seen = SeenEventStore(stateDirectory: stateDirectory)
-        var env = ShellEnvironment.base()
-        env["REDCAR_PLUGIN_ID"] = manifest.id
-        env["REDCAR_PLUGIN_DIR"] = pluginDirectory.path
-        env["REDCAR_STATE_DIR"] = stateDirectory.path
+        var env = Self.environment(manifest: manifest, pluginDirectory: pluginDirectory, stateDirectory: stateDirectory, config: config)
         env["REDCAR_TRIGGER_MODE"] = manifest.trigger.mode.rawValue
-        for (k, v) in config { env["REDCAR_CONFIG_\(k.uppercased())"] = v }
         self.environment = env
     }
 
@@ -89,8 +85,23 @@ public final class TriggerSupervisor: @unchecked Sendable {
 
     // MARK: - Internals (on `queue`)
 
+    /// What every plugin command (trigger, login, check) runs with.
+    static func environment(manifest: PluginManifest, pluginDirectory: URL, stateDirectory: URL, config: [String: String]) -> [String: String] {
+        var env = ShellEnvironment.base()
+        env["REDCAR_PLUGIN_ID"] = manifest.id
+        env["REDCAR_PLUGIN_DIR"] = pluginDirectory.path
+        env["REDCAR_STATE_DIR"] = stateDirectory.path
+        for (k, v) in config { env["REDCAR_CONFIG_\(k.uppercased())"] = v }
+        return env
+    }
+
     func resolveExecutable() -> (URL, [String])? {
-        var argv = manifest.trigger.command
+        Self.resolve(manifest.trigger.command, in: pluginDirectory)
+    }
+
+    static func resolve(_ command: [String], in pluginDirectory: URL) -> (URL, [String])? {
+        var argv = command
+        guard !argv.isEmpty else { return nil }
         let first = argv.removeFirst()
         if first.hasPrefix("./") || first.hasPrefix("../") {
             let url = pluginDirectory.appendingPathComponent(first).standardizedFileURL

@@ -114,6 +114,25 @@ public final class PluginRegistry {
 
     public func saveShared(_ values: [String: String], category: String) throws {
         try configStore.saveShared(values, fields: sharedFields(category: category), category: category)
+        restart(category: category)
+    }
+
+    /// The category's sign-in, from the first of its plugins that declares one.
+    public func login(category: String) -> ServiceLogin.Context? {
+        for p in plugins where p.category == category {
+            guard let m = p.manifest, let login = m.login else { continue }
+            let env = TriggerSupervisor.environment(
+                manifest: m, pluginDirectory: p.directory,
+                stateDirectory: paths.stateDirectory(for: m.id),
+                config: configStore.resolvedValues(for: m)
+            )
+            return ServiceLogin.Context(login: login, pluginDirectory: p.directory, environment: env)
+        }
+        return nil
+    }
+
+    /// Restarts a category's triggers, e.g. after signing in.
+    public func restart(category: String) {
         for p in plugins where p.category == category { configChanged(p) }
     }
 

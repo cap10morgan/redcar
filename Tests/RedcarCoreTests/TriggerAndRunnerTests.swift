@@ -217,3 +217,48 @@ final class PluginRegistryTests: XCTestCase {
         XCTAssertEqual(registry.categories[1].icon?.lastPathComponent, "logo.png")
     }
 }
+
+final class ServiceLoginTests: XCTestCase {
+    @MainActor
+    func testLoginAndCheckRunFromTheCategory() async throws {
+        let paths = RedcarPaths(root: try tempDir())
+        let dir = paths.plugins.appendingPathComponent("gh")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        func script(_ name: String, _ body: String) throws {
+            let url = dir.appendingPathComponent(name)
+            try ("#!/bin/sh\n" + body).write(to: url, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        }
+        try script("login.sh", "echo opening browser\ntouch \"$REDCAR_STATE_DIR/ok\"\n")
+        try script("check.sh", "if [ -f \"$REDCAR_STATE_DIR/ok\" ]; then echo \"Signed in as $REDCAR_CONFIG_USER\"; else echo nope; exit 1; fi\n")
+        try """
+        {"id":"gh","name":"GH","category":"GitHub",
+         "config":[{"key":"user","label":"User","default":"wes","shared":true}],
+         "login":{"command":["./login.sh"],"check":["./check.sh"]},
+         "trigger":{"command":["/bin/sh","-c","true"]},"action":{"prompt":"p","workingDirectory":"/tmp"}}
+        """.write(to: dir.appendingPathComponent("plugin.json"), atomically: true, encoding: .utf8)
+        try FileManager.default.createDirectory(at: paths.stateDirectory(for: "gh"), withIntermediateDirectories: true)
+
+        let registry = PluginRegistry(paths: paths, configStore: ConfigStore(paths: paths, secrets: MemorySecretStore()))
+        registry.reload()
+        defer { registry.stop() }
+        XCTAssertNil(registry.login(category: "Other"))
+        let ctx = try XCTUnwrap(registry.login(category: "GitHub"))
+
+        let before = await ServiceLogin.check(ctx)
+        XCTAssertEqual(before, .signedOut("nope"))
+        let lines = LockedLines()
+        let ok = await ServiceLogin.login(ctx) { lines.append($0) }
+        XCTAssertTrue(ok)
+        XCTAssertEqual(lines.all, ["opening browser"])
+        let after = await ServiceLogin.check(ctx)
+        XCTAssertEqual(after, .signedIn("Signed in as wes"))
+    }
+}
+
+final class LockedLines: @unchecked Sendable {
+    private var lines: [String] = []
+    private let lock = NSLock()
+    func append(_ s: String) { lock.lock(); lines.append(s); lock.unlock() }
+    var all: [String] { lock.lock(); defer { lock.unlock() }; return lines }
+}

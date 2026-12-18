@@ -38,7 +38,8 @@ struct TriggersView: View {
                                     PluginImage(file: category.icon, symbol: "folder")
                                 }
                                 Spacer()
-                                if !engine.registry.sharedFields(category: category.name).isEmpty {
+                                if engine.registry.login(category: category.name) != nil
+                                    || !engine.registry.sharedFields(category: category.name).isEmpty {
                                     Button("\(category.name) settings", systemImage: "gearshape") {
                                         categorySettings = CategoryID(name: category.name)
                                     }
@@ -220,20 +221,86 @@ private struct PluginDetail: View {
     }
 }
 
-/// Sign-in and other settings shared by every trigger in a category.
+/// Sign-in and other settings shared by every trigger in a category. When the plugins
+/// declare a login, signing in is one button; typed settings move under "More settings".
 private struct CategorySettings: View {
     @Environment(RedcarEngine.self) private var engine
     let category: String
+    @State private var status: ServiceLogin.Status?
+    @State private var signingIn = false
+    @State private var output: [String] = []
+    @State private var showMore = false
 
     var body: some View {
+        let fields = engine.registry.sharedFields(category: category)
+        let login = engine.registry.login(category: category)
         Form {
-            ConfigSection(
-                fields: engine.registry.sharedFields(category: category),
-                stored: engine.configStore.storedValues(owner: ConfigStore.categoryOwner(category)),
-                save: { try engine.registry.saveShared($0, category: category) }
-            )
+            if let login {
+                Section("Account") {
+                    HStack {
+                        statusLabel
+                        Spacer()
+                        if signingIn {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Button(isSignedIn ? "Log in again" : "Log in") { Task { await signIn(login) } }
+                                .keyboardShortcut(isSignedIn ? nil : .defaultAction)
+                        }
+                    }
+                    if !output.isEmpty {
+                        Text(output.suffix(8).joined(separator: "\n"))
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
+                }
+                if !fields.isEmpty {
+                    DisclosureGroup("More settings", isExpanded: $showMore) { configSection(fields) }
+                }
+            } else {
+                configSection(fields)
+            }
         }
         .formStyle(.grouped)
+        .task {
+            if let login { status = await ServiceLogin.check(login) }
+        }
+    }
+
+    private func configSection(_ fields: [PluginManifest.ConfigField]) -> some View {
+        ConfigSection(
+            fields: fields,
+            stored: engine.configStore.storedValues(owner: ConfigStore.categoryOwner(category)),
+            save: { try engine.registry.saveShared($0, category: category) }
+        )
+    }
+
+    private var isSignedIn: Bool {
+        if case .signedIn = status { return true }
+        return false
+    }
+
+    @ViewBuilder private var statusLabel: some View {
+        switch status {
+        case .signedIn(let who): Label(who, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+        case .signedOut(let why): Label(why, systemImage: "person.crop.circle.badge.xmark").foregroundStyle(.secondary)
+        case .unknown: Text("Sign in to use \(category) triggers")
+        case nil: Text("Checking…").foregroundStyle(.secondary)
+        }
+    }
+
+    private func signIn(_ login: ServiceLogin.Context) async {
+        signingIn = true
+        output = []
+        let ok = await ServiceLogin.login(login) { line in
+            Task { @MainActor in output.append(line) }
+        }
+        status = await ServiceLogin.check(login)
+        if ok {
+            if case .unknown = status { status = .signedIn("Signed in") }
+            engine.registry.restart(category: category)
+        }
+        signingIn = false
     }
 }
 

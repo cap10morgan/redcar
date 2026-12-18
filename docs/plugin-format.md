@@ -37,6 +37,8 @@ error in the Triggers screen instead of crashing anything.
   "category": "GitHub",
   "categoryIcon": "github.pdf",
 
+  "login": { "command": ["./login.sh"], "check": ["./check-login.sh"] },
+
   "config": [
     { "key": "repo_path", "label": "Local checkout", "type": "path",   "required": true },
     { "key": "token",     "label": "GitHub token",   "type": "secret", "shared": true },
@@ -75,6 +77,7 @@ error in the Triggers screen instead of crashing anything.
 | `category` | no | The tool the trigger mainly works with, e.g. `"Jira"` or `"GitHub"`. The Triggers screen groups by it (collapsed by default); missing means "Other". |
 | `categoryIcon` | no | The tool's logo, an image file in the plugin folder (PDF or PNG work best; SVG works where macOS can read it). Shown beside the category name. Name a one-color logo `…Template.png` (e.g. `githubTemplate.png`) and it is tinted to suit light and dark mode, as with AppKit template images. |
 | `config[]` | no | Settings the user fills in. See below. |
+| `login` | no | One-button sign-in for the category's service. See below. |
 | `trigger` | yes | How events are produced. See below. |
 | `action` | yes | What Claude Code is asked to do. See below. |
 
@@ -92,6 +95,28 @@ error in the Triggers screen instead of crashing anything.
   one GitHub token serves every GitHub trigger. Shared fields are edited from the gear beside
   the category name on the Triggers screen; the rest from the gear on each trigger. Shared
   secrets are Keychain account `category.<Category>.<key>`.
+
+### `login` (one-button sign-in)
+
+```json
+"login": { "command": ["./login.sh"], "check": ["./check-login.sh"] }
+```
+
+Signing in to a service should take as few steps as possible, ideally **no copy and paste**.
+So rather than asking for a token in `config`, a plugin can declare a `login`. It belongs to
+the category: the first plugin in the category that declares one is used. The gear beside
+the category name then shows the account status and one **Log in** button.
+
+- Both commands run like a trigger (plugin folder, `REDCAR_CONFIG_*`, `REDCAR_STATE_DIR`),
+  with stdin closed, so they must not prompt. Open the browser yourself (`open <url>`), and if
+  the service shows a one-time code, put it on the clipboard (`pbcopy`).
+- `command`: exit 0 once signed in (up to 5 minutes). Its output is shown live in the dialog.
+- `check`: exit 0 when signed in and print who as the first line ("Signed in as wes"); exit
+  non-zero when not, with the reason as the first line. Optional, but without it Redcar can't
+  show the status.
+- After a successful login the category's triggers restart.
+- Prefer the vendor's own CLI web login (`gh auth login --web`, Atlassian's `acli`), which
+  keeps credentials in that tool's store so the trigger just calls the CLI.
 
 ## Trigger protocol
 
