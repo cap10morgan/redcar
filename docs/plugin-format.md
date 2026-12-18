@@ -97,8 +97,8 @@ error in the Triggers screen instead of crashing anything.
 - A plugin with a `required` field that has no value doesn't start; the app shows "Needs settings".
 - Keys are letters, digits and `_` (use `snake_case`).
 - `"shared": true` makes a field belong to the plugin's **category** instead of the plugin:
-  one GitHub token serves every GitHub trigger. Shared fields are edited from the gear beside
-  the category name on the Triggers screen; the rest from the gear on each trigger. Shared
+  one GitHub token serves every GitHub trigger. Clicking any trigger opens a dialog with all
+  its settings, shared or not; a shared value saved there applies to the whole category. Shared
   secrets are Keychain account `category.<Category>.<key>`.
 
 ### `login` (one-button sign-in)
@@ -109,8 +109,8 @@ error in the Triggers screen instead of crashing anything.
 
 Signing in to a service should take as few steps as possible, ideally **no copy and paste**.
 So rather than asking for a token in `config`, a plugin can declare a `login`. It belongs to
-the category: the first plugin in the category that declares one is used. The gear beside
-the category name then shows the account status and one **Log in** button.
+the category: the first plugin in the category that declares one is used. Each trigger's dialog
+(click the trigger) then shows a **Log in** button, replaced by the account once signed in.
 
 - Both commands run like a trigger (plugin folder, `REDCAR_CONFIG_*`, `REDCAR_STATE_DIR`),
   with stdin closed, so they must not prompt. Open the browser yourself (`open <url>`), and if

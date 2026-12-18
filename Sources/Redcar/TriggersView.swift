@@ -3,15 +3,12 @@ import SwiftUI
 
 struct TriggersView: View {
     @Environment(RedcarEngine.self) private var engine
-    /// What clicking a trigger does: open a Claude session to modify it. Settings stay one
-    /// click away behind each row's gear. When nil, a click opens the settings.
+    /// Opens a Claude session to modify a trigger (the dialog's Modify button).
     var modify: ((LoadedPlugin) throws -> Void)?
 
     /// Categories start collapsed.
     @State private var expanded: Set<String> = []
-    @State private var settingsFor: LoadedPlugin?
-    @State private var categorySettings: CategoryID?
-    @State private var modifyError: String?
+    @State private var dialogFor: LoadedPlugin?
 
     var body: some View {
         Group {
@@ -28,25 +25,18 @@ struct TriggersView: View {
                     ForEach(engine.registry.categories, id: \.name) { category in
                         DisclosureGroup(isExpanded: isExpanded(category.name)) {
                             ForEach(category.plugins) { plugin in
-                                PluginRow(plugin: plugin, open: { open(plugin) }, settings: { settingsFor = plugin })
+                                Button { dialogFor = plugin } label: {
+                                    PluginRow(plugin: plugin)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
                             }
                         } label: {
-                            HStack {
-                                Label {
-                                    Text(category.name).font(.headline)
-                                } icon: {
-                                    PluginImage(file: category.icon, symbol: "folder")
-                                }
-                                Spacer()
-                                if engine.registry.login(category: category.name) != nil
-                                    || !engine.registry.sharedFields(category: category.name).isEmpty {
-                                    Button("\(category.name) settings", systemImage: "gearshape") {
-                                        categorySettings = CategoryID(name: category.name)
-                                    }
-                                    .labelStyle(.iconOnly)
-                                    .buttonStyle(.borderless)
-                                    .help("Sign in and other settings shared by every \(category.name) trigger")
-                                }
+                            Label {
+                                Text(category.name).font(.headline)
+                            } icon: {
+                                PluginImage(file: category.icon, symbol: "folder")
                             }
                         }
                     }
@@ -57,22 +47,9 @@ struct TriggersView: View {
         .toolbar {
             Button("Open plugins folder", systemImage: "folder", action: openPluginsFolder)
         }
-        .sheet(item: $settingsFor) { plugin in
-            SheetFrame(title: plugin.displayName) { PluginDetail(plugin: plugin) }
+        .sheet(item: $dialogFor) { plugin in
+            TriggerDialog(plugin: plugin, modify: modify)
         }
-        .sheet(item: $categorySettings) { category in
-            SheetFrame(title: "\(category.name) settings") { CategorySettings(category: category.name) }
-        }
-        .alert("Couldn't start Claude", isPresented: Binding(get: { modifyError != nil }, set: { if !$0 { modifyError = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(modifyError ?? "")
-        }
-    }
-
-    private func open(_ plugin: LoadedPlugin) {
-        guard let modify else { settingsFor = plugin; return }
-        do { try modify(plugin) } catch { modifyError = error.localizedDescription }
     }
 
     private func isExpanded(_ name: String) -> Binding<Bool> {
@@ -88,54 +65,10 @@ struct TriggersView: View {
     }
 }
 
-private struct CategoryID: Identifiable {
-    let name: String
-    var id: String { name }
-}
-
-private struct SheetFrame<Content: View>: View {
-    let title: String
-    @ViewBuilder let content: Content
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        VStack(spacing: 0) {
-            content
-            Divider()
-            HStack {
-                Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
-            }
-            .padding()
-        }
-        .frame(minWidth: 480, minHeight: 420)
-        .navigationTitle(title)
-    }
-}
-
 private struct PluginRow: View {
     let plugin: LoadedPlugin
-    let open: () -> Void
-    let settings: () -> Void
 
     var body: some View {
-        HStack {
-            Button(action: open) { label.contentShape(Rectangle()) }
-                .buttonStyle(.plain)
-                .help("Modify this trigger with Claude")
-            Spacer()
-            Button("Settings", systemImage: "gearshape", action: settings)
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
-                .help("Settings, status and log")
-        }
-        .contextMenu {
-            Button("Modify with Claude…", action: open)
-            Button("Settings…", action: settings)
-        }
-    }
-
-    private var label: some View {
         Label {
             VStack(alignment: .leading, spacing: 2) {
                 Text(plugin.displayName)
@@ -164,115 +97,155 @@ func statusText(_ plugin: LoadedPlugin) -> String {
     }
 }
 
-private struct PluginDetail: View {
+/// Everything about one trigger: the service account, all its settings, status and log,
+/// and a Modify button that opens a Claude session to change it.
+private struct TriggerDialog: View {
     @Environment(RedcarEngine.self) private var engine
+    @Environment(\.dismiss) private var dismiss
     let plugin: LoadedPlugin
+    let modify: ((LoadedPlugin) throws -> Void)?
+    @State private var modifyError: String?
 
     var body: some View {
-        Form {
-            Section {
-                LabeledContent("Status", value: statusText(plugin))
-                if let m = plugin.manifest {
-                    if let d = m.description { Text(d).foregroundStyle(.secondary) }
-                    LabeledContent("Version", value: m.version)
-                    LabeledContent("Trigger", value: m.trigger.mode == .poll ? "Every \(m.trigger.intervalSeconds)s" : "Streaming")
-                    LabeledContent("Runs Claude", value: m.action.autoRun ? "Automatically" : "After you approve")
+        VStack(spacing: 0) {
+            header.padding()
+            Divider()
+            Form {
+                if let login = engine.registry.login(category: plugin.category) {
+                    AccountSection(category: plugin.category, login: login)
                 }
-                Toggle("Enabled", isOn: Binding(
-                    get: { plugin.enabled },
-                    set: { engine.registry.setEnabled($0, for: plugin) }
-                ))
-                HStack {
-                    Button("Check now") { engine.registry.pollNow(plugin) }
-                        .disabled(plugin.manifest?.trigger.mode != .poll || !plugin.isRunning)
-                    Button("Forget seen events") { engine.registry.resetSeen(plugin) }
-                        .help("The next check treats everything as new")
-                        .disabled(!plugin.isRunning)
-                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([plugin.directory]) }
+                if let m = plugin.manifest, !m.config.isEmpty {
+                    ConfigSection(
+                        fields: m.config,
+                        stored: storedValues(m),
+                        save: { values in
+                            try engine.registry.saveShared(values, category: plugin.category)
+                            try engine.configStore.save(values, for: m)
+                            engine.registry.configChanged(plugin)
+                        }
+                    )
                 }
-            }
-
-            if let m = plugin.manifest, m.config.contains(where: { !$0.shared }) {
-                ConfigSection(
-                    fields: m.config.filter { !$0.shared },
-                    stored: engine.configStore.storedValues(owner: m.id),
-                    save: { values in
-                        try engine.configStore.save(values, for: m)
-                        engine.registry.configChanged(plugin)
+                statusSection
+                Section("Log") {
+                    ScrollView {
+                        Text(plugin.log.suffix(200).joined(separator: "\n"))
+                            .font(.system(.caption, design: .monospaced))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                )
-            }
-            if !plugin.missingConfig.filter(\.shared).isEmpty {
-                Text("Open \(plugin.category) settings (the gear beside \(plugin.category)) to finish setting this up.")
-                    .foregroundStyle(.orange)
-            }
-
-            Section("Log") {
-                ScrollView {
-                    Text(plugin.log.suffix(200).joined(separator: "\n"))
-                        .font(.system(.caption, design: .monospaced))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(minHeight: 60, maxHeight: 160)
                 }
-                .frame(minHeight: 80, maxHeight: 200)
+            }
+            .formStyle(.grouped)
+            Divider()
+            HStack {
+                if modify != nil {
+                    Button("Modify…", systemImage: "sparkles", action: startModify)
+                        .help("Open a Claude session to change what this trigger does")
+                }
+                if let modifyError { Text(modifyError).foregroundStyle(.red).lineLimit(2) }
+                Spacer()
+                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+            }
+            .padding()
+        }
+        .frame(minWidth: 520, idealWidth: 560, minHeight: 520, idealHeight: 640)
+    }
+
+    private var header: some View {
+        HStack(alignment: .top, spacing: 12) {
+            PluginImage(file: plugin.iconFile ?? plugin.categoryIconFile, symbol: plugin.manifest?.icon ?? "puzzlepiece.extension")
+                .font(.title)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(plugin.displayName).font(.title2.bold())
+                if let d = plugin.manifest?.description { Text(d).foregroundStyle(.secondary) }
+                Text(statusText(plugin)).font(.caption)
+                    .foregroundStyle(plugin.problem == nil ? Color.secondary : Color.red)
+            }
+            Spacer()
+        }
+    }
+
+    private var statusSection: some View {
+        Section("Status") {
+            Toggle("Enabled", isOn: Binding(
+                get: { plugin.enabled },
+                set: { engine.registry.setEnabled($0, for: plugin) }
+            ))
+            if let m = plugin.manifest {
+                LabeledContent("Checks", value: m.trigger.mode == .poll ? "Every \(m.trigger.intervalSeconds)s" : "Continuously")
+                LabeledContent("Starts Claude", value: m.action.autoRun ? "Automatically" : "After you approve")
+                LabeledContent("Version", value: m.version)
+            }
+            HStack {
+                Button("Check now") { engine.registry.pollNow(plugin) }
+                    .disabled(plugin.manifest?.trigger.mode != .poll || !plugin.isRunning)
+                Button("Forget seen events") { engine.registry.resetSeen(plugin) }
+                    .help("The next check treats everything as new")
+                    .disabled(!plugin.isRunning)
+                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([plugin.directory]) }
             }
         }
-        .formStyle(.grouped)
+    }
+
+    /// Shared fields come from the category's store, the rest from the plugin's.
+    private func storedValues(_ m: PluginManifest) -> [String: String] {
+        let own = engine.configStore.storedValues(owner: m.id)
+        let shared = engine.configStore.storedValues(owner: ConfigStore.categoryOwner(plugin.category))
+        var out: [String: String] = [:]
+        for field in m.config {
+            if let v = (field.shared ? shared : own)[field.key] { out[field.key] = v }
+        }
+        return out
+    }
+
+    private func startModify() {
+        do {
+            try modify?(plugin)
+            dismiss()
+        } catch {
+            modifyError = error.localizedDescription
+        }
     }
 }
 
-/// Sign-in and other settings shared by every trigger in a category. When the plugins
-/// declare a login, signing in is one button; typed settings move under "More settings".
-private struct CategorySettings: View {
+/// The service account: a Log in button until signed in, then who you're signed in as.
+private struct AccountSection: View {
     @Environment(RedcarEngine.self) private var engine
     let category: String
+    let login: ServiceLogin.Context
     @State private var status: ServiceLogin.Status?
     @State private var signingIn = false
     @State private var output: [String] = []
-    @State private var showMore = false
 
     var body: some View {
-        let fields = engine.registry.sharedFields(category: category)
-        let login = engine.registry.login(category: category)
-        Form {
-            if let login {
-                Section("Account") {
-                    HStack {
-                        statusLabel
-                        Spacer()
-                        if signingIn {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Button(isSignedIn ? "Log in again" : "Log in") { Task { await signIn(login) } }
-                                .keyboardShortcut(isSignedIn ? nil : .defaultAction)
-                        }
-                    }
-                    if !output.isEmpty {
-                        Text(output.suffix(8).joined(separator: "\n"))
-                            .font(.system(.caption, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
+        Section("\(category) account") {
+            HStack {
+                switch status {
+                case .signedIn(let who):
+                    Label(who, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    Spacer()
+                case nil:
+                    Text("Checking…").foregroundStyle(.secondary)
+                    Spacer()
+                default:
+                    Text("Not signed in to \(category)").foregroundStyle(.secondary)
+                    Spacer()
+                    if signingIn {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Button("Log in to \(category)") { Task { await signIn() } }
                     }
                 }
-                if !fields.isEmpty {
-                    DisclosureGroup("More settings", isExpanded: $showMore) { configSection(fields) }
-                }
-            } else {
-                configSection(fields)
+            }
+            if signingIn || !isSignedIn, !output.isEmpty {
+                Text(output.suffix(6).joined(separator: "\n"))
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
             }
         }
-        .formStyle(.grouped)
-        .task {
-            if let login { status = await ServiceLogin.check(login) }
-        }
-    }
-
-    private func configSection(_ fields: [PluginManifest.ConfigField]) -> some View {
-        ConfigSection(
-            fields: fields,
-            stored: engine.configStore.storedValues(owner: ConfigStore.categoryOwner(category)),
-            save: { try engine.registry.saveShared($0, category: category) }
-        )
+        .task { status = await ServiceLogin.check(login) }
     }
 
     private var isSignedIn: Bool {
@@ -280,16 +253,7 @@ private struct CategorySettings: View {
         return false
     }
 
-    @ViewBuilder private var statusLabel: some View {
-        switch status {
-        case .signedIn(let who): Label(who, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-        case .signedOut(let why): Label(why, systemImage: "person.crop.circle.badge.xmark").foregroundStyle(.secondary)
-        case .unknown: Text("Sign in to use \(category) triggers")
-        case nil: Text("Checking…").foregroundStyle(.secondary)
-        }
-    }
-
-    private func signIn(_ login: ServiceLogin.Context) async {
+    private func signIn() async {
         signingIn = true
         output = []
         let ok = await ServiceLogin.login(login) { line in
@@ -297,7 +261,7 @@ private struct CategorySettings: View {
         }
         status = await ServiceLogin.check(login)
         if ok {
-            if case .unknown = status { status = .signedIn("Signed in") }
+            if case .unknown = status { status = .signedIn("Signed in to \(category)") }
             engine.registry.restart(category: category)
         }
         signingIn = false
