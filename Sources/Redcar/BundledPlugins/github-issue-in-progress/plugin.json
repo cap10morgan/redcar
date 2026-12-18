@@ -3,7 +3,7 @@
   "name": "Issue is assigned to me and moved to 'In Progress'",
   "category": "GitHub",
   "categoryIcon": "githubTemplate.png",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Fires when an open GitHub issue assigned to you has its GitHub Projects Status set to In Progress, and starts a session that implements it. Issues already in progress when the trigger starts do not fire.",
   "login": {
     "command": [
@@ -11,7 +11,8 @@
     ],
     "check": [
       "./check-login.sh"
-    ]
+    ],
+    "terminal": true
   },
   "config": [
     {
