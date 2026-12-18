@@ -101,17 +101,20 @@ into a settings field when a browser sign-in exists.
   line. Request every scope the trigger needs in the same sign-in.
 - `check-login.sh` exits 0 and prints "Signed in as <who>", or exits 1 with one
   short line saying why not (not installed, signed out, missing a scope).
-- Prefer the service's own CLI with a browser (OAuth) sign-in that stores its
-  credentials in the keychain, such as `gh auth login --web` or
-  `acli jira auth login --web`. The trigger then calls that CLI and needs no
-  secrets in Redcar's config.
+- Prefer a browser (OAuth) sign-in that works without a terminal, such as
+  GitHub's device flow done with curl (see the GitHub triggers' `login.sh`).
+  Interactive CLIs that need a TTY don't work: Redcar runs `login.sh` in the
+  background, and the user doesn't want a Terminal window.
+- Store credentials in the Keychain (`security add-generic-password`) or the
+  CLI's own store, never in Redcar's config files.
 - Every trigger in a category shares one login, so reuse the category's existing
   `login.sh` and `check-login.sh` unchanged (copy them from a trigger already in
   that category) unless the new trigger needs more scopes. In that case, update
   them in every trigger of the category.
-- Fall back to a `secret` config field marked `"shared": true` only when the
-  service has no browser sign-in, and make `login.sh` open the page where the
-  token is created.
+- When the service has no usable browser sign-in (Atlassian needs a
+  server-held secret), use an API token without a paste: `login.sh` opens the
+  page where the token is created, watches `pbpaste` for a new token, verifies
+  it, saves it to the Keychain and clears the clipboard. See the Jira trigger.
 
 `name` is what the user sees: describe the event in their words, as a short
 sentence ("Review PRs when I am requested"). `category` is the tool the trigger
@@ -132,8 +135,7 @@ mainly works with, spelled the way the product spells it ("GitHub", "Jira",
 3. **Fail loudly, never silently empty.** On any API error, exit non-zero before
    touching state, so a network blip does not look like "everything left the set"
    and then fire every item on the next poll. `set -euo pipefail` and `curl --fail-with-body`.
-4. Prefer `gh` for GitHub and `acli` for Jira (both sign in through the
-   browser), `curl` + `jq` elsewhere. No other dependencies unless the user agrees.
+4. Prefer `gh` for GitHub, `curl` + `jq` elsewhere. No other dependencies unless the user agrees.
 5. Keep the action safe by default: least `allowedTools` that do the job, and
    prompts that say "do not push / post / transition" unless the user asked for that.
 

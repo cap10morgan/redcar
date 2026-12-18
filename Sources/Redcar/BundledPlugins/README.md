@@ -18,10 +18,15 @@ plugin folder must be self-contained once installed). `Tests/plugins/run.sh` che
 copies match.
 
 Signing in: each category has a **Log in** button that runs the plugin's
-`login.sh`. GitHub uses `gh auth login --web` (the one-time code goes on the
-clipboard and the browser opens on the right page). Jira uses the Atlassian CLI's
-browser sign-in, `acli jira auth login --web`. Nothing to create or paste.
-Requirements: `bash`, `jq`, `gh` (`brew install gh`) and `acli`
-(`brew tap atlassian/homebrew-acli && brew install acli`).
+`login.sh`, with nothing to paste.
+- GitHub: OAuth device flow. The code is copied for you and the GitHub page
+  opens; click Authorize. Redcar keeps its own gh login
+  (`~/Library/Application Support/Redcar/accounts/github`), separate from yours.
+- Jira: Atlassian has no browser sign-in that a local app can use without a
+  server-held secret, so Log in opens Atlassian's API token page and picks the
+  token up from the clipboard when you click Copy. It is stored in the Keychain
+  ("Redcar Jira") and the clipboard is cleared. Enter your Jira site and email
+  first.
+Requirements: `bash`, `jq`, `curl` and `gh` (`brew install gh`).
 
 Run the tests: `Tests/plugins/run.sh`. At launch Redcar installs these folders into its plugins folder and updates installed copies when they change here, but never a copy you edited.
