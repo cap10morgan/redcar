@@ -238,11 +238,13 @@ private struct AccountSection: View {
                     }
                 }
             }
-            if signingIn || !isSignedIn, !output.isEmpty {
-                Text(output.suffix(6).joined(separator: "\n"))
-                    .font(.system(.caption, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
+            // The login's own words ("Your code is ABCD-1234 (already copied)") are the
+            // instructions, so the newest line is shown large.
+            if signingIn || !isSignedIn, let last = output.last {
+                ForEach(Array(output.suffix(4).dropLast().enumerated()), id: \.offset) { _, line in
+                    Text(line).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+                Text(last).font(.title3.weight(.medium)).textSelection(.enabled)
             }
         }
         .task { status = await ServiceLogin.check(login) }

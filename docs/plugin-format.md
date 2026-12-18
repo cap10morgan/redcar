@@ -105,7 +105,7 @@ error in the Triggers screen instead of crashing anything.
 ### `login` (one-button sign-in)
 
 ```json
-"login": { "command": ["./login.sh"], "check": ["./check-login.sh"], "terminal": false }
+"login": { "command": ["./login.sh"], "check": ["./check-login.sh"] }
 ```
 
 Signing in to a service should take as few steps as possible, ideally **no copy and paste**.
@@ -116,11 +116,9 @@ the category: the first plugin in the category that declares one is used. Each t
 - Both commands run like a trigger (plugin folder, `REDCAR_CONFIG_*`, `REDCAR_STATE_DIR`),
   with stdin closed, so they must not prompt. Open the browser yourself (`open <url>`), and if
   the service shows a one-time code, put it on the clipboard (`pbcopy`).
-- `command`: exit 0 once signed in (up to 5 minutes). Its output is shown live in the dialog.
-- `"terminal": true`: for CLIs whose web login needs a real terminal (Atlassian's `acli`).
-  Redcar opens `command` in a Terminal window (plugin folder, same `PATH` and `REDCAR_*`
-  environment) and polls `check` every few seconds, for up to 5 minutes, until it passes.
-  `check` is required for this.
+- `command`: exit 0 once signed in (up to 5 minutes). Its output is shown live and
+  prominently in the dialog, so print what the user needs to know there ("Your code is
+  ABCD-1234 (already copied)"). Never open a Terminal window.
 - `check`: exit 0 when signed in and print who as the first line ("Signed in as wes"); exit
   non-zero when not, with the reason as the first line. Optional, but without it Redcar can't
   show the status.
