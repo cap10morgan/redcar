@@ -143,10 +143,23 @@ public struct PluginManifest: Codable, Equatable, Sendable {
         public var command: [String]
         /// Exits 0 when signed in; its first stdout line is shown ("Signed in as wes").
         public var check: [String]?
+        /// Run `command` in a Terminal window, for CLIs whose web login needs a real TTY.
+        /// Redcar then polls `check` until it passes.
+        public var terminal: Bool
 
-        public init(command: [String], check: [String]? = nil) {
+        public init(command: [String], check: [String]? = nil, terminal: Bool = false) {
             self.command = command
             self.check = check
+            self.terminal = terminal
+        }
+
+        enum CodingKeys: String, CodingKey { case command, check, terminal }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            command = try c.decode([String].self, forKey: .command)
+            check = try c.decodeIfPresent([String].self, forKey: .check)
+            terminal = try c.decodeIfPresent(Bool.self, forKey: .terminal) ?? false
         }
     }
 

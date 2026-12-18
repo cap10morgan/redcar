@@ -260,6 +260,35 @@ final class ServiceLoginTests: XCTestCase {
     }
 }
 
+final class TerminalLoginTests: XCTestCase {
+    func testTerminalLoginWritesAScriptAndWaitsForCheck() async throws {
+        let dir = try tempDir()
+        let flag = dir.appendingPathComponent("ok").path
+        let check = dir.appendingPathComponent("check.sh")
+        try "#!/bin/sh\n[ -f '\(flag)' ] && echo 'Signed in as wes'\n".write(to: check, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: check.path)
+        let ctx = ServiceLogin.Context(
+            login: .init(command: ["./login.sh", "it's"], check: ["./check.sh"], terminal: true),
+            pluginDirectory: dir,
+            environment: ["PATH": "/usr/bin:/bin", "REDCAR_CONFIG_SITE": "x", "SECRET_OTHER": "no"]
+        )
+        let script = ServiceLogin.terminalScript(ctx)
+        XCTAssertTrue(script.contains("export REDCAR_CONFIG_SITE='x'"))
+        XCTAssertFalse(script.contains("SECRET_OTHER"))
+        XCTAssertTrue(script.contains("'./login.sh' 'it'\\''s'"))
+
+        let lines = LockedLines()
+        let ok = await ServiceLogin.loginInTerminal(ctx, onLine: { lines.append($0) }, poll: 0.1, timeout: 5) { args in
+            // Stand-in for Terminal: the user finishes signing in.
+            XCTAssertTrue(args[0].hasSuffix("login.command"))
+            FileManager.default.createFile(atPath: flag, contents: nil)
+            return true
+        }
+        XCTAssertTrue(ok)
+        XCTAssertEqual(lines.all, ["Finish signing in in the Terminal window…"])
+    }
+}
+
 final class LockedLines: @unchecked Sendable {
     private var lines: [String] = []
     private let lock = NSLock()
