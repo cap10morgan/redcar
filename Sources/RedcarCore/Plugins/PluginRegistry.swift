@@ -35,10 +35,7 @@ public final class LoadedPlugin: Identifiable {
         return url
     }
 
-    public var category: String {
-        let c = manifest?.category?.trimmingCharacters(in: .whitespaces) ?? ""
-        return c.isEmpty ? PluginRegistry.otherCategory : c
-    }
+    public var category: String { manifest?.categoryName ?? PluginManifest.otherCategory }
     public var isRunning: Bool { supervisor != nil }
 
     init(folderName: String, directory: URL) {
@@ -90,8 +87,6 @@ public final class PluginRegistry {
         for p in plugins { stopTrigger(p) }
     }
 
-    nonisolated static let otherCategory = "Other"
-
     /// Plugins grouped by category, categories by name with "Other" last.
     public var categories: [(name: String, icon: URL?, plugins: [LoadedPlugin])] {
         Dictionary(grouping: plugins, by: \.category)
@@ -101,9 +96,23 @@ public final class PluginRegistry {
                 return (name: name, icon: sorted.lazy.compactMap(\.categoryIconFile).first, plugins: sorted)
             }
             .sorted { a, b in
-                if (a.name == Self.otherCategory) != (b.name == Self.otherCategory) { return b.name == Self.otherCategory }
+                let other = PluginManifest.otherCategory
+                if (a.name == other) != (b.name == other) { return b.name == other }
                 return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
             }
+    }
+
+    /// The shared settings of a category: every `shared` field its plugins declare, once per key.
+    public func sharedFields(category: String) -> [PluginManifest.ConfigField] {
+        var seen = Set<String>()
+        return plugins.filter { $0.category == category }
+            .flatMap { $0.manifest?.config ?? [] }
+            .filter { $0.shared && seen.insert($0.key).inserted }
+    }
+
+    public func saveShared(_ values: [String: String], category: String) throws {
+        try configStore.saveShared(values, fields: sharedFields(category: category), category: category)
+        for p in plugins where p.category == category { configChanged(p) }
     }
 
     public func plugin(id: String) -> LoadedPlugin? {

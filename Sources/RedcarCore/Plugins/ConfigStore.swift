@@ -63,8 +63,8 @@ public struct KeychainSecretStore: SecretStore {
 }
 #endif
 
-/// Reads and writes a plugin's config: plain values in `config/<id>.json`,
-/// secrets in the `SecretStore`.
+/// Reads and writes config: plain values in `config/<owner>.json`, secrets in the
+/// `SecretStore`. The owner is the plugin id, or `category.<Name>` for shared fields.
 public struct ConfigStore: Sendable {
     public var paths: RedcarPaths
     public var secrets: SecretStore
@@ -82,23 +82,35 @@ public struct ConfigStore: Sendable {
         #endif
     }
 
+    /// Whose value a field is: the plugin's own, or its category's when `shared`.
+    /// Also the Keychain account prefix and the config file name.
+    public static func owner(of field: PluginManifest.ConfigField, in manifest: PluginManifest) -> String {
+        field.shared ? categoryOwner(manifest.categoryName) : manifest.id
+    }
+
+    public static func categoryOwner(_ category: String) -> String {
+        "category." + String(category.map { $0.isLetter || $0.isNumber ? $0 : "-" })
+    }
+
     /// Stored non-secret values, without defaults applied.
-    public func storedValues(for pluginID: String) -> [String: String] {
-        guard let data = try? Data(contentsOf: paths.configFile(for: pluginID)),
+    public func storedValues(owner: String) -> [String: String] {
+        guard let data = try? Data(contentsOf: paths.configFile(for: owner)),
               let dict = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
         return dict
     }
 
     /// All values, defaults applied, secrets included. For building the trigger's environment.
     public func resolvedValues(for manifest: PluginManifest) -> [String: String] {
-        let stored = storedValues(for: manifest.id)
+        var stored: [String: [String: String]] = [:]
         var out: [String: String] = [:]
         for field in manifest.config {
+            let owner = Self.owner(of: field, in: manifest)
             let value: String?
             if field.type == .secret {
-                value = secrets.secret(plugin: manifest.id, key: field.key)
+                value = secrets.secret(plugin: owner, key: field.key)
             } else {
-                value = stored[field.key] ?? field.defaultValue
+                if stored[owner] == nil { stored[owner] = storedValues(owner: owner) }
+                value = stored[owner]?[field.key] ?? field.defaultValue
             }
             if let value, !value.isEmpty { out[field.key] = field.type == .path ? value.expandingTilde : value }
         }
@@ -111,12 +123,22 @@ public struct ConfigStore: Sendable {
         return manifest.config.filter { $0.required && values[$0.key] == nil }
     }
 
+    /// Saves the plugin's own (not shared) fields.
     public func save(_ values: [String: String], for manifest: PluginManifest) throws {
-        var plain = storedValues(for: manifest.id)
-        for field in manifest.config {
+        try write(values, fields: manifest.config.filter { !$0.shared }, owner: manifest.id)
+    }
+
+    /// Saves a category's shared fields.
+    public func saveShared(_ values: [String: String], fields: [PluginManifest.ConfigField], category: String) throws {
+        try write(values, fields: fields.filter(\.shared), owner: Self.categoryOwner(category))
+    }
+
+    private func write(_ values: [String: String], fields: [PluginManifest.ConfigField], owner: String) throws {
+        var plain = storedValues(owner: owner)
+        for field in fields {
             guard let v = values[field.key] else { continue }
             if field.type == .secret {
-                try secrets.setSecret(v, plugin: manifest.id, key: field.key)
+                try secrets.setSecret(v, plugin: owner, key: field.key)
             } else {
                 plain[field.key] = v
             }
@@ -124,6 +146,6 @@ public struct ConfigStore: Sendable {
         try FileManager.default.createDirectory(at: paths.config, withIntermediateDirectories: true)
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try enc.encode(plain).write(to: paths.configFile(for: manifest.id), options: .atomic)
+        try enc.encode(plain).write(to: paths.configFile(for: owner), options: .atomic)
     }
 }

@@ -86,20 +86,24 @@ public struct PluginManifest: Codable, Equatable, Sendable {
         public var required: Bool
         public var defaultValue: String?
         public var help: String?
+        /// Shared by every plugin in the same category and edited in that category's
+        /// settings, so one GitHub token serves all GitHub triggers.
+        public var shared: Bool
 
         public var id: String { key }
 
-        public init(key: String, label: String, type: FieldType = .string, required: Bool = false, defaultValue: String? = nil, help: String? = nil) {
+        public init(key: String, label: String, type: FieldType = .string, required: Bool = false, defaultValue: String? = nil, help: String? = nil, shared: Bool = false) {
             self.key = key
             self.label = label
             self.type = type
             self.required = required
             self.defaultValue = defaultValue
             self.help = help
+            self.shared = shared
         }
 
         enum CodingKeys: String, CodingKey {
-            case key, label, type, required, help
+            case key, label, type, required, help, shared
             case defaultValue = "default"
         }
 
@@ -110,6 +114,7 @@ public struct PluginManifest: Codable, Equatable, Sendable {
             type = try c.decodeIfPresent(FieldType.self, forKey: .type) ?? .string
             required = try c.decodeIfPresent(Bool.self, forKey: .required) ?? false
             help = try c.decodeIfPresent(String.self, forKey: .help)
+            shared = try c.decodeIfPresent(Bool.self, forKey: .shared) ?? false
             // Accept "default": "x" | 3 | true, and keep it as a string.
             if let s = try? c.decodeIfPresent(String.self, forKey: .defaultValue) {
                 defaultValue = s
@@ -237,6 +242,13 @@ public enum ManifestError: Error, Equatable, CustomStringConvertible {
 
 extension PluginManifest {
     public static let fileName = "plugin.json"
+    public static let otherCategory = "Other"
+
+    /// `category`, or "Other" when it's missing or blank.
+    public var categoryName: String {
+        let c = category?.trimmingCharacters(in: .whitespaces) ?? ""
+        return c.isEmpty ? Self.otherCategory : c
+    }
     public static let supportedSchemaVersion = 1
 
     public static func load(fromPluginDirectory dir: URL) throws -> PluginManifest {

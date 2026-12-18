@@ -39,7 +39,7 @@ error in the Triggers screen instead of crashing anything.
 
   "config": [
     { "key": "repo_path", "label": "Local checkout", "type": "path",   "required": true },
-    { "key": "token",     "label": "GitHub token",   "type": "secret", "required": false },
+    { "key": "token",     "label": "GitHub token",   "type": "secret", "shared": true },
     { "key": "max_prs",   "label": "Max PRs",        "type": "number", "default": 10 },
     { "key": "drafts",    "label": "Include drafts", "type": "bool",   "default": false,
       "help": "Shown under the field." }
@@ -88,6 +88,10 @@ error in the Triggers screen instead of crashing anything.
 - `bool` values are the strings `"true"` / `"false"`.
 - A plugin with a `required` field that has no value doesn't start; the app shows "Needs settings".
 - Keys are letters, digits and `_` (use `snake_case`).
+- `"shared": true` makes a field belong to the plugin's **category** instead of the plugin:
+  one GitHub token serves every GitHub trigger. Shared fields are edited from the gear beside
+  the category name on the Triggers screen; the rest from the gear on each trigger. Shared
+  secrets are Keychain account `category.<Category>.<key>`.
 
 ## Trigger protocol
 

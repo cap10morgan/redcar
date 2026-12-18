@@ -111,6 +111,26 @@ final class PluginFormatTests: XCTestCase {
         XCTAssertEqual(store.missingRequired(for: m), [])
     }
 
+    func testSharedFieldsBelongToTheCategory() throws {
+        let paths = RedcarPaths(root: try tempDir())
+        let store = ConfigStore(paths: paths, secrets: MemorySecretStore())
+        func manifest(_ id: String) -> PluginManifest {
+            PluginManifest(id: id, name: id, version: "1", category: "GitHub", config: [
+                .init(key: "token", label: "Token", type: .secret, required: true, shared: true),
+                .init(key: "org", label: "Org", shared: true),
+                .init(key: "repo_path", label: "Repo", type: .path),
+            ], trigger: .init(command: ["x"]), action: .init(prompt: "p", workingDirectory: "/"))
+        }
+        let a = manifest("a"), b = manifest("b")
+        XCTAssertEqual(store.missingRequired(for: b).map(\.key), ["token"])
+        try store.saveShared(["token": "t0k", "org": "acme"], fields: a.config, category: "GitHub")
+        try store.save(["repo_path": "/r", "org": "ignored"], for: a)
+        XCTAssertEqual(store.resolvedValues(for: b), ["token": "t0k", "org": "acme"])
+        XCTAssertEqual(store.resolvedValues(for: a)["repo_path"], "/r")
+        XCTAssertEqual(store.resolvedValues(for: a)["org"], "acme")
+        XCTAssertEqual(store.missingRequired(for: b), [])
+    }
+
     func testBundledPluginsNeverOverwrite() throws {
         let src = try tempDir(), dst = try tempDir()
         for name in ["a", "b"] {
