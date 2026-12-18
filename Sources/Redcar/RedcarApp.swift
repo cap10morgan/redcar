@@ -11,10 +11,23 @@ struct RedcarApp: App {
             ContentView()
                 .environment(engine)
                 .frame(minWidth: 760, minHeight: 460)
-                .task { engine.start() }
+                .task {
+                    installBundledPlugins()
+                    engine.start()
+                }
         }
         Settings {
             SettingsView()
+        }
+    }
+
+    private func installBundledPlugins() {
+        guard let source = Bundle.module.url(forResource: "BundledPlugins", withExtension: nil) else { return }
+        do {
+            try BundledPlugins.installMissing(from: source, into: engine.paths.plugins)
+        } catch {
+            // Not fatal: the app still works with whatever plugins are installed.
+            NSLog("Redcar: couldn't install bundled plugins: \(error)")
         }
     }
 }

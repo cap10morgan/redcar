@@ -26,7 +26,7 @@ struct ContentView: View {
     @Environment(RedcarEngine.self) private var engine
     @AppStorage("claudeExecutablePath") private var claudeExecutablePath = ""
     @State private var selection: SidebarItem? = .triggers
-    @State private var showingCreateTrigger = false
+    @State private var createTriggerError: String?
 
     var body: some View {
         NavigationSplitView {
@@ -38,16 +38,14 @@ struct ContentView: View {
         } detail: {
             switch selection {
             case .triggers, nil:
-                TriggersView()
+                TriggersView(modify: { try TriggerBuilder.launch(engine: engine, editing: $0.folderName) })
             case .sessions:
                 SessionsView()
             }
         }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button {
-                    showingCreateTrigger = true
-                } label: {
+                Button(action: createTrigger) {
                     Label("Create new trigger", systemImage: "plus")
                 }
                 .help("Create new trigger")
@@ -56,11 +54,21 @@ struct ContentView: View {
         .onChange(of: claudeExecutablePath, initial: true) {
             engine.runner.claudePath = claudeExecutablePath
         }
-        // Placeholder: this will start a Claude Code session with the create-redcar-trigger skill.
-        .alert("Create new trigger", isPresented: $showingCreateTrigger) {
-            Button("OK", role: .cancel) {}
+        .alert("Couldn't start Claude Code", isPresented: Binding(
+            get: { createTriggerError != nil },
+            set: { if !$0 { createTriggerError = nil } }
+        )) {
+            Button("OK") {}
         } message: {
-            Text("Not built yet. This will start a Claude session that asks what event to watch for and what Redcar should do in response.")
+            Text(createTriggerError ?? "")
+        }
+    }
+
+    private func createTrigger() {
+        do {
+            try TriggerBuilder.launch(engine: engine)
+        } catch {
+            createTriggerError = error.localizedDescription
         }
     }
 

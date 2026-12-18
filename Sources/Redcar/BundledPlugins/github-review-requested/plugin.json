@@ -1,0 +1,60 @@
+{
+  "id": "github-review-requested",
+  "name": "Review PRs when I am requested",
+  "category": "GitHub",
+  "categoryIcon": "githubTemplate.png",
+  "version": "0.2.0",
+  "description": "Fires when a pull request newly requests your review (directly or via one of your teams). PRs already awaiting your review when the trigger starts do not fire.",
+  "config": [
+    {
+      "key": "repo_path",
+      "label": "Local checkout to review from",
+      "type": "path",
+      "required": true
+    },
+    {
+      "key": "token",
+      "label": "GitHub token (leave empty to use gh's login)",
+      "type": "secret",
+      "required": false,
+      "shared": true
+    },
+    {
+      "key": "include_team_requests",
+      "label": "Include review requests to my teams",
+      "type": "bool",
+      "required": false,
+      "default": true
+    },
+    {
+      "key": "extra_query",
+      "label": "Extra search qualifiers (e.g. org:acme)",
+      "type": "string",
+      "required": false,
+      "default": ""
+    }
+  ],
+  "trigger": {
+    "command": [
+      "./trigger.sh"
+    ],
+    "mode": "poll",
+    "intervalSeconds": 120
+  },
+  "action": {
+    "prompt": "A pull request is waiting for my review: {{event.url}} ({{event.data.repo}}#{{event.data.number}}, \"{{event.data.prTitle}}\" by {{event.data.author}}).\n\nUse `gh pr view` and `gh pr diff` to read it. Write a review covering correctness bugs first, then risky changes and missing tests. Do not submit or post the review on GitHub; print it here so I can read it first.",
+    "workingDirectory": "{{config.repo_path}}",
+    "allowedTools": [
+      "Read",
+      "Grep",
+      "Glob",
+      "Bash(gh pr view *)",
+      "Bash(gh pr diff *)",
+      "Bash(gh pr checks *)",
+      "Bash(git log *)",
+      "Bash(git show *)"
+    ],
+    "permissionMode": "default",
+    "autoRun": false
+  }
+}
