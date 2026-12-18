@@ -131,15 +131,33 @@ final class PluginFormatTests: XCTestCase {
         XCTAssertEqual(store.missingRequired(for: b), [])
     }
 
-    func testBundledPluginsNeverOverwrite() throws {
+    func testBundledPluginsUpdateOnlyUntouchedCopies() throws {
         let src = try tempDir(), dst = try tempDir()
-        for name in ["a", "b"] {
-            try FileManager.default.createDirectory(at: src.appendingPathComponent(name), withIntermediateDirectories: true)
-            try name.write(to: src.appendingPathComponent("\(name)/plugin.json"), atomically: true, encoding: .utf8)
+        let fm = FileManager.default
+        func write(_ text: String, _ path: String, in root: URL) throws {
+            let url = root.appendingPathComponent(path)
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try text.write(to: url, atomically: true, encoding: .utf8)
         }
-        try FileManager.default.createDirectory(at: dst.appendingPathComponent("a"), withIntermediateDirectories: true)
-        XCTAssertEqual(try BundledPlugins.installMissing(from: src, into: dst), ["b"])
-        XCTAssertFalse(FileManager.default.fileExists(atPath: dst.appendingPathComponent("a/plugin.json").path))
+        func read(_ path: String) throws -> String { try String(contentsOf: dst.appendingPathComponent(path), encoding: .utf8) }
+
+        try write("a1", "a/plugin.json", in: src)
+        try write("b1", "b/plugin.json", in: src)
+        try write("old", "legacy/plugin.json", in: dst)   // installed before markers existed
+        try write("l2", "legacy/plugin.json", in: src)
+        XCTAssertEqual(try BundledPlugins.install(from: src, into: dst).sorted(), ["a", "b", "legacy"])
+        XCTAssertEqual(try read("legacy/plugin.json"), "l2")
+        let backups = try fm.contentsOfDirectory(atPath: dst.appendingPathComponent(".backup").path)
+        XCTAssertEqual(backups.count, 1)
+
+        XCTAssertEqual(try BundledPlugins.install(from: src, into: dst), [], "nothing changed")
+
+        try write("a2", "a/plugin.json", in: src)
+        try write("b2", "b/plugin.json", in: src)
+        try write("mine", "b/plugin.json", in: dst)       // the user edited b
+        XCTAssertEqual(try BundledPlugins.install(from: src, into: dst), ["a"])
+        XCTAssertEqual(try read("a/plugin.json"), "a2")
+        XCTAssertEqual(try read("b/plugin.json"), "mine")
     }
 }
 

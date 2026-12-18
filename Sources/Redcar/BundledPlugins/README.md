@@ -24,4 +24,4 @@ browser sign-in, `acli jira auth login --web`. Nothing to create or paste.
 Requirements: `bash`, `jq`, `gh` (`brew install gh`) and `acli`
 (`brew tap atlassian/homebrew-acli && brew install acli`).
 
-Run the tests: `Tests/plugins/run.sh`. Redcar copies these folders into its plugins folder at launch if they are not installed yet (it never overwrites your edits).
+Run the tests: `Tests/plugins/run.sh`. At launch Redcar installs these folders into its plugins folder and updates installed copies when they change here, but never a copy you edited.

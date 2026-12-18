@@ -16,6 +16,11 @@ A plugin is **a folder with a `plugin.json` and a script**. No compiling, no app
 
 Only direct subfolders of `plugins/` are plugins. Folders starting with `.` are ignored.
 
+Plugins that ship with the app (`Sources/Redcar/BundledPlugins`) are installed at launch and
+updated when the app's copy changes, unless you edited the installed copy (a
+`.redcar-bundled` checksum file tells the two apart). Copies installed before that file
+existed are moved to `plugins/.backup/` before updating.
+
 ## Hot loading
 
 Redcar watches `plugins/` (FSEvents, recursive). When any file in a plugin folder is
