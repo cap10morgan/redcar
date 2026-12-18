@@ -67,6 +67,7 @@ error in the Triggers screen instead of crashing anything.
     "permissionMode": "plan",
     "model": null,
     "appendSystemPrompt": null,
+    "env": { "GH_CONFIG_DIR": "~/Library/Application Support/Redcar/accounts/github" },
     "autoRun": false
   }
 }
@@ -186,6 +187,8 @@ claude -p "<prompt>" --output-format stream-json --verbose \
 - Output streams into the Sessions screen (text, tool calls, results, cost). The raw stream is
   saved to `runs/<run-id>.jsonl`. *Copy resume command* gives `claude --resume <session>`
   to continue in a terminal.
+- `env` adds environment variables to the Claude session, templated like `prompt` with a
+  leading `~` expanded. Use it to point a CLI at the plugin's own login (`GH_CONFIG_DIR`).
 - `claude` is found on the login-shell `PATH`, or set **Settings → Claude Code path**.
 - Headless runs can't ask for permission, so anything not covered by `allowedTools` or
   `permissionMode` is denied (shown in the run). See the

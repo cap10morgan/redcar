@@ -218,8 +218,11 @@ public struct PluginManifest: Codable, Equatable, Sendable {
         public var appendSystemPrompt: String?
         /// When false (the default), a fired event waits in the inbox until the user clicks Run.
         public var autoRun: Bool
+        /// Extra environment for the Claude session, e.g. pointing `gh` at the plugin's own
+        /// login. Values are templated like `prompt`; a leading `~` is expanded.
+        public var env: [String: String]
 
-        public init(prompt: String, workingDirectory: String, allowedTools: [String] = [], permissionMode: String? = nil, model: String? = nil, appendSystemPrompt: String? = nil, autoRun: Bool = false) {
+        public init(prompt: String, workingDirectory: String, allowedTools: [String] = [], permissionMode: String? = nil, model: String? = nil, appendSystemPrompt: String? = nil, autoRun: Bool = false, env: [String: String] = [:]) {
             self.prompt = prompt
             self.workingDirectory = workingDirectory
             self.allowedTools = allowedTools
@@ -227,10 +230,11 @@ public struct PluginManifest: Codable, Equatable, Sendable {
             self.model = model
             self.appendSystemPrompt = appendSystemPrompt
             self.autoRun = autoRun
+            self.env = env
         }
 
         enum CodingKeys: String, CodingKey {
-            case prompt, workingDirectory, allowedTools, permissionMode, model, appendSystemPrompt, autoRun
+            case prompt, workingDirectory, allowedTools, permissionMode, model, appendSystemPrompt, autoRun, env
         }
 
         public init(from decoder: Decoder) throws {
@@ -242,6 +246,7 @@ public struct PluginManifest: Codable, Equatable, Sendable {
             model = try c.decodeIfPresent(String.self, forKey: .model)
             appendSystemPrompt = try c.decodeIfPresent(String.self, forKey: .appendSystemPrompt)
             autoRun = try c.decodeIfPresent(Bool.self, forKey: .autoRun) ?? false
+            env = try c.decodeIfPresent([String: String].self, forKey: .env) ?? [:]
         }
     }
 }

@@ -31,6 +31,8 @@ public final class ClaudeRun: Identifiable {
     public let action: PluginManifest.Action
     public let prompt: String
     public let workingDirectory: String
+    /// `action.env`, rendered.
+    public let environment: [String: String]
     public let createdAt = Date()
 
     public internal(set) var status: Status
@@ -44,13 +46,14 @@ public final class ClaudeRun: Identifiable {
     @ObservationIgnored var process: LineProcess?
     @ObservationIgnored var transcript: FileHandle?
 
-    init(pluginID: String, pluginName: String, event: PluginEvent, action: PluginManifest.Action, prompt: String, workingDirectory: String, status: Status) {
+    init(pluginID: String, pluginName: String, event: PluginEvent, action: PluginManifest.Action, prompt: String, workingDirectory: String, environment: [String: String] = [:], status: Status) {
         self.pluginID = pluginID
         self.pluginName = pluginName
         self.event = event
         self.action = action
         self.prompt = prompt
         self.workingDirectory = workingDirectory
+        self.environment = environment
         self.status = status
     }
 
@@ -91,6 +94,7 @@ public final class ActionRunner {
             action: manifest.action,
             prompt: template.render(manifest.action.prompt),
             workingDirectory: template.render(manifest.action.workingDirectory).expandingTilde,
+            environment: manifest.action.env.mapValues { template.render($0).expandingTilde },
             status: manifest.action.autoRun ? .queued : .awaitingApproval
         )
         runs.insert(run, at: 0)
@@ -168,7 +172,7 @@ public final class ActionRunner {
         FileManager.default.createFile(atPath: transcriptURL.path, contents: nil)
         run.transcript = try? FileHandle(forWritingTo: transcriptURL)
 
-        var env = ShellEnvironment.base()
+        var env = ShellEnvironment.base().merging(run.environment) { _, plugin in plugin }
         env["REDCAR_PLUGIN_ID"] = run.pluginID
         env["REDCAR_EVENT_ID"] = run.event.id
         let proc = LineProcess(

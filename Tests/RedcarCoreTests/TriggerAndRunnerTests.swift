@@ -111,6 +111,7 @@ final class ClaudeRunnerTests: XCTestCase {
         #!/bin/sh
         echo '{"type":"system","subtype":"init","session_id":"abc"}'
         echo "{\\"type\\":\\"assistant\\",\\"message\\":{\\"content\\":[{\\"type\\":\\"text\\",\\"text\\":\\"cwd=$(pwd)\\"}]}}"
+        echo "{\\"type\\":\\"assistant\\",\\"message\\":{\\"content\\":[{\\"type\\":\\"text\\",\\"text\\":\\"gh=$GH_CONFIG_DIR\\"}]}}"
         echo '{"type":"result","subtype":"success","is_error":false,"result":"ok","session_id":"abc"}'
         """.write(to: fake, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
@@ -119,7 +120,8 @@ final class ClaudeRunnerTests: XCTestCase {
         try FileManager.default.createDirectory(at: pluginDir, withIntermediateDirectories: true)
         let plugin = LoadedPlugin(folderName: "p", directory: pluginDir)
         plugin.manifest = PluginManifest(id: "p", name: "P", version: "1", trigger: .init(command: ["x"]),
-                                         action: .init(prompt: "Hi {{event.title}}", workingDirectory: root.path))
+                                         action: .init(prompt: "Hi {{event.title}}", workingDirectory: root.path,
+                                                      env: ["GH_CONFIG_DIR": "~/gh/{{plugin.id}}"]))
 
         let runner = ActionRunner(paths: RedcarPaths(root: root))
         runner.claudePath = fake.path
@@ -132,6 +134,8 @@ final class ClaudeRunnerTests: XCTestCase {
         XCTAssertEqual(run.status, .succeeded)
         XCTAssertEqual(run.sessionID, "abc")
         XCTAssertEqual(run.finalResult, "ok")
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        XCTAssertTrue(run.entries.contains(RunEntry(.text, "gh=\(home)/gh/p")), "\(run.entries.map(\.text))")
         // pwd prints /private/var/...; Foundation's resolvingSymlinksInPath strips /private.
         let real = String(cString: realpath(root.path, nil)!)
         XCTAssertTrue(run.entries.contains(RunEntry(.text, "cwd=\(real)")), "\(run.entries.map(\.text))")
