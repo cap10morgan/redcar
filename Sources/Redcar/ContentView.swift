@@ -23,7 +23,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
 
 struct ContentView: View {
     @State private var selection: SidebarItem? = .triggers
-    @State private var showingCreatePlugin = false
+    @State private var showingCreateTrigger = false
 
     var body: some View {
         NavigationSplitView {
@@ -42,18 +42,18 @@ struct ContentView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
-                    showingCreatePlugin = true
+                    showingCreateTrigger = true
                 } label: {
-                    Label("Create new plugin", systemImage: "plus")
+                    Label("Create new trigger", systemImage: "plus")
                 }
-                .help("Create new plugin")
+                .help("Create new trigger")
             }
         }
-        // Placeholder: this will hand off to a Claude Code skill that builds the plugin.
-        .alert("Create new plugin", isPresented: $showingCreatePlugin) {
+        // Placeholder: this will start a Claude Code session with the create-redcar-trigger skill.
+        .alert("Create new trigger", isPresented: $showingCreateTrigger) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("Not built yet. This will start Claude Code with a skill that builds your plugin and loads it without a restart.")
+            Text("Not built yet. This will start a Claude session that asks what event to watch for and what Redcar should do in response.")
         }
     }
 }
