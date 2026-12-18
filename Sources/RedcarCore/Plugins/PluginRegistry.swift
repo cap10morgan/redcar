@@ -58,6 +58,13 @@ public final class PluginRegistry {
     public let paths: RedcarPaths
     public let configStore: ConfigStore
     public private(set) var plugins: [LoadedPlugin] = []
+    /// Sign-in state per category that declares a login. Missing means not checked yet.
+    public private(set) var loginStatus: [String: ServiceLogin.Status] = [:]
+    /// Categories whose Log in is running, and what it has printed.
+    public private(set) var signingIn: Set<String> = []
+    public private(set) var loginOutput: [String: [String]] = [:]
+    /// Bumped when a login fills in settings, so open settings forms reload.
+    public private(set) var configRevision = 0
 
     /// Called on the main actor for every new event from any plugin.
     @ObservationIgnored public var onEvent: ((LoadedPlugin, PluginEvent) -> Void)?
@@ -170,8 +177,44 @@ public final class PluginRegistry {
             only.config = own
             try configStore.save(values, for: only)
         }
+        configRevision += 1
         restart(category: category)
         return true
+    }
+
+    /// False only when the category has a login and its check says signed out. Triggers in
+    /// such a category don't run, and the Triggers screen offers Log in instead.
+    public func isSignedIn(category: String) -> Bool {
+        if case .signedOut = loginStatus[category] { return false }
+        return true
+    }
+
+    /// Runs the category's check, fills empty settings it reports, and starts or stops the
+    /// category's triggers when the answer changes.
+    public func refreshLogin(category: String) async {
+        guard let ctx = login(category: category) else {
+            loginStatus[category] = nil
+            return
+        }
+        let wasSignedIn = isSignedIn(category: category)
+        let (status, found) = await ServiceLogin.checkAndDiscover(ctx)
+        loginStatus[category] = status
+        let changed = (try? applyDiscovered(found, category: category, onlyEmpty: true)) ?? false
+        if !changed && wasSignedIn != isSignedIn(category: category) { restart(category: category) }
+    }
+
+    /// The Log in button: runs the login, saves what it discovered, re-checks.
+    public func logIn(category: String) async {
+        guard let ctx = login(category: category), !signingIn.contains(category) else { return }
+        signingIn.insert(category)
+        loginOutput[category] = []
+        let (ok, discovered) = await ServiceLogin.login(ctx) { [weak self] line in
+            Task { @MainActor in self?.loginOutput[category, default: []].append(line) }
+        }
+        if ok { _ = try? applyDiscovered(discovered, category: category) }
+        await refreshLogin(category: category)
+        if ok, case .unknown = loginStatus[category] { loginStatus[category] = .signedIn("Signed in") }
+        signingIn.remove(category)
     }
 
     /// Restarts a category's triggers, e.g. after signing in.
@@ -198,6 +241,7 @@ public final class PluginRegistry {
             let existing = plugins.first { $0.folderName == name }
             let print = Self.fingerprint(of: dir)
             let plugin = existing ?? LoadedPlugin(folderName: name, directory: dir)
+            if existing == nil { plugin.enabled = !disabledIDs().contains(name) }
             if existing == nil || existing?.fingerprint != print {
                 stopTrigger(plugin)
                 plugin.fingerprint = print
@@ -217,6 +261,10 @@ public final class PluginRegistry {
         }
         plugins = next
         for p in plugins where p.supervisor == nil && p.problem == nil { startIfReady(p) }
+        // Check sign-in for categories seen for the first time.
+        for category in Set(plugins.map(\.category)) where loginStatus[category] == nil && login(category: category) != nil {
+            Task { await refreshLogin(category: category) }
+        }
     }
 
     /// Call after the user edits a plugin's settings.
@@ -227,6 +275,9 @@ public final class PluginRegistry {
 
     public func setEnabled(_ enabled: Bool, for plugin: LoadedPlugin) {
         plugin.enabled = enabled
+        var off = disabledIDs()
+        if enabled { off.remove(plugin.folderName) } else { off.insert(plugin.folderName) }
+        try? JSONEncoder().encode(off.sorted()).write(to: disabledFile, options: .atomic)
         if enabled { startIfReady(plugin) } else { stopTrigger(plugin); plugin.triggerStatus = .stopped }
     }
 
@@ -252,8 +303,21 @@ public final class PluginRegistry {
         }
     }
 
+    /// Switched-off triggers, remembered across launches.
+    private var disabledFile: URL { paths.config.appendingPathComponent("disabled.json") }
+
+    private func disabledIDs() -> Set<String> {
+        guard let data = try? Data(contentsOf: disabledFile),
+              let ids = try? JSONDecoder().decode([String].self, from: data) else { return [] }
+        return Set(ids)
+    }
+
     private func startIfReady(_ plugin: LoadedPlugin) {
         guard plugin.enabled, plugin.supervisor == nil, let m = plugin.manifest else { return }
+        guard isSignedIn(category: plugin.category) else {
+            plugin.triggerStatus = .idle
+            return
+        }
         plugin.missingConfig = configStore.missingRequired(for: m)
         guard plugin.missingConfig.isEmpty else {
             plugin.triggerStatus = .idle

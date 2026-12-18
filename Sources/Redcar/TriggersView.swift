@@ -25,12 +25,7 @@ struct TriggersView: View {
                     ForEach(engine.registry.categories, id: \.name) { category in
                         DisclosureGroup(isExpanded: isExpanded(category.name)) {
                             ForEach(category.plugins) { plugin in
-                                Button { dialogFor = plugin } label: {
-                                    PluginRow(plugin: plugin)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
+                                PluginRow(plugin: plugin) { dialogFor = plugin }
                             }
                         } label: {
                             Label {
@@ -65,20 +60,51 @@ struct TriggersView: View {
     }
 }
 
+/// A checkbox to turn the trigger on or off, its name and status (click for the dialog),
+/// and, while the service is signed out, the Log in button right in the row.
 private struct PluginRow: View {
+    @Environment(RedcarEngine.self) private var engine
     let plugin: LoadedPlugin
+    let open: () -> Void
 
     var body: some View {
-        Label {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(plugin.displayName)
-                Text(statusText(plugin))
-                    .font(.caption)
-                    .foregroundStyle(plugin.problem == nil ? Color.secondary : Color.red)
-                    .lineLimit(1)
+        let registry = engine.registry
+        let signedIn = registry.isSignedIn(category: plugin.category)
+        HStack {
+            Toggle("Enabled", isOn: Binding(
+                get: { plugin.enabled && signedIn },
+                set: { registry.setEnabled($0, for: plugin) }
+            ))
+            .toggleStyle(.checkbox)
+            .labelsHidden()
+            .disabled(!signedIn || plugin.manifest == nil)
+            .help(signedIn ? "Turn this trigger on or off" : "Log in to \(plugin.category) first")
+
+            Button(action: open) {
+                Label {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(plugin.displayName)
+                        Text(signedIn ? statusText(plugin) : "Not signed in to \(plugin.category)")
+                            .font(.caption)
+                            .foregroundStyle(plugin.problem == nil ? Color.secondary : Color.red)
+                            .lineLimit(1)
+                    }
+                } icon: {
+                    PluginImage(file: plugin.iconFile, symbol: plugin.manifest?.icon ?? "puzzlepiece.extension")
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
-        } icon: {
-            PluginImage(file: plugin.iconFile, symbol: plugin.manifest?.icon ?? "puzzlepiece.extension")
+            .buttonStyle(.plain)
+            .opacity(signedIn ? 1 : 0.5)
+
+            if !signedIn {
+                if registry.signingIn.contains(plugin.category) {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Button("Log in") { Task { await registry.logIn(category: plugin.category) } }
+                }
+            }
         }
     }
 }
@@ -105,16 +131,14 @@ private struct TriggerDialog: View {
     let plugin: LoadedPlugin
     let modify: ((LoadedPlugin) throws -> Void)?
     @State private var modifyError: String?
-    /// Bumped when a login fills in settings, so the settings form reloads.
-    @State private var configVersion = 0
 
     var body: some View {
         VStack(spacing: 0) {
             header.padding()
             Divider()
             Form {
-                if let login = engine.registry.login(category: plugin.category) {
-                    AccountSection(category: plugin.category, login: login) { configVersion += 1 }
+                if engine.registry.login(category: plugin.category) != nil {
+                    AccountSection(category: plugin.category)
                 }
                 if let m = plugin.manifest, !m.config.isEmpty {
                     ConfigSection(
@@ -126,7 +150,7 @@ private struct TriggerDialog: View {
                             engine.registry.configChanged(plugin)
                         }
                     )
-                    .id(configVersion)
+                    .id(engine.registry.configRevision)
                 }
                 statusSection
                 Section("Log") {
@@ -175,6 +199,7 @@ private struct TriggerDialog: View {
                 get: { plugin.enabled },
                 set: { engine.registry.setEnabled($0, for: plugin) }
             ))
+            .disabled(!engine.registry.isSignedIn(category: plugin.category))
             if let m = plugin.manifest {
                 LabeledContent("Checks", value: m.trigger.mode == .poll ? "Every \(m.trigger.intervalSeconds)s" : "Continuously")
                 LabeledContent("Starts Claude", value: m.action.autoRun ? "Automatically" : "After you approve")
@@ -216,17 +241,14 @@ private struct TriggerDialog: View {
 private struct AccountSection: View {
     @Environment(RedcarEngine.self) private var engine
     let category: String
-    let login: ServiceLogin.Context
-    /// Called when signing in filled in settings.
-    let onDiscovered: () -> Void
-    @State private var status: ServiceLogin.Status?
-    @State private var signingIn = false
-    @State private var output: [String] = []
 
     var body: some View {
+        let registry = engine.registry
+        let signingIn = registry.signingIn.contains(category)
+        let output = registry.loginOutput[category] ?? []
         Section("\(category) account") {
             HStack {
-                switch status {
+                switch registry.loginStatus[category] {
                 case .signedIn(let who):
                     Label(who, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
                     Spacer()
@@ -239,53 +261,20 @@ private struct AccountSection: View {
                     if signingIn {
                         ProgressView().controlSize(.small)
                     } else {
-                        Button("Log in to \(category)") { Task { await signIn() } }
+                        Button("Log in to \(category)") { Task { await registry.logIn(category: category) } }
                     }
                 }
             }
             // The login's own words ("Your code is ABCD-1234 (already copied)") are the
             // instructions, so the newest line is shown large.
-            if signingIn || !isSignedIn, let last = output.last {
+            if signingIn || !registry.isSignedIn(category: category), let last = output.last {
                 ForEach(Array(output.suffix(4).dropLast().enumerated()), id: \.offset) { _, line in
                     Text(line).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
                 }
                 Text(last).font(.title3.weight(.medium)).textSelection(.enabled)
             }
         }
-        .task { await refresh() }
-    }
-
-    private var isSignedIn: Bool {
-        if case .signedIn = status { return true }
-        return false
-    }
-
-    /// Runs check, filling any empty settings it reports (e.g. from an earlier login).
-    private func refresh() async {
-        // Re-read the context each time: saved settings change what check sees.
-        let (checked, found) = await ServiceLogin.checkAndDiscover(engine.registry.login(category: category) ?? login)
-        status = checked
-        if (try? engine.registry.applyDiscovered(found, category: category, onlyEmpty: true)) == true {
-            onDiscovered()
-        }
-    }
-
-    private func signIn() async {
-        signingIn = true
-        output = []
-        let (ok, discovered) = await ServiceLogin.login(login) { line in
-            Task { @MainActor in output.append(line) }
-        }
-        if ok, !discovered.isEmpty {
-            _ = try? engine.registry.applyDiscovered(discovered, category: category)
-            onDiscovered()
-        }
-        await refresh()
-        if ok {
-            if case .unknown = status { status = .signedIn("Signed in to \(category)") }
-            engine.registry.restart(category: category)
-        }
-        signingIn = false
+        .task { await registry.refreshLogin(category: category) }
     }
 }
 

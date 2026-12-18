@@ -253,6 +253,9 @@ final class ServiceLoginTests: XCTestCase {
 
         let before = await ServiceLogin.check(ctx)
         XCTAssertEqual(before, .signedOut("nope"))
+        await registry.refreshLogin(category: "GitHub")
+        XCTAssertFalse(registry.isSignedIn(category: "GitHub"))
+        XCTAssertFalse(try XCTUnwrap(registry.plugin(id: "gh")).isRunning, "signed-out triggers don't run")
         let lines = LockedLines()
         let result = await ServiceLogin.login(ctx) { lines.append($0) }
         XCTAssertTrue(result.ok)
@@ -276,6 +279,19 @@ final class ServiceLoginTests: XCTestCase {
         XCTAssertEqual(after2["user"], "cap")
         XCTAssertEqual(after2["repo"], "r2")
         XCTAssertFalse(try registry.applyDiscovered(["user": "cap"], category: "GitHub"), "no change, no restart")
+
+        await registry.refreshLogin(category: "GitHub")
+        XCTAssertTrue(registry.isSignedIn(category: "GitHub"))
+        let gh = try XCTUnwrap(registry.plugin(id: "gh"))
+        XCTAssertTrue(gh.isRunning)
+
+        // Switching a trigger off is remembered by a fresh registry.
+        registry.setEnabled(false, for: gh)
+        XCTAssertFalse(gh.isRunning)
+        let again = PluginRegistry(paths: paths, configStore: registry.configStore)
+        again.reload()
+        defer { again.stop() }
+        XCTAssertEqual(again.plugin(id: "gh")?.enabled, false)
     }
 }
 
