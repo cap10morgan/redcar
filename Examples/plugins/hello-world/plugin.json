@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "hello-world",
+  "name": "Hello world",
+  "version": "0.1.0",
+  "description": "Fires once a minute with the current time. Copy this folder to start a new plugin.",
+  "icon": "hand.wave",
+  "category": "Examples",
+  "config": [
+    { "key": "repo_path", "label": "Folder Claude works in", "type": "path", "required": true, "default": "~" },
+    { "key": "greeting", "label": "Greeting", "type": "string", "default": "Hello" }
+  ],
+  "trigger": {
+    "command": ["./trigger.sh"],
+    "mode": "poll",
+    "intervalSeconds": 60,
+    "fireOnFirstRun": true
+  },
+  "action": {
+    "prompt": "{{config.greeting}}! The {{plugin.name}} plugin fired at {{event.data.time}}. Reply with one short sentence and do nothing else.",
+    "workingDirectory": "{{config.repo_path}}",
+    "allowedTools": [],
+    "autoRun": false
+  }
+}

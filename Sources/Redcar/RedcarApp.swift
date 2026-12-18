@@ -1,13 +1,17 @@
+import RedcarCore
 import SwiftUI
 
 @main
 struct RedcarApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @State private var engine = RedcarEngine()
 
     var body: some Scene {
         WindowGroup("Redcar") {
             ContentView()
-                .frame(minWidth: 640, minHeight: 400)
+                .environment(engine)
+                .frame(minWidth: 760, minHeight: 460)
+                .task { engine.start() }
         }
         Settings {
             SettingsView()
