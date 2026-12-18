@@ -56,6 +56,10 @@ for site in "${sites[@]-}"; do
     security add-generic-password -U -s "Redcar Jira" -a "$email" -l "Redcar Jira ($site)" -w "$token"
     mkdir -p "$(dirname "$JIRA_ACCOUNT_FILE")"
     jq -n --arg site "$site" --arg email "$email" '{site: $site, email: $email}' >"$JIRA_ACCOUNT_FILE"
+    # Show what we found in the category's settings.
+    if [[ -n "${REDCAR_LOGIN_CONFIG:-}" ]]; then
+      jq -n --arg site "${site#https://}" --arg email "$email" '{site: $site, email: $email}' >"$REDCAR_LOGIN_CONFIG"
+    fi
     echo "Signed in to Jira as $(jq -r .displayName <<<"$me") at ${site#https://}."
     exit 0
   done
