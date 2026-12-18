@@ -34,6 +34,7 @@ error in the Triggers screen instead of crashing anything.
   "description": "Fires when someone asks you to review a pull request.",
   "author": "you",
   "icon": "eye",
+  "category": "GitHub",
 
   "config": [
     { "key": "repo_path", "label": "Local checkout", "type": "path",   "required": true },
@@ -70,6 +71,7 @@ error in the Triggers screen instead of crashing anything.
 | `name` | yes | Shown in the app. |
 | `version`, `description`, `author` | no | Shown in the app. |
 | `icon` | no | An SF Symbol name. |
+| `category` | no | The tool the trigger mainly works with, e.g. `"Jira"` or `"GitHub"`. The Triggers screen groups by it (collapsed by default); missing means "Other". |
 | `config[]` | no | Settings the user fills in. See below. |
 | `trigger` | yes | How events are produced. See below. |
 | `action` | yes | What Claude Code is asked to do. See below. |

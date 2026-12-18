@@ -16,6 +16,8 @@ public struct PluginManifest: Codable, Equatable, Sendable {
     public var author: String?
     /// SF Symbol name shown in the plugin list.
     public var icon: String?
+    /// The tool the trigger mainly works with ("Jira", "GitHub"). Triggers are grouped by it.
+    public var category: String?
     public var config: [ConfigField]
     public var trigger: Trigger
     public var action: Action
@@ -28,6 +30,7 @@ public struct PluginManifest: Codable, Equatable, Sendable {
         description: String? = nil,
         author: String? = nil,
         icon: String? = nil,
+        category: String? = nil,
         config: [ConfigField] = [],
         trigger: Trigger,
         action: Action
@@ -39,13 +42,14 @@ public struct PluginManifest: Codable, Equatable, Sendable {
         self.description = description
         self.author = author
         self.icon = icon
+        self.category = category
         self.config = config
         self.trigger = trigger
         self.action = action
     }
 
     enum CodingKeys: String, CodingKey {
-        case schemaVersion, id, name, version, description, author, icon, config, trigger, action
+        case schemaVersion, id, name, version, description, author, icon, category, config, trigger, action
     }
 
     public init(from decoder: Decoder) throws {
@@ -57,6 +61,7 @@ public struct PluginManifest: Codable, Equatable, Sendable {
         description = try c.decodeIfPresent(String.self, forKey: .description)
         author = try c.decodeIfPresent(String.self, forKey: .author)
         icon = try c.decodeIfPresent(String.self, forKey: .icon)
+        category = try c.decodeIfPresent(String.self, forKey: .category)
         config = try c.decodeIfPresent([ConfigField].self, forKey: .config) ?? []
         trigger = try c.decode(Trigger.self, forKey: .trigger)
         action = try c.decode(Action.self, forKey: .action)

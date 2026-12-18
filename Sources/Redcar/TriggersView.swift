@@ -4,6 +4,8 @@ import SwiftUI
 struct TriggersView: View {
     @Environment(RedcarEngine.self) private var engine
     @State private var selectedID: String?
+    /// Categories start collapsed.
+    @State private var expanded: Set<String> = []
 
     var body: some View {
         let plugins = engine.registry.plugins
@@ -18,8 +20,17 @@ struct TriggersView: View {
                 }
             } else {
                 HSplitView {
-                    List(plugins, selection: $selectedID) { plugin in
-                        PluginRow(plugin: plugin).tag(plugin.id)
+                    List(selection: $selectedID) {
+                        ForEach(engine.registry.categories, id: \.name) { category in
+                            DisclosureGroup(isExpanded: isExpanded(category.name)) {
+                                ForEach(category.plugins) { plugin in
+                                    PluginRow(plugin: plugin).tag(plugin.id)
+                                }
+                            } label: {
+                                Text(category.name).font(.headline)
+                                    .badge(category.plugins.count)
+                            }
+                        }
                     }
                     .frame(minWidth: 220, idealWidth: 260)
                     Group {
@@ -37,6 +48,13 @@ struct TriggersView: View {
         .toolbar {
             Button("Open plugins folder", systemImage: "folder", action: openPluginsFolder)
         }
+    }
+
+    private func isExpanded(_ name: String) -> Binding<Bool> {
+        Binding(
+            get: { expanded.contains(name) },
+            set: { if $0 { expanded.insert(name) } else { expanded.remove(name) } }
+        )
     }
 
     private func openPluginsFolder() {

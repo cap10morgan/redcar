@@ -193,4 +193,23 @@ final class PluginRegistryTests: XCTestCase {
             try await Task.sleep(nanoseconds: 100_000_000)
         }
     }
+
+    @MainActor
+    func testGroupsByCategoryWithOtherLast() throws {
+        let paths = RedcarPaths(root: try tempDir())
+        for (id, category) in [("b", "jira"), ("a", "GitHub"), ("c", nil), ("d", "Jira")] {
+            let dir = paths.plugins.appendingPathComponent(id)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let cat = category.map { "\"category\":\"\($0)\"," } ?? ""
+            try """
+            {"id":"\(id)","name":"\(id.uppercased())",\(cat)"trigger":{"command":["/bin/sh","-c","true"]},
+             "action":{"prompt":"p","workingDirectory":"/tmp"}}
+            """.write(to: dir.appendingPathComponent("plugin.json"), atomically: true, encoding: .utf8)
+        }
+        let registry = PluginRegistry(paths: paths, configStore: ConfigStore(paths: paths, secrets: MemorySecretStore()))
+        registry.reload()
+        defer { registry.stop() }
+        XCTAssertEqual(registry.categories.map(\.name), ["GitHub", "Jira", "jira", "Other"])
+        XCTAssertEqual(registry.categories.first?.plugins.map(\.id), ["a"])
+    }
 }

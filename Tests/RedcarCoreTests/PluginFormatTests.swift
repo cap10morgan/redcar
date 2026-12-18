@@ -6,6 +6,7 @@ final class PluginFormatTests: XCTestCase {
     {
       "id": "gh-review",
       "name": "Review requested",
+      "category": "GitHub",
       "config": [
         {"key": "repo_path", "label": "Repo", "type": "path", "required": true},
         {"key": "token", "label": "Token", "type": "secret", "required": true},
@@ -20,6 +21,7 @@ final class PluginFormatTests: XCTestCase {
     func testDecodesWithDefaults() throws {
         let m = try JSONDecoder().decode(PluginManifest.self, from: Data(Self.manifestJSON.utf8))
         XCTAssertEqual(m.schemaVersion, 1)
+        XCTAssertEqual(m.category, "GitHub")
         XCTAssertEqual(m.version, "0.0.0")
         XCTAssertEqual(m.trigger.command, ["./trigger.sh"])
         XCTAssertEqual(m.trigger.mode, .poll)

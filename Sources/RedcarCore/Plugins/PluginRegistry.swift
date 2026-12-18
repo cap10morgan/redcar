@@ -22,6 +22,10 @@ public final class LoadedPlugin: Identifiable {
 
     public var id: String { manifest?.id ?? folderName }
     public var displayName: String { manifest?.name ?? folderName }
+    public var category: String {
+        let c = manifest?.category?.trimmingCharacters(in: .whitespaces) ?? ""
+        return c.isEmpty ? PluginRegistry.otherCategory : c
+    }
     public var isRunning: Bool { supervisor != nil }
 
     init(folderName: String, directory: URL) {
@@ -71,6 +75,18 @@ public final class PluginRegistry {
         watcher?.stop()
         watcher = nil
         for p in plugins { stopTrigger(p) }
+    }
+
+    static let otherCategory = "Other"
+
+    /// Plugins grouped by category, categories by name with "Other" last.
+    public var categories: [(name: String, plugins: [LoadedPlugin])] {
+        Dictionary(grouping: plugins, by: \.category)
+            .map { (name: $0.key, plugins: $0.value.sorted { $0.displayName < $1.displayName }) }
+            .sorted { a, b in
+                if (a.name == Self.otherCategory) != (b.name == Self.otherCategory) { return b.name == Self.otherCategory }
+                return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+            }
     }
 
     public func plugin(id: String) -> LoadedPlugin? {
