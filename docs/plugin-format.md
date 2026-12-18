@@ -105,7 +105,7 @@ error in the Triggers screen instead of crashing anything.
 ### `login` (one-button sign-in)
 
 ```json
-"login": { "command": ["./login.sh"], "check": ["./check-login.sh"] }
+"login": { "command": ["./login.sh"], "check": ["./check-login.sh"], "logout": ["./logout.sh"] }
 ```
 
 Signing in to a service should take as few steps as possible, ideally **no copy and paste**.
@@ -128,6 +128,9 @@ the category: the first plugin in the category that declares one is used. Each t
 - `check`: exit 0 when signed in and print who as the first line ("Signed in as wes"); exit
   non-zero when not, with the reason as the first line. Optional, but without it Redcar can't
   show the status.
+- `logout`: forget the sign-in (delete the token you stored) and exit 0. Optional; when
+  present, the dialog shows **Log out** next to the account. Leave discovered settings alone
+  so logging in again is quick. Redcar re-runs `check` afterwards, which stops the triggers.
 - After a successful login the category's triggers restart.
 - Prefer the vendor's own CLI web login (`gh auth login --web`, Atlassian's `acli`), which
   keeps credentials in that tool's store so the trigger just calls the CLI.

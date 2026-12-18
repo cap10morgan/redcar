@@ -143,10 +143,13 @@ public struct PluginManifest: Codable, Equatable, Sendable {
         public var command: [String]
         /// Exits 0 when signed in; its first stdout line is shown ("Signed in as wes").
         public var check: [String]?
+        /// Forgets the sign-in (deletes the token). Without it there is no Log out button.
+        public var logout: [String]?
 
-        public init(command: [String], check: [String]? = nil) {
+        public init(command: [String], check: [String]? = nil, logout: [String]? = nil) {
             self.command = command
             self.check = check
+            self.logout = logout
         }
     }
 

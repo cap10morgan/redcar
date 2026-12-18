@@ -108,10 +108,10 @@ check "uses the site and email saved by Log in" "1" "$(grep search/jql "$work/ca
 
 echo "# shared lib"
 check "lib.sh copies are identical" "1" "$(for f in "$plugins"/*/lib.sh; do cksum <"$f"; done | sort -u | wc -l | tr -d " ")"
-for f in login.sh check-login.sh; do
+for f in login.sh check-login.sh logout.sh; do
   check "GitHub $f copies are identical" "1" "$(for p in "$plugins"/github-*/; do cksum <"$p/$f"; done | sort -u | wc -l | tr -d " ")"
 done
-for f in "$plugins"/*/login.sh "$plugins"/*/check-login.sh; do
+for f in "$plugins"/*/login.sh "$plugins"/*/check-login.sh "$plugins"/*/logout.sh; do
   check "$(basename "$(dirname "$f")")/$(basename "$f") is executable and parses" "ok" "$([[ -x "$f" ]] && bash -n "$f" && echo ok)"
 done
 for f in "$plugins"/*/plugin.json; do

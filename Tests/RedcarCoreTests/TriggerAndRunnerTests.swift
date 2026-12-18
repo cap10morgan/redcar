@@ -234,13 +234,14 @@ final class ServiceLoginTests: XCTestCase {
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
         }
         try script("login.sh", "echo opening browser\ntouch \"$REDCAR_STATE_DIR/ok\"\necho '{\"user\":\"cap\",\"repo\":\"r\",\"token\":\"no\",\"junk\":\"x\"}' > \"$REDCAR_LOGIN_CONFIG\"\n")
+        try script("logout.sh", "rm \"$REDCAR_STATE_DIR/ok\"\n")
         try script("check.sh", "if [ -f \"$REDCAR_STATE_DIR/ok\" ]; then echo \"Signed in as $REDCAR_CONFIG_USER\"; else echo nope; exit 1; fi\n")
         try """
         {"id":"gh","name":"GH","category":"GitHub",
          "config":[{"key":"user","label":"User","default":"wes","shared":true},
                    {"key":"repo","label":"Repo"},
                    {"key":"token","label":"Token","type":"secret","shared":true}],
-         "login":{"command":["./login.sh"],"check":["./check.sh"]},
+         "login":{"command":["./login.sh"],"check":["./check.sh"],"logout":["./logout.sh"]},
          "trigger":{"command":["/bin/sh","-c","true"]},"action":{"prompt":"p","workingDirectory":"/tmp"}}
         """.write(to: dir.appendingPathComponent("plugin.json"), atomically: true, encoding: .utf8)
         try FileManager.default.createDirectory(at: paths.stateDirectory(for: "gh"), withIntermediateDirectories: true)
@@ -292,6 +293,14 @@ final class ServiceLoginTests: XCTestCase {
         again.reload()
         defer { again.stop() }
         XCTAssertEqual(again.plugin(id: "gh")?.enabled, false)
+
+        // Log out forgets the sign-in, stops the triggers and keeps the settings.
+        registry.setEnabled(true, for: gh)
+        XCTAssertTrue(registry.canLogOut(category: "GitHub"))
+        await registry.logOut(category: "GitHub")
+        XCTAssertFalse(registry.isSignedIn(category: "GitHub"))
+        XCTAssertFalse(gh.isRunning)
+        XCTAssertEqual(registry.configStore.resolvedValues(for: m)["user"], "cap")
     }
 }
 

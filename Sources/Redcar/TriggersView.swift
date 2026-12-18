@@ -264,6 +264,11 @@ private struct AccountSection: View {
                 case .signedIn(let who):
                     Label(who, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
                     Spacer()
+                    if signingIn {
+                        ProgressView().controlSize(.small)
+                    } else if registry.canLogOut(category: category) {
+                        Button("Log out") { Task { await registry.logOut(category: category) } }
+                    }
                 case nil:
                     Text("Checking…").foregroundStyle(.secondary)
                     Spacer()

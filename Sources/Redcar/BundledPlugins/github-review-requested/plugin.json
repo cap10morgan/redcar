@@ -3,7 +3,7 @@
   "name": "Review PRs when I am requested",
   "category": "GitHub",
   "categoryIcon": "githubTemplate.png",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "Fires when a pull request newly requests your review (directly or via one of your teams). PRs already awaiting your review when the trigger starts do not fire.",
   "login": {
     "command": [
@@ -11,6 +11,9 @@
     ],
     "check": [
       "./check-login.sh"
+    ],
+    "logout": [
+      "./logout.sh"
     ]
   },
   "config": [

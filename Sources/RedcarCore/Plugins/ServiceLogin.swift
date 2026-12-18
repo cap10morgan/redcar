@@ -56,6 +56,12 @@ public enum ServiceLogin {
         return code == 0 ? (true, discovered) : (false, [:])
     }
 
+    /// Runs `logout`. Exit 0 means the sign-in is gone.
+    public static func logout(_ ctx: Context) async -> Bool {
+        guard let logout = ctx.login.logout else { return false }
+        return await run(logout, ctx, timeout: 30, onLine: nil).0 == 0
+    }
+
     static func run(_ command: [String], _ ctx: Context, timeout: TimeInterval,
                     onLine: (@Sendable (String) -> Void)?) async -> (Int32, [String], [String]) {
         guard let resolved = TriggerSupervisor.resolve(command, in: ctx.pluginDirectory) else {

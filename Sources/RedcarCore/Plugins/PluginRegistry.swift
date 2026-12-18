@@ -217,6 +217,24 @@ public final class PluginRegistry {
         signingIn.remove(category)
     }
 
+    /// Whether the category's login can sign out, so the dialog offers Log out.
+    public func canLogOut(category: String) -> Bool {
+        login(category: category)?.login.logout != nil
+    }
+
+    /// The Log out button: forgets the sign-in, then re-checks, which stops the triggers.
+    /// Settings the login discovered (site, email) stay, so logging in again is quicker.
+    public func logOut(category: String) async {
+        guard let ctx = login(category: category), !signingIn.contains(category) else { return }
+        signingIn.insert(category)
+        loginOutput[category] = []
+        if !(await ServiceLogin.logout(ctx)) {
+            loginOutput[category] = ["Couldn't log out of \(category)."]
+        }
+        await refreshLogin(category: category)
+        signingIn.remove(category)
+    }
+
     /// Restarts a category's triggers, e.g. after signing in.
     public func restart(category: String) {
         for p in plugins where p.category == category { configChanged(p) }
