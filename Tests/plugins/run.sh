@@ -10,7 +10,7 @@ mkdir -p "$work/bin"
 pass=0; fail=0
 
 # Stubs print $STUB_DIR/response (and log args); exit $STUB_EXIT (default 0).
-for cmd in gh curl; do
+for cmd in gh acli; do
   cat >"$work/bin/$cmd" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$STUB_DIR/calls"
@@ -78,27 +78,39 @@ echo '{"errors":[{"message":"INSUFFICIENT_SCOPES"}]}' >"$work/response"
 out="$( (cd "$plugins/github-issue-in-progress" && ./trigger.sh 2>/dev/null) || echo ERR)"
 check "GraphQL errors exit non-zero" "ERR" "$out"
 
-issue() { jq -n --arg k "$1" --arg d "${2:-2026-01-01}" '{key: $k, fields: {summary: "S", status: {name: "In Progress"},
-  issuetype: {name: "Task"}, priority: {name: "P2"}, project: {key: "P"}, statuscategorychangedate: $d}}'; }
+issue() { jq -n --arg k "$1" --arg d "${2:-2026-01-01}" '{key: $k, self: "https://acme.atlassian.net/rest/api/3/issue/1",
+  fields: {summary: "S", status: {name: "In Progress"}, issuetype: {name: "Task"}, priority: {name: "P2"},
+  project: {key: "P"}, statuscategorychangedate: $d}}'; }
 issues() { local items=(); for i in "$@"; do items+=("$(issue ${i/:/ })"); done
-  jq -s '{issues: ., isLast: true}' <<<"${items[*]:-}" >"$work/response"; }
+  jq -s '.' <<<"${items[*]:-}" >"$work/response"; }
 
 echo "# jira-in-progress"
-reset; export REDCAR_CONFIG_BASE_URL="https://acme.atlassian.net/" REDCAR_CONFIG_EMAIL=e REDCAR_CONFIG_API_TOKEN=t
+reset
 issues P-1;      check "first poll emits nothing" "" "$(poll jira-in-progress)"
 issues P-1 P-2;  check "newly in-progress issue fires" "jira:P-2@2026-01-01" "$(poll jira-in-progress)"
 issues P-1;      check "issue leaving emits nothing" "" "$(poll jira-in-progress)"
 issues P-1 P-2:2026-02-01; check "moved back to in progress fires again" "jira:P-2@2026-02-01" "$(poll jira-in-progress)"
-check "uses enhanced JQL search endpoint" "4" "$(grep -c 'https://acme.atlassian.net/rest/api/3/search/jql' "$work/calls")"
-check "default JQL" "1" "$(sed -n 1p "$work/calls" | grep -c 'assignee = currentUser() AND status = \\"In Progress\\"')"
+check "default JQL" "4" "$(grep -c 'assignee = currentUser() AND status = "In Progress"' "$work/calls")"
 url="$(cd "$plugins/jira-in-progress" && issues P-1 P-3 && ./trigger.sh 2>/dev/null | jq -r .url)"
 check "event url points at the issue" "https://acme.atlassian.net/browse/P-3" "$url"
+issues P-1 P-3 P-4; jq '{issues: .}' "$work/response" >"$work/r2" && mv "$work/r2" "$work/response"
+check "accepts {issues: [...]} output too" "jira:P-4@2026-01-01" "$(poll jira-in-progress)"
+export STUB_EXIT=1
+out="$( (cd "$plugins/jira-in-progress" && ./trigger.sh 2>/dev/null) || echo ERR)"
+check "acli failure exits non-zero" "ERR" "$out"
+unset STUB_EXIT
 
 echo "# shared lib"
 check "lib.sh copies are identical" "1" "$(for f in "$plugins"/*/lib.sh; do cksum <"$f"; done | sort -u | wc -l | tr -d " ")"
+for f in login.sh check-login.sh; do
+  check "GitHub $f copies are identical" "1" "$(for p in "$plugins"/github-*/; do cksum <"$p/$f"; done | sort -u | wc -l | tr -d " ")"
+done
+for f in "$plugins"/*/login.sh "$plugins"/*/check-login.sh; do
+  check "$(basename "$(dirname "$f")")/$(basename "$f") is executable and parses" "ok" "$([[ -x "$f" ]] && bash -n "$f" && echo ok)"
+done
 for f in "$plugins"/*/plugin.json; do
   check "manifest $(basename "$(dirname "$f")") valid" "true" \
-    "$(jq '(.id|type=="string") and (.name|type=="string") and (.category|type=="string")
+    "$(jq '(.id|type=="string") and (.name|type=="string") and (.category|type=="string") and (.login.command|type=="array")
       and (.trigger.command|type=="array") and (.action.prompt|type=="string")' "$f")"
 done
 

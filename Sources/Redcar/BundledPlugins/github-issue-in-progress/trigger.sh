@@ -8,11 +8,9 @@
 #   REDCAR_CONFIG_STATUS       status name, default "In Progress"
 #   REDCAR_CONFIG_PROJECT      optional; only this project (board title)
 #   REDCAR_CONFIG_EXTRA_QUERY  optional extra search qualifiers, e.g. "org:acme"
-#   REDCAR_CONFIG_TOKEN        optional; otherwise uses `gh auth` login.
-#                              Needs the read:project scope: `gh auth refresh -s read:project`
+# Uses gh's login (login.sh), which includes the read:project scope.
 source "$(dirname "$0")/lib.sh"
 
-[[ -n "${REDCAR_CONFIG_TOKEN:-}" ]] && export GH_TOKEN="$REDCAR_CONFIG_TOKEN"
 state="$(redcar_state_dir)/issue-in-progress.json"
 status="${REDCAR_CONFIG_STATUS:-In Progress}"
 

@@ -3,30 +3,17 @@
   "name": "Issue is assigned to me and moved to 'In Progress'",
   "category": "Jira",
   "categoryIcon": "jira.png",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Fires when a Jira issue assigned to you enters In Progress (or is assigned to you while already in progress), and starts a session that implements it. Issues already in progress when the trigger starts do not fire.",
+  "login": {
+    "command": [
+      "./login.sh"
+    ],
+    "check": [
+      "./check-login.sh"
+    ]
+  },
   "config": [
-    {
-      "key": "base_url",
-      "label": "Jira site URL (https://acme.atlassian.net)",
-      "type": "string",
-      "required": true,
-      "shared": true
-    },
-    {
-      "key": "email",
-      "label": "Atlassian account email",
-      "type": "string",
-      "required": true,
-      "shared": true
-    },
-    {
-      "key": "api_token",
-      "label": "Atlassian API token",
-      "type": "secret",
-      "required": true,
-      "shared": true
-    },
     {
       "key": "repo_path",
       "label": "Local checkout to work in",

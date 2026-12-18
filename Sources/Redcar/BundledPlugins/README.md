@@ -17,9 +17,11 @@ The shared logic is in `lib.sh` (one identical copy per plugin, because each
 plugin folder must be self-contained once installed). `Tests/plugins/run.sh` checks the
 copies match.
 
-Requirements: `bash`, `jq`, `curl`, and `gh` logged in (or a token in settings)
-for the GitHub plugins. The GitHub issue trigger reads Projects, so its token
-needs the `read:project` scope (`gh auth refresh -s read:project`). Jira uses an Atlassian API token with the enhanced JQL
-search endpoint (`POST /rest/api/3/search/jql`).
+Signing in: each category has a **Log in** button that runs the plugin's
+`login.sh`. GitHub uses `gh auth login --web` (the one-time code goes on the
+clipboard and the browser opens on the right page). Jira uses the Atlassian CLI's
+browser sign-in, `acli jira auth login --web`. Nothing to create or paste.
+Requirements: `bash`, `jq`, `gh` (`brew install gh`) and `acli`
+(`brew tap atlassian/homebrew-acli && brew install acli`).
 
 Run the tests: `Tests/plugins/run.sh`. Redcar copies these folders into its plugins folder at launch if they are not installed yet (it never overwrites your edits).

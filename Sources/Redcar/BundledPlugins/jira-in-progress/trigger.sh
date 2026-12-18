@@ -1,54 +1,39 @@
 #!/usr/bin/env bash
 # Redcar trigger: a Jira issue assigned to me moves to "In Progress".
-# Runs a JQL search each poll and emits an event for each issue that newly
-# matches (newly assigned to me while in progress, or newly moved to in progress).
+# Runs a JQL search each poll with the Atlassian CLI (acli, signed in through
+# the browser by login.sh) and emits an event for each issue that newly matches:
+# newly assigned to me while in progress, or newly moved to in progress.
 #
 # Config (env):
-#   REDCAR_CONFIG_BASE_URL   required; e.g. https://acme.atlassian.net
-#   REDCAR_CONFIG_EMAIL      required; Atlassian account email
-#   REDCAR_CONFIG_API_TOKEN  required; https://id.atlassian.com/manage-profile/security/api-tokens
-#   REDCAR_CONFIG_STATUS     status name, default "In Progress"
-#   REDCAR_CONFIG_JQL        optional; overrides the whole query
+#   REDCAR_CONFIG_STATUS  status name, default "In Progress"
+#   REDCAR_CONFIG_JQL     optional; overrides the whole query
 source "$(dirname "$0")/lib.sh"
 
-redcar_require BASE_URL
-redcar_require EMAIL
-redcar_require API_TOKEN
 state="$(redcar_state_dir)/in-progress.json"
-
-base="${REDCAR_CONFIG_BASE_URL%/}"
 status="${REDCAR_CONFIG_STATUS:-In Progress}"
 jql="${REDCAR_CONFIG_JQL:-assignee = currentUser() AND status = \"${status//\"/\\\"}\" ORDER BY updated DESC}"
 
-issues="[]"
-token=""
-for _ in $(seq 1 20); do   # at most 20 pages x 100 issues
-  body="$(jq -cn --arg jql "$jql" --arg token "$token" '{
-    jql: $jql, maxResults: 100,
-    fields: ["summary", "status", "issuetype", "priority", "project", "statuscategorychangedate"]
-  } + (if $token == "" then {} else {nextPageToken: $token} end)')"
-  # Enhanced JQL search endpoint (the older /rest/api/3/search is deprecated).
-  page="$(curl -sS --fail-with-body \
-    -u "$REDCAR_CONFIG_EMAIL:$REDCAR_CONFIG_API_TOKEN" \
-    -H 'Accept: application/json' -H 'Content-Type: application/json' \
-    -X POST "$base/rest/api/3/search/jql" --data "$body")"
-  issues="$(jq -c --argjson acc "$issues" '$acc + .issues' <<<"$page")"
-  token="$(jq -r '.nextPageToken // ""' <<<"$page")"
-  [[ "$(jq -r '.isLast // true' <<<"$page")" == "true" || -z "$token" ]] && break
-done
+# Fails (non-zero) on any error, so the saved state is left untouched.
+issues="$(acli jira workitem search --jql "$jql" --paginate --json \
+  --fields "key,summary,status,issuetype,priority,project,statuscategorychangedate")"
 
-current="$(jq -c --arg base "$base" '[.[] | {
-  key: .key,
-  event: {
-    # statuscategorychangedate changes each time the issue moves between
-    # To Do / In Progress / Done, so moving back into progress fires again.
-    id: "jira:\(.key)@\(.fields.statuscategorychangedate // "unknown")",
-    title: "In progress: \(.key) \(.fields.summary)",
-    url: "\($base)/browse/\(.key)",
-    data: {key: .key, summary: .fields.summary, status: .fields.status.name,
-           type: .fields.issuetype.name, priority: .fields.priority.name,
-           project: .fields.project.key}
-  }
-}]' <<<"$issues")"
+# GUESS: acli's JSON is either a bare array of REST-style issues
+# ({key, self, fields: {...}}) or {issues: [...]}; accept both.
+current="$(jq -c '(if type == "array" then . else .issues end) | [.[] | . as $i |
+  ($i.fields // $i) as $f |
+  ($i.self // "" | capture("^(?<site>https://[^/]+)") .site // "") as $site |
+  {
+    key: $i.key,
+    event: {
+      # statuscategorychangedate changes each time the issue moves between
+      # To Do / In Progress / Done, so moving back into progress fires again.
+      id: "jira:\($i.key)@\($f.statuscategorychangedate // "unknown")",
+      title: "In progress: \($i.key) \($f.summary)",
+      url: (if $site == "" then null else "\($site)/browse/\($i.key)" end),
+      data: {key: $i.key, summary: $f.summary, status: $f.status.name,
+             type: $f.issuetype.name, priority: $f.priority.name,
+             project: $f.project.key}
+    }
+  }]' <<<"$issues")"
 
 redcar_emit_new_transitions "$state" "$current"

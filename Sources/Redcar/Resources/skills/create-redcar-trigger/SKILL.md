@@ -86,10 +86,32 @@ The trigger:
   successful run it records ids without firing. It keeps that list in
   `$REDCAR_STATE_DIR/.redcar/`; never delete that folder.
 
-Mark sign-in fields (tokens, site URLs, account emails) `"shared": true`. They
-then belong to the category, so one login serves every trigger in it. Reuse the
-exact key, label and type that other triggers in the same category already use
-(for example `token` for GitHub, and `base_url`, `email` and `api_token` for Jira).
+### Signing in
+
+**Signing in must take the fewest steps possible, ideally with nothing for the
+user to copy and paste.** Never ask the user to create an API token and paste it
+into a settings field when a browser sign-in exists.
+
+- Declare `"login": {"command": ["./login.sh"], "check": ["./check-login.sh"]}`.
+  Redcar shows a single "Log in" button for the category and runs `login.sh`
+  without a terminal (stdin closed), streaming its stdout to the user.
+- `login.sh` opens the browser itself (`open <url>`) on the exact page where the
+  user approves access. If a one-time code is unavoidable, put it on the
+  clipboard first (`pbcopy`, or the CLI's `--clipboard` flag) and say so in one
+  line. Request every scope the trigger needs in the same sign-in.
+- `check-login.sh` exits 0 and prints "Signed in as <who>", or exits 1 with one
+  short line saying why not (not installed, signed out, missing a scope).
+- Prefer the service's own CLI with a browser (OAuth) sign-in that stores its
+  credentials in the keychain, such as `gh auth login --web` or
+  `acli jira auth login --web`. The trigger then calls that CLI and needs no
+  secrets in Redcar's config.
+- Every trigger in a category shares one login, so reuse the category's existing
+  `login.sh` and `check-login.sh` unchanged (copy them from a trigger already in
+  that category) unless the new trigger needs more scopes. In that case, update
+  them in every trigger of the category.
+- Fall back to a `secret` config field marked `"shared": true` only when the
+  service has no browser sign-in, and make `login.sh` open the page where the
+  token is created.
 
 `name` is what the user sees: describe the event in their words, as a short
 sentence ("Review PRs when I am requested"). `category` is the tool the trigger
@@ -110,8 +132,8 @@ mainly works with, spelled the way the product spells it ("GitHub", "Jira",
 3. **Fail loudly, never silently empty.** On any API error, exit non-zero before
    touching state, so a network blip does not look like "everything left the set"
    and then fire every item on the next poll. `set -euo pipefail` and `curl --fail-with-body`.
-4. Prefer `gh` for GitHub (it handles auth), `curl` + `jq` elsewhere. No other
-   dependencies unless the user agrees.
+4. Prefer `gh` for GitHub and `acli` for Jira (both sign in through the
+   browser), `curl` + `jq` elsewhere. No other dependencies unless the user agrees.
 5. Keep the action safe by default: least `allowedTools` that do the job, and
    prompts that say "do not push / post / transition" unless the user asked for that.
 

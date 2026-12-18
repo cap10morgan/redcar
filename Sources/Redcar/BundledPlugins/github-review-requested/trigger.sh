@@ -4,12 +4,10 @@
 # each PR that was not awaiting my review on the previous poll.
 #
 # Config (env):
-#   REDCAR_CONFIG_TOKEN                  optional; otherwise uses `gh auth` login
 #   REDCAR_CONFIG_INCLUDE_TEAM_REQUESTS  "true" (default) also counts requests to my teams
 #   REDCAR_CONFIG_EXTRA_QUERY            optional extra search qualifiers, e.g. "org:acme"
 source "$(dirname "$0")/lib.sh"
 
-[[ -n "${REDCAR_CONFIG_TOKEN:-}" ]] && export GH_TOKEN="$REDCAR_CONFIG_TOKEN"
 state="$(redcar_state_dir)/review-requested.json"
 
 qualifier="review-requested:@me"
