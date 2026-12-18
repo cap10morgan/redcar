@@ -7,6 +7,8 @@
 #   REDCAR_CONFIG_INCLUDE_TEAM_REQUESTS  "true" (default) also counts requests to my teams
 #   REDCAR_CONFIG_EXTRA_QUERY            optional extra search qualifiers, e.g. "org:acme"
 source "$(dirname "$0")/lib.sh"
+# Redcar's own gh login (see login.sh), not the user's terminal one.
+export GH_CONFIG_DIR="$HOME/Library/Application Support/Redcar/accounts/github"
 
 state="$(redcar_state_dir)/review-requested.json"
 

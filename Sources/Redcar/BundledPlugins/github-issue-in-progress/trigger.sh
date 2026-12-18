@@ -10,6 +10,8 @@
 #   REDCAR_CONFIG_EXTRA_QUERY  optional extra search qualifiers, e.g. "org:acme"
 # Uses gh's login (login.sh), which includes the read:project scope.
 source "$(dirname "$0")/lib.sh"
+# Redcar's own gh login (see login.sh), not the user's terminal one.
+export GH_CONFIG_DIR="$HOME/Library/Application Support/Redcar/accounts/github"
 
 state="$(redcar_state_dir)/issue-in-progress.json"
 status="${REDCAR_CONFIG_STATUS:-In Progress}"
