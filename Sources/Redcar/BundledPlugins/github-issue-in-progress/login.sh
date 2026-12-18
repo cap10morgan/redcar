@@ -13,6 +13,18 @@ mkdir -p "$GH_CONFIG_DIR"
 echo "Press Enter to open GitHub. Your one-time code is copied for you: paste it there and click Authorize."
 echo
 # read:project lets the issue trigger see GitHub Projects status.
-gh auth login --hostname github.com --web --clipboard --git-protocol https --skip-ssh-key --scopes read:project
+# A flaky network can time out fetching the code; try again rather than make
+# the user start over.
+for attempt in 1 2 3; do
+  if gh auth login --hostname github.com --web --clipboard --git-protocol https --skip-ssh-key --scopes read:project; then
+    break
+  fi
+  if [[ $attempt == 3 ]]; then
+    echo "Couldn't reach GitHub. Check your network connection, then click Log in again."
+    exit 1
+  fi
+  echo "Couldn't reach GitHub; trying again in 3 seconds..."
+  sleep 3
+done
 echo
 echo "Signed in to GitHub as $(gh api user --jq .login). You can close this window."
