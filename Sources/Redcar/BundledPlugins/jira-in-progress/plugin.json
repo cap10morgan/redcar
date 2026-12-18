@@ -2,6 +2,7 @@
   "id": "jira-in-progress",
   "name": "Issue is assigned to me and moved to 'In Progress'",
   "category": "Jira",
+  "categoryIcon": "jira.png",
   "version": "0.2.0",
   "description": "Fires when a Jira issue assigned to you enters In Progress (or is assigned to you while already in progress), and starts a session that implements it. Issues already in progress when the trigger starts do not fire.",
   "config": [
