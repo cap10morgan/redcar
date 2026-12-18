@@ -90,7 +90,7 @@ public final class PluginRegistry {
         for p in plugins { stopTrigger(p) }
     }
 
-    static let otherCategory = "Other"
+    nonisolated static let otherCategory = "Other"
 
     /// Plugins grouped by category, categories by name with "Other" last.
     public var categories: [(name: String, icon: URL?, plugins: [LoadedPlugin])] {

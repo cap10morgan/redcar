@@ -220,13 +220,16 @@ private struct ConfigFieldEditor: View {
     }
 }
 
-/// An image file from a plugin folder (logos keep their own colors), else an SF Symbol.
+/// An image file from a plugin folder, else an SF Symbol. Like AppKit's named images, a file
+/// whose name ends in "Template" (githubTemplate.png) is tinted to match light or dark mode;
+/// other images keep their own colors.
 private struct PluginImage: View {
     let file: URL?
     let symbol: String
 
     var body: some View {
         if let file, let image = NSImage(contentsOf: file) {
+            let _ = image.isTemplate = file.deletingPathExtension().lastPathComponent.hasSuffix("Template")
             Image(nsImage: image).resizable().scaledToFit().frame(width: 16, height: 16)
         } else {
             Image(systemName: symbol)

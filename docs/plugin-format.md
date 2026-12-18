@@ -73,7 +73,7 @@ error in the Triggers screen instead of crashing anything.
 | `version`, `description`, `author` | no | Shown in the app. |
 | `icon` | no | An SF Symbol name, or an image file in the plugin folder (`icon.png`). |
 | `category` | no | The tool the trigger mainly works with, e.g. `"Jira"` or `"GitHub"`. The Triggers screen groups by it (collapsed by default); missing means "Other". |
-| `categoryIcon` | no | The tool's logo, an image file in the plugin folder (PDF or PNG work best; SVG works where macOS can read it). Shown beside the category name. |
+| `categoryIcon` | no | The tool's logo, an image file in the plugin folder (PDF or PNG work best; SVG works where macOS can read it). Shown beside the category name. Name a one-color logo `…Template.png` (e.g. `githubTemplate.png`) and it is tinted to suit light and dark mode, as with AppKit template images. |
 | `config[]` | no | Settings the user fills in. See below. |
 | `trigger` | yes | How events are produced. See below. |
 | `action` | yes | What Claude Code is asked to do. See below. |
