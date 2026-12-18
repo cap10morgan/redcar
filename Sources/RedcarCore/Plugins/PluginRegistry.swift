@@ -1,0 +1,199 @@
+import Foundation
+import Observation
+
+/// One plugin folder, loaded or not.
+@Observable
+public final class LoadedPlugin: Identifiable {
+    /// Folder name. Equals `manifest.id` for a valid plugin.
+    public let folderName: String
+    public let directory: URL
+    public internal(set) var manifest: PluginManifest?
+    /// Why the plugin isn't running: a bad manifest, missing config, duplicate id...
+    public internal(set) var problem: String?
+    public internal(set) var missingConfig: [PluginManifest.ConfigField] = []
+    public internal(set) var triggerStatus: TriggerStatus = .idle
+    public internal(set) var lastEventAt: Date?
+    /// Recent stderr and Redcar notes for this plugin, newest last.
+    public internal(set) var log: [String] = []
+    public var enabled: Bool = true
+
+    var supervisor: TriggerSupervisor?
+    var fingerprint: String = ""
+
+    public var id: String { manifest?.id ?? folderName }
+    public var displayName: String { manifest?.name ?? folderName }
+    public var isRunning: Bool { supervisor != nil }
+
+    init(folderName: String, directory: URL) {
+        self.folderName = folderName
+        self.directory = directory
+    }
+
+    func appendLog(_ line: String) {
+        log.append(line)
+        if log.count > 500 { log.removeFirst(log.count - 500) }
+    }
+}
+
+/// Watches the plugins folder and keeps one `TriggerSupervisor` running per valid,
+/// enabled, fully-configured plugin. Adding, editing or deleting a plugin folder takes
+/// effect without restarting the app.
+@MainActor
+@Observable
+public final class PluginRegistry {
+    public let paths: RedcarPaths
+    public let configStore: ConfigStore
+    public private(set) var plugins: [LoadedPlugin] = []
+
+    /// Called on the main actor for every new event from any plugin.
+    @ObservationIgnored public var onEvent: ((LoadedPlugin, PluginEvent) -> Void)?
+
+    @ObservationIgnored private var watcher: DirectoryWatcher?
+
+    public init(paths: RedcarPaths, configStore: ConfigStore) {
+        self.paths = paths
+        self.configStore = configStore
+    }
+
+    /// Safe to call more than once (each new window calls it).
+    public func start() {
+        guard watcher == nil else { return }
+        try? paths.createAll()
+        reload()
+        let w = DirectoryWatcher(directory: paths.plugins) { [weak self] in
+            Task { @MainActor in self?.reload() }
+        }
+        w.start()
+        watcher = w
+    }
+
+    public func stop() {
+        watcher?.stop()
+        watcher = nil
+        for p in plugins { stopTrigger(p) }
+    }
+
+    public func plugin(id: String) -> LoadedPlugin? {
+        plugins.first { $0.id == id }
+    }
+
+    /// Re-scan the plugins folder. Unchanged plugins keep running untouched.
+    public func reload() {
+        let fm = FileManager.default
+        let folders = ((try? fm.contentsOfDirectory(at: paths.plugins, includingPropertiesForKeys: [.isDirectoryKey])) ?? [])
+            .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+            .filter { !$0.lastPathComponent.hasPrefix(".") }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+
+        var next: [LoadedPlugin] = []
+        var claimedIDs = Set<String>()
+        for dir in folders {
+            let name = dir.lastPathComponent
+            let existing = plugins.first { $0.folderName == name }
+            let print = Self.fingerprint(of: dir)
+            let plugin = existing ?? LoadedPlugin(folderName: name, directory: dir)
+            if existing == nil || existing?.fingerprint != print {
+                stopTrigger(plugin)
+                plugin.fingerprint = print
+                load(plugin)
+                if existing != nil { plugin.appendLog("Reloaded after a change on disk") }
+            }
+            if let m = plugin.manifest {
+                if !claimedIDs.insert(m.id).inserted {
+                    stopTrigger(plugin)
+                    plugin.problem = "Another plugin already uses id \"\(m.id)\""
+                }
+            }
+            next.append(plugin)
+        }
+        for old in plugins where !next.contains(where: { $0 === old }) {
+            stopTrigger(old)
+        }
+        plugins = next
+        for p in plugins where p.supervisor == nil && p.problem == nil { startIfReady(p) }
+    }
+
+    /// Call after the user edits a plugin's settings.
+    public func configChanged(_ plugin: LoadedPlugin) {
+        stopTrigger(plugin)
+        startIfReady(plugin)
+    }
+
+    public func setEnabled(_ enabled: Bool, for plugin: LoadedPlugin) {
+        plugin.enabled = enabled
+        if enabled { startIfReady(plugin) } else { stopTrigger(plugin); plugin.triggerStatus = .stopped }
+    }
+
+    public func pollNow(_ plugin: LoadedPlugin) { plugin.supervisor?.pollNow() }
+
+    public func resetSeen(_ plugin: LoadedPlugin) { plugin.supervisor?.resetSeen() }
+
+    // MARK: - Internals
+
+    private func load(_ plugin: LoadedPlugin) {
+        plugin.problem = nil
+        plugin.manifest = nil
+        do {
+            let m = try PluginManifest.load(fromPluginDirectory: plugin.directory)
+            plugin.manifest = m
+            if m.id != plugin.folderName {
+                plugin.appendLog("Note: folder name \"\(plugin.folderName)\" differs from id \"\(m.id)\"")
+            }
+        } catch {
+            plugin.problem = "\(error)"
+            plugin.triggerStatus = .idle
+            plugin.appendLog("Could not load: \(error)")
+        }
+    }
+
+    private func startIfReady(_ plugin: LoadedPlugin) {
+        guard plugin.enabled, plugin.supervisor == nil, let m = plugin.manifest else { return }
+        plugin.missingConfig = configStore.missingRequired(for: m)
+        guard plugin.missingConfig.isEmpty else {
+            plugin.triggerStatus = .idle
+            return
+        }
+        let sup = TriggerSupervisor(
+            manifest: m,
+            pluginDirectory: plugin.directory,
+            stateDirectory: paths.stateDirectory(for: m.id),
+            config: configStore.resolvedValues(for: m)
+        )
+        sup.onEvent = { [weak self, weak plugin, weak sup] event in
+            Task { @MainActor in
+                guard let self, let plugin, let sup, plugin.supervisor === sup else { return }
+                plugin.lastEventAt = Date()
+                self.onEvent?(plugin, event)
+            }
+        }
+        sup.onLog = { [weak plugin] line in
+            Task { @MainActor in plugin?.appendLog(line) }
+        }
+        sup.onStatus = { [weak plugin, weak sup] status in
+            Task { @MainActor in
+                guard let plugin, plugin.supervisor === sup || status == .stopped else { return }
+                plugin.triggerStatus = status
+            }
+        }
+        plugin.supervisor = sup
+        sup.start()
+    }
+
+    private func stopTrigger(_ plugin: LoadedPlugin) {
+        plugin.supervisor?.stop()
+        plugin.supervisor = nil
+    }
+
+    /// Changes whenever any file in the plugin folder is added, removed or modified.
+    static func fingerprint(of dir: URL) -> String {
+        let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey]
+        guard let e = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: keys) else { return "" }
+        var parts: [String] = []
+        for case let url as URL in e {
+            guard let v = try? url.resourceValues(forKeys: Set(keys)), v.isRegularFile == true else { continue }
+            let rel = String(url.path.dropFirst(dir.path.count))
+            parts.append("\(rel)|\(v.fileSize ?? 0)|\(v.contentModificationDate?.timeIntervalSince1970 ?? 0)")
+        }
+        return parts.sorted().joined(separator: "\n")
+    }
+}

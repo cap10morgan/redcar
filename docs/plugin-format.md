@@ -1,0 +1,165 @@
+# Redcar plugin format (v1)
+
+A Redcar plugin watches for something (a Jira ticket moving, a review request, a red CI
+run) and tells Redcar what to ask Claude Code to do about it.
+
+A plugin is **a folder with a `plugin.json` and a script**. No compiling, no app restart.
+
+```
+~/Library/Application Support/Redcar/
+  plugins/<plugin-id>/plugin.json   ← installed plugins; this folder is watched
+  plugins/<plugin-id>/trigger.sh    ← anything executable
+  config/<plugin-id>.json           ← settings the user typed (secrets go to the Keychain)
+  state/<plugin-id>/                ← REDCAR_STATE_DIR, the plugin's own scratch space
+  runs/<run-id>.jsonl               ← raw Claude Code transcripts
+```
+
+Only direct subfolders of `plugins/` are plugins. Folders starting with `.` are ignored.
+
+## Hot loading
+
+Redcar watches `plugins/` (FSEvents, recursive). When any file in a plugin folder is
+added, changed or removed, that plugin alone is stopped and reloaded; the others keep
+running. Delete the folder and the plugin goes away. A broken `plugin.json` shows its
+error in the Triggers screen instead of crashing anything.
+
+## `plugin.json`
+
+```json
+{
+  "schemaVersion": 1,
+  "id": "github-review-requested",
+  "name": "GitHub: review requested",
+  "version": "0.1.0",
+  "description": "Fires when someone asks you to review a pull request.",
+  "author": "you",
+  "icon": "eye",
+
+  "config": [
+    { "key": "repo_path", "label": "Local checkout", "type": "path",   "required": true },
+    { "key": "token",     "label": "GitHub token",   "type": "secret", "required": false },
+    { "key": "max_prs",   "label": "Max PRs",        "type": "number", "default": 10 },
+    { "key": "drafts",    "label": "Include drafts", "type": "bool",   "default": false,
+      "help": "Shown under the field." }
+  ],
+
+  "trigger": {
+    "command": ["./trigger.sh"],
+    "mode": "poll",
+    "intervalSeconds": 120,
+    "timeoutSeconds": 60,
+    "fireOnFirstRun": false
+  },
+
+  "action": {
+    "prompt": "Review {{event.url}} ({{event.data.repo}}#{{event.data.number}}). Leave your review as a draft.",
+    "workingDirectory": "{{config.repo_path}}",
+    "allowedTools": ["Read", "Grep", "Glob", "Bash(gh pr *)"],
+    "permissionMode": "plan",
+    "model": null,
+    "appendSystemPrompt": null,
+    "autoRun": false
+  }
+}
+```
+
+| Field | Required | Meaning |
+|---|---|---|
+| `schemaVersion` | no (1) | Format version. Redcar refuses versions newer than it knows. |
+| `id` | yes | Lowercase letters, digits, dashes. Should match the folder name. |
+| `name` | yes | Shown in the app. |
+| `version`, `description`, `author` | no | Shown in the app. |
+| `icon` | no | An SF Symbol name. |
+| `config[]` | no | Settings the user fills in. See below. |
+| `trigger` | yes | How events are produced. See below. |
+| `action` | yes | What Claude Code is asked to do. See below. |
+
+### `config`
+
+`type` is one of `string`, `secret`, `number`, `bool`, `path`.
+
+- `secret` values live in the macOS Keychain (service `Redcar`, account `<plugin-id>.<key>`),
+  never in `config/<id>.json`, and are **never** substituted into prompts.
+- `path` values have `~` expanded.
+- `bool` values are the strings `"true"` / `"false"`.
+- A plugin with a `required` field that has no value doesn't start; the app shows "Needs settings".
+- Keys are letters, digits and `_` (use `snake_case`).
+
+## Trigger protocol
+
+The trigger is **any executable**: shell, Python, a compiled binary. Redcar runs it with:
+
+- working directory = the plugin folder
+- `command[0]` starting with `./` is resolved inside the plugin folder (it can't escape it);
+  anything else (`python3`, `node`, `/bin/sh`) is looked up on the user's login-shell `PATH`,
+  so Homebrew tools like `gh` and `jq` work even though the app was opened from Finder.
+- environment:
+  - `REDCAR_CONFIG_<KEY>` for each config value, key upper-cased (`base_url` → `REDCAR_CONFIG_BASE_URL`). Secrets included.
+  - `REDCAR_STATE_DIR` — a writable folder that survives restarts and plugin updates. Keep cursors, ETags, "last seen" timestamps here.
+  - `REDCAR_PLUGIN_ID`, `REDCAR_PLUGIN_DIR`, `REDCAR_TRIGGER_MODE`
+
+It writes **one JSON event per line to stdout**:
+
+```json
+{"id": "pr-123-review-requested-2026-12-18T10:00:00Z", "title": "Review: Fix login bug (#123)", "url": "https://github.com/o/r/pull/123", "data": {"repo": "o/r", "number": 123}}
+```
+
+| Field | Required | Meaning |
+|---|---|---|
+| `id` | yes | Dedupe key. **Redcar fires each id once per plugin, ever** (last 5000 remembered). |
+| `title` | yes | One line, shown in the Sessions screen. |
+| `url` | no | "Open" link in the app; `{{event.url}}` in prompts. |
+| `data` | no | Any JSON. Reach into it with `{{event.data.a.b}}` or `{{event.data.list.0}}`. |
+
+Non-JSON stdout lines are logged and ignored. **stderr goes to the plugin's log** in the app,
+so print diagnostics there.
+
+### Modes
+
+- **`poll`** (default): Redcar runs the command every `intervalSeconds` (min 15). It prints
+  whatever currently matches and exits. Killed after `timeoutSeconds`. A non-zero exit is
+  shown as an error and retried on the next interval.
+- **`stream`**: Redcar starts the command once and keeps it running (for webhooks, long-poll,
+  websockets). If it exits, Redcar restarts it with backoff (2s doubling to 5 min).
+
+### Dedupe and "only new transitions"
+
+Because Redcar remembers ids, a poll trigger can be stateless: print everything that
+*currently* matches, and only new ids fire. Put the transition in the id when the same item
+can match again later: `"JIRA-12:in-progress:<status-changed-at>"` fires again if the ticket
+leaves "In Progress" and comes back; `"JIRA-12"` never does.
+
+On a poll plugin's **first** successful run, every id is recorded as seen *without firing*,
+so installing a plugin doesn't start a Claude run for every open PR. Set
+`"fireOnFirstRun": true` to opt out. "Forget seen events" in the app resets this.
+
+## Action
+
+When an event fires, Redcar renders the prompt and runs, in `workingDirectory`:
+
+```
+claude -p "<prompt>" --output-format stream-json --verbose \
+  [--allowedTools "<allowedTools joined with ,>"] [--permission-mode <permissionMode>] \
+  [--model <model>] [--append-system-prompt <appendSystemPrompt>]
+```
+
+- `autoRun: false` (default): the event waits in **Sessions** until you click *Run Claude Code*.
+  `autoRun: true`: it starts right away. At most 2 runs at once; the rest queue.
+- Output streams into the Sessions screen (text, tool calls, results, cost). The raw stream is
+  saved to `runs/<run-id>.jsonl`. *Copy resume command* gives `claude --resume <session>`
+  to continue in a terminal.
+- `claude` is found on the login-shell `PATH`, or set **Settings → Claude Code path**.
+- Headless runs can't ask for permission, so anything not covered by `allowedTools` or
+  `permissionMode` is denied (shown in the run). See the
+  [headless docs](https://code.claude.com/docs/en/headless).
+
+### Template variables
+
+`{{event.id}}`, `{{event.title}}`, `{{event.url}}`, `{{event.data.<path>}}`,
+`{{config.<key>}}` (not secrets), `{{plugin.id}}`, `{{plugin.name}}`, `{{plugin.version}}`,
+`{{plugin.dir}}`. Unknown variables render as empty text. Objects and arrays render as JSON.
+
+## Example
+
+`Examples/plugins/hello-world` fires once a minute. Copy it into the plugins folder to try
+the whole loop.
