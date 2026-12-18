@@ -22,17 +22,25 @@ struct TriggersView: View {
                 }
             } else {
                 List {
-                    ForEach(engine.registry.categories, id: \.name) { category in
-                        DisclosureGroup(isExpanded: isExpanded(category.name)) {
-                            ForEach(category.plugins) { plugin in
-                                PluginRow(plugin: plugin) { dialogFor = plugin }
+                    Section {
+                        ForEach(engine.registry.categories, id: \.name) { category in
+                            DisclosureGroup(isExpanded: isExpanded(category.name)) {
+                                ForEach(category.plugins) { plugin in
+                                    PluginRow(plugin: plugin) { dialogFor = plugin }
+                                }
+                            } label: {
+                                Label {
+                                    Text(category.name).font(.headline)
+                                } icon: {
+                                    PluginImage(file: category.icon, symbol: "folder")
+                                }
                             }
-                        } label: {
-                            Label {
-                                Text(category.name).font(.headline)
-                            } icon: {
-                                PluginImage(file: category.icon, symbol: "folder")
-                            }
+                        }
+                    } header: {
+                        HStack {
+                            Text("Trigger")
+                            Spacer()
+                            Text("Enabled").frame(width: enabledColumnWidth)
                         }
                     }
                 }
@@ -60,8 +68,11 @@ struct TriggersView: View {
     }
 }
 
-/// A checkbox to turn the trigger on or off, its name and status (click for the dialog),
-/// and, while the service is signed out, the Log in button right in the row.
+/// Shared by the list's "Enabled" header and each row's checkbox so they line up.
+private let enabledColumnWidth: CGFloat = 60
+
+/// The trigger's name and status (click for the dialog), the Log in button while the
+/// service is signed out, and a checkbox at the right edge to turn the trigger on or off.
 private struct PluginRow: View {
     @Environment(RedcarEngine.self) private var engine
     let plugin: LoadedPlugin
@@ -71,15 +82,6 @@ private struct PluginRow: View {
         let registry = engine.registry
         let signedIn = registry.isSignedIn(category: plugin.category)
         HStack {
-            Toggle("Enabled", isOn: Binding(
-                get: { plugin.enabled && signedIn },
-                set: { registry.setEnabled($0, for: plugin) }
-            ))
-            .toggleStyle(.checkbox)
-            .labelsHidden()
-            .disabled(!signedIn || plugin.manifest == nil)
-            .help(signedIn ? "Turn this trigger on or off" : "Log in to \(plugin.category) first")
-
             Button(action: open) {
                 Label {
                     VStack(alignment: .leading, spacing: 2) {
@@ -105,6 +107,16 @@ private struct PluginRow: View {
                     Button("Log in") { Task { await registry.logIn(category: plugin.category) } }
                 }
             }
+
+            Toggle("Enabled", isOn: Binding(
+                get: { plugin.enabled && signedIn },
+                set: { registry.setEnabled($0, for: plugin) }
+            ))
+            .toggleStyle(.checkbox)
+            .labelsHidden()
+            .disabled(!signedIn || plugin.manifest == nil)
+            .help(signedIn ? "Turn this trigger on or off" : "Log in to \(plugin.category) first")
+            .frame(width: enabledColumnWidth)
         }
     }
 }
