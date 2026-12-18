@@ -98,7 +98,9 @@ public final class PluginRegistry {
             .sorted { a, b in
                 let other = PluginManifest.otherCategory
                 if (a.name == other) != (b.name == other) { return b.name == other }
-                return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+                // "Jira" and "jira" tie when case is ignored; break it so the order is stable.
+                let order = a.name.localizedCaseInsensitiveCompare(b.name)
+                return order == .orderedSame ? a.name < b.name : order == .orderedAscending
             }
     }
 
