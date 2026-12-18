@@ -252,12 +252,22 @@ private struct AccountSection: View {
                 Text(last).font(.title3.weight(.medium)).textSelection(.enabled)
             }
         }
-        .task { status = await ServiceLogin.check(login) }
+        .task { await refresh() }
     }
 
     private var isSignedIn: Bool {
         if case .signedIn = status { return true }
         return false
+    }
+
+    /// Runs check, filling any empty settings it reports (e.g. from an earlier login).
+    private func refresh() async {
+        // Re-read the context each time: saved settings change what check sees.
+        let (checked, found) = await ServiceLogin.checkAndDiscover(engine.registry.login(category: category) ?? login)
+        status = checked
+        if (try? engine.registry.applyDiscovered(found, category: category, onlyEmpty: true)) == true {
+            onDiscovered()
+        }
     }
 
     private func signIn() async {
@@ -267,11 +277,10 @@ private struct AccountSection: View {
             Task { @MainActor in output.append(line) }
         }
         if ok, !discovered.isEmpty {
-            try? engine.registry.applyDiscovered(discovered, category: category)
+            _ = try? engine.registry.applyDiscovered(discovered, category: category)
             onDiscovered()
         }
-        // Re-read the context: discovered settings change what check sees.
-        status = await ServiceLogin.check(engine.registry.login(category: category) ?? login)
+        await refresh()
         if ok {
             if case .unknown = status { status = .signedIn("Signed in to \(category)") }
             engine.registry.restart(category: category)

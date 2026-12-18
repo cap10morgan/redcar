@@ -123,6 +123,8 @@ the category: the first plugin in the category that declares one is used. Each t
   strings to the file named by `$REDCAR_LOGIN_CONFIG`. On exit 0 Redcar saves each value
   whose key a plugin in the category declares (shared keys once for the category, others
   per plugin) and the dialog shows them. Secret-typed and undeclared keys are ignored.
+  `check` may write the same file when signed in; those values only fill settings that are
+  still empty, so a sign-in made elsewhere (or before an app update) still shows up.
 - `check`: exit 0 when signed in and print who as the first line ("Signed in as wes"); exit
   non-zero when not, with the reason as the first line. Optional, but without it Redcar can't
   show the status.

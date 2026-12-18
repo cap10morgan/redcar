@@ -134,21 +134,44 @@ public final class PluginRegistry {
     /// Saves settings a login discovered into every plugin of the category that declares
     /// them: shared keys once for the category, others per plugin. Undeclared keys and
     /// secrets are ignored, so a login script can't plant credentials. Restarts the category.
-    public func applyDiscovered(_ values: [String: String], category: String) throws {
+    /// With `onlyEmpty`, values the user (or an earlier login) already set are kept.
+    /// Returns whether anything changed; nothing restarts otherwise.
+    @discardableResult
+    public func applyDiscovered(_ found: [String: String], category: String, onlyEmpty: Bool = false) throws -> Bool {
         let members = plugins.filter { $0.category == category }
+        let sharedStored = configStore.storedValues(owner: ConfigStore.categoryOwner(category))
+        func keep(_ key: String, stored: [String: String]) -> Bool {
+            guard let v = found[key], !v.isEmpty else { return false }
+            let current = stored[key] ?? ""
+            return current != v && (!onlyEmpty || current.isEmpty)
+        }
+        var values: [String: String] = [:]
+        for field in sharedFields(category: category) where keep(field.key, stored: sharedStored) {
+            values[field.key] = found[field.key]
+        }
+        for p in members {
+            guard let m = p.manifest else { continue }
+            let stored = configStore.storedValues(owner: m.id)
+            for field in m.config where !field.shared && keep(field.key, stored: stored) {
+                values[field.key] = found[field.key]
+            }
+        }
+        guard !values.isEmpty else { return false }
         let shared = sharedFields(category: category).filter { $0.type != .secret }
-        if !values.isEmpty, shared.contains(where: { values[$0.key] != nil }) {
+        if shared.contains(where: { values[$0.key] != nil }) {
             try configStore.saveShared(values, fields: shared, category: category)
         }
         for p in members {
             guard let m = p.manifest else { continue }
-            let own = m.config.filter { !$0.shared && $0.type != .secret && values[$0.key] != nil }
+            let stored = configStore.storedValues(owner: m.id)
+            let own = m.config.filter { !$0.shared && $0.type != .secret && keep($0.key, stored: stored) }
             guard !own.isEmpty else { continue }
             var only = m
             only.config = own
             try configStore.save(values, for: only)
         }
         restart(category: category)
+        return true
     }
 
     /// Restarts a category's triggers, e.g. after signing in.

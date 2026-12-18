@@ -268,6 +268,14 @@ final class ServiceLoginTests: XCTestCase {
         XCTAssertNil(values["token"], "logins can't set secrets")
         let check2 = await ServiceLogin.check(try XCTUnwrap(registry.login(category: "GitHub")))
         XCTAssertEqual(check2, .signedIn("Signed in as cap"))
+
+        // check may report settings too; with onlyEmpty they never overwrite.
+        try registry.configStore.save(["repo": ""], for: m)
+        XCTAssertTrue(try registry.applyDiscovered(["user": "other", "repo": "r2"], category: "GitHub", onlyEmpty: true))
+        let after2 = registry.configStore.resolvedValues(for: m)
+        XCTAssertEqual(after2["user"], "cap")
+        XCTAssertEqual(after2["repo"], "r2")
+        XCTAssertFalse(try registry.applyDiscovered(["user": "cap"], category: "GitHub"), "no change, no restart")
     }
 }
 
