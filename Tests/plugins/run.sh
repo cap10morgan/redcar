@@ -85,7 +85,7 @@ issues() { local items=(); for i in "$@"; do items+=("$(issue ${i/:/ })"); done
   jq -s '{issues: ., isLast: true}' <<<"${items[*]:-}" >"$work/response"; }
 
 echo "# jira-in-progress"
-reset; export REDCAR_CONFIG_SITE="acme.atlassian.net/" REDCAR_CONFIG_EMAIL=e
+reset; export REDCAR_CONFIG_SITE="acme" REDCAR_CONFIG_EMAIL=e
 issues P-1;      check "first poll emits nothing" "" "$(poll jira-in-progress)"
 issues P-1 P-2;  check "newly in-progress issue fires" "jira:P-2@2026-01-01" "$(poll jira-in-progress)"
 issues P-1;      check "issue leaving emits nothing" "" "$(poll jira-in-progress)"
@@ -99,6 +99,12 @@ export SECURITY_EXIT=1
 out="$( (cd "$plugins/jira-in-progress" && ./trigger.sh 2>/dev/null) || echo ERR)"
 check "not signed in exits non-zero" "ERR" "$out"
 unset SECURITY_EXIT REDCAR_CONFIG_SITE REDCAR_CONFIG_EMAIL
+out="$(HOME="$work/home" bash -c "cd '$plugins/jira-in-progress' && ./trigger.sh" 2>&1 || true)"
+check "no saved account and no settings means not signed in" "1" "$(grep -c 'Not signed in to Jira' <<<"$out")"
+mkdir -p "$work/home/Library/Application Support/Redcar/accounts"
+echo '{"site":"https://saved.atlassian.net","email":"s@x"}' >"$work/home/Library/Application Support/Redcar/accounts/jira.json"
+issues P-1; HOME="$work/home" bash -c "cd '$plugins/jira-in-progress' && ./trigger.sh" >/dev/null 2>&1 || true
+check "uses the site and email saved by Log in" "1" "$(grep search/jql "$work/calls" | tail -1 | grep -c -- '-u s@x:ATATTtoken .*https://saved.atlassian.net/')"
 
 echo "# shared lib"
 check "lib.sh copies are identical" "1" "$(for f in "$plugins"/*/lib.sh; do cksum <"$f"; done | sort -u | wc -l | tr -d " ")"

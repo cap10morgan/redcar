@@ -25,8 +25,9 @@ Signing in: each category has a **Log in** button that runs the plugin's
 - Jira: Atlassian has no browser sign-in that a local app can use without a
   server-held secret, so Log in opens Atlassian's API token page and picks the
   token up from the clipboard when you click Copy. It is stored in the Keychain
-  ("Redcar Jira") and the clipboard is cleared. Enter your Jira site and email
-  first.
+  ("Redcar Jira") and the clipboard is cleared. Log in finds your Jira site
+  and email by trying likely ones (git and GitHub emails, your email's domain,
+  jira-cli config) against Jira; you only type them if none match.
 Requirements: `bash`, `jq`, `curl` and `gh` (`brew install gh`).
 
 Run the tests: `Tests/plugins/run.sh`. At launch Redcar installs these folders into its plugins folder and updates installed copies when they change here, but never a copy you edited.

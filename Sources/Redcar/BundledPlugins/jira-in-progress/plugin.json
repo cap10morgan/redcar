@@ -3,7 +3,7 @@
   "name": "Issue is assigned to me and moved to 'In Progress'",
   "category": "Jira",
   "categoryIcon": "jira.png",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Fires when a Jira issue assigned to you enters In Progress (or is assigned to you while already in progress), and starts a session that implements it. Issues already in progress when the trigger starts do not fire.",
   "login": {
     "command": [
@@ -16,16 +16,16 @@
   "config": [
     {
       "key": "site",
-      "label": "Jira site (acme.atlassian.net)",
+      "label": "Jira site (only if Log in can't find it)",
       "type": "string",
-      "required": true,
+      "required": false,
       "shared": true
     },
     {
       "key": "email",
-      "label": "Atlassian account email",
+      "label": "Atlassian email (only if Log in can't find it)",
       "type": "string",
-      "required": true,
+      "required": false,
       "shared": true
     },
     {

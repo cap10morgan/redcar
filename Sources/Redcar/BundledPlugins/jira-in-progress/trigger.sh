@@ -4,18 +4,15 @@
 # matches: newly assigned to me while in progress, or newly moved to in progress.
 #
 # Config (env):
-#   REDCAR_CONFIG_SITE    Jira site, e.g. acme.atlassian.net
-#   REDCAR_CONFIG_EMAIL   Atlassian account email; the API token is in the
-#                         Keychain under "Redcar Jira" (see login.sh)
+#   REDCAR_CONFIG_SITE    optional; overrides the site saved by Log in
+#   REDCAR_CONFIG_EMAIL   optional; overrides the email saved by Log in
 #   REDCAR_CONFIG_STATUS  status name, default "In Progress"
 #   REDCAR_CONFIG_JQL     optional; overrides the whole query
 source "$(dirname "$0")/lib.sh"
 
-redcar_require SITE
-redcar_require EMAIL
-base="${REDCAR_CONFIG_SITE%/}"; [[ "$base" == https://* ]] || base="https://$base"
-token="$(security find-generic-password -s "Redcar Jira" -a "$REDCAR_CONFIG_EMAIL" -w)" || {
-  redcar_log "not signed in to Jira; use Log in"; exit 1; }
+source "$(dirname "$0")/account.sh"
+jira_account >&2 || exit 1
+base="$JIRA_SITE"
 state="$(redcar_state_dir)/in-progress.json"
 status="${REDCAR_CONFIG_STATUS:-In Progress}"
 jql="${REDCAR_CONFIG_JQL:-assignee = currentUser() AND status = \"${status//\"/\\\"}\" ORDER BY updated DESC}"
@@ -28,7 +25,7 @@ for _ in $(seq 1 20); do   # at most 20 pages x 100 issues
     fields: ["summary", "status", "issuetype", "priority", "project", "statuscategorychangedate"]
   } + (if $next == "" then {} else {nextPageToken: $next} end)')"
   # Enhanced JQL search endpoint (the older /rest/api/3/search is deprecated).
-  page="$(curl -sS --fail-with-body -u "$REDCAR_CONFIG_EMAIL:$token" \
+  page="$(curl -sS --fail-with-body -u "$JIRA_EMAIL:$JIRA_TOKEN" \
     -H 'Accept: application/json' -H 'Content-Type: application/json' \
     -X POST "$base/rest/api/3/search/jql" --data "$body")"
   issues="$(jq -c --argjson acc "$issues" '$acc + .issues' <<<"$page")"
