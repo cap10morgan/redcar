@@ -7,7 +7,13 @@ swift build -c release
 app="build/Redcar.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
-cp "$(swift build -c release --show-bin-path)/Redcar" "$app/Contents/MacOS/Redcar"
+bin="$(swift build -c release --show-bin-path)"
+cp "$bin/Redcar" "$app/Contents/MacOS/Redcar"
+# Bundle.module traps on launch unless SwiftPM's resource bundle (bundled
+# triggers, the create-redcar-trigger skill) is in Contents/Resources.
+# -R keeps the trigger scripts executable.
+mkdir -p "$app/Contents/Resources"
+cp -R "$bin/Redcar_Redcar.bundle" "$app/Contents/Resources/"
 
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
