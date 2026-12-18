@@ -8,19 +8,36 @@ public final class LineProcess: @unchecked Sendable {
     private var outBuffer = Data()
     private var errBuffer = Data()
     private let group = DispatchGroup()
+    private let input: Pipe?
 
     public var onStdoutLine: ((String) -> Void)?
     public var onStderrLine: ((String) -> Void)?
     /// Called after both pipes are drained. Argument is the exit status.
     public var onExit: ((Int32) -> Void)?
 
-    public init(executable: URL, arguments: [String], directory: URL?, environment: [String: String], queue: DispatchQueue) {
+    /// - Parameter keepsInputOpen: Give the child a stdin pipe for `send(_:)` instead of /dev/null.
+    public init(executable: URL, arguments: [String], directory: URL?, environment: [String: String], queue: DispatchQueue,
+                keepsInputOpen: Bool = false) {
         self.queue = queue
+        input = keepsInputOpen ? Pipe() : nil
+        // Writing to a child that just exited raises SIGPIPE, which would kill the app.
+        // Ignoring it turns that into an error that `send` drops.
+        if keepsInputOpen { signal(SIGPIPE, SIG_IGN) }
         process.executableURL = executable
         process.arguments = arguments
         if let directory { process.currentDirectoryURL = directory }
         process.environment = environment
-        process.standardInput = FileHandle.nullDevice
+        process.standardInput = input ?? FileHandle.nullDevice
+    }
+
+    /// Writes one line to the child's stdin. Needs `keepsInputOpen`.
+    public func send(_ line: String) {
+        guard let input, process.isRunning else { return }
+        try? input.fileHandleForWriting.write(contentsOf: Data((line + "\n").utf8))
+    }
+
+    public func closeInput() {
+        try? input?.fileHandleForWriting.close()
     }
 
     public func run() throws {

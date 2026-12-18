@@ -10,6 +10,8 @@ public final class RedcarEngine {
     public let configStore: ConfigStore
     public let registry: PluginRegistry
     public let runner: ActionRunner
+    /// Chats the user opened, oldest first. Each shows in its own window.
+    public private(set) var chats: [ChatSession] = []
 
     public init(paths: RedcarPaths = .default, configStore: ConfigStore? = nil) {
         let store = configStore ?? .platformDefault(paths: paths)
@@ -29,6 +31,24 @@ public final class RedcarEngine {
 
     public func stop() {
         registry.stop()
+        chats.forEach { $0.close() }
+    }
+
+    /// Starts a chat with Claude Code in `directory` and sends `firstMessage`.
+    public func startChat(title: String, in directory: URL, firstMessage: String) throws -> ChatSession {
+        guard let claude = runner.claudeExecutable() else {
+            throw CocoaError(.fileNoSuchFile, userInfo: [
+                NSLocalizedDescriptionKey: "Couldn't find the claude command. Install Claude Code or set its path in Settings.",
+            ])
+        }
+        let chat = ChatSession(title: title, workingDirectory: directory, claude: claude)
+        chats.append(chat)
+        chat.send(firstMessage)
+        return chat
+    }
+
+    public func chat(id: ChatSession.ID) -> ChatSession? {
+        chats.first { $0.id == id }
     }
 }
 

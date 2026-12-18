@@ -24,6 +24,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
 
 struct ContentView: View {
     @Environment(RedcarEngine.self) private var engine
+    @Environment(\.openWindow) private var openWindow
     @AppStorage("claudeExecutablePath") private var claudeExecutablePath = ""
     @State private var selection: SidebarItem? = .triggers
     @State private var createTriggerError: String?
@@ -38,7 +39,7 @@ struct ContentView: View {
         } detail: {
             switch selection {
             case .triggers, nil:
-                TriggersView(modify: { try TriggerBuilder.launch(engine: engine, editing: $0.folderName) })
+                TriggersView(modify: { openChat(try TriggerBuilder.start(engine: engine, editing: $0.folderName)) })
             case .sessions:
                 SessionsView()
             }
@@ -66,10 +67,14 @@ struct ContentView: View {
 
     private func createTrigger() {
         do {
-            try TriggerBuilder.launch(engine: engine)
+            openChat(try TriggerBuilder.start(engine: engine))
         } catch {
             createTriggerError = error.localizedDescription
         }
+    }
+
+    private func openChat(_ chat: ChatSession) {
+        openWindow(id: ChatWindow.id, value: chat.id)
     }
 
     private var waitingSessions: Int {

@@ -148,7 +148,7 @@ public final class ActionRunner {
         }
     }
 
-    private func claudeExecutable() -> URL? {
+    func claudeExecutable() -> URL? {
         let override = claudePath.trimmingCharacters(in: .whitespaces)
         if !override.isEmpty { return ShellEnvironment.which(override.expandingTilde) }
         return ShellEnvironment.which("claude")

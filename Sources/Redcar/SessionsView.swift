@@ -143,6 +143,8 @@ private struct EntryView: View {
 
     var body: some View {
         switch entry.kind {
+        case .user:
+            Text(entry.text).bold()
         case .text:
             Text(entry.text)
         case .toolUse(let name):

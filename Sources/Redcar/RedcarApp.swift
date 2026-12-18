@@ -16,6 +16,10 @@ struct RedcarApp: App {
                     engine.start()
                 }
         }
+        WindowGroup("Chat", id: ChatWindow.id, for: ChatSession.ID.self) { $chatID in
+            ChatWindow(chatID: chatID)
+                .environment(engine)
+        }
         Settings {
             SettingsView()
         }

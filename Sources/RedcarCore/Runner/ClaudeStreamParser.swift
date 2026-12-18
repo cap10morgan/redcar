@@ -3,6 +3,8 @@ import Foundation
 /// One readable line of a Claude Code run, for the output view.
 public struct RunEntry: Identifiable, Equatable, Sendable {
     public enum Kind: Equatable, Sendable {
+        /// What the user typed in a chat.
+        case user
         /// Claude's own words.
         case text
         /// A tool call. `detail` is the most telling argument (command, file path...).
@@ -27,6 +29,17 @@ public struct RunEntry: Identifiable, Equatable, Sendable {
     public static func == (a: RunEntry, b: RunEntry) -> Bool { a.kind == b.kind && a.text == b.text }
 }
 
+/// Claude Code asking whether it may run a tool (`--permission-prompt-tool stdio`).
+public struct PermissionRequest: Identifiable, Equatable, Sendable {
+    /// The control request id the answer must echo.
+    public let id: String
+    public let toolName: String
+    /// The most telling argument, as in a tool-use entry.
+    public let summary: String
+    /// The tool input as JSON, handed back unchanged when the user allows it.
+    public let input: Data
+}
+
 /// Turns `claude -p --output-format stream-json --verbose` lines into `RunEntry`s.
 ///
 /// Only the fields Redcar shows are read; unknown message types are skipped so a
@@ -38,6 +51,9 @@ public enum ClaudeStreamParser {
         public var costUSD: Double?
         public var finalResult: String?
         public var isError: Bool?
+        public var permissionRequests: [PermissionRequest] = []
+        /// Permission requests Claude Code gave up on (the turn was interrupted).
+        public var cancelledRequestIDs: [String] = []
     }
 
     public static func parse(line: String) -> Output {
@@ -88,6 +104,20 @@ public enum ClaudeStreamParser {
                 out.entries.append(RunEntry(.note, "Denied \(denials.count) tool call(s): \(names.joined(separator: ", "))"))
             }
             out.entries.append(RunEntry(.result(isError: isError), text))
+        case "control_request":
+            let request = obj["request"] as? [String: Any] ?? [:]
+            if request["subtype"] as? String == "can_use_tool", let id = obj["request_id"] as? String {
+                let name = request["tool_name"] as? String ?? "tool"
+                let input = request["input"] as? [String: Any] ?? [:]
+                out.permissionRequests.append(PermissionRequest(
+                    id: id,
+                    toolName: name,
+                    summary: toolSummary(name: name, input: input),
+                    input: (try? JSONSerialization.data(withJSONObject: input)) ?? Data("{}".utf8)
+                ))
+            }
+        case "control_cancel_request":
+            if let id = obj["request_id"] as? String { out.cancelledRequestIDs.append(id) }
         default:
             break
         }
