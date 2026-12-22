@@ -9,7 +9,7 @@ extension Engine {
         let claude = ClaudeOneShot { await settings.current.claudePath }
         let engine = Engine(
             storage: storage,
-            git: GitWorker(),
+            git: GitWorker(memory: storage.url("remotes.json")),
             watcher: TriggerWatcher(storage: storage, claude: claude),
             writer: TriggerWriter(claude: claude),
             summaries: SummaryWriter(claude: claude) {

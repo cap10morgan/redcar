@@ -7,11 +7,13 @@ public struct GitWorker: GitWorking {
     let environment: [String: String]
     let turns = GitTurns()
     let fileLists = FileLists()
-    let heads = RemoteHeads()
+    let memory: RemoteMemory
 
-    /// `environment` is added to the user's own for every command.
-    public init(environment: [String: String] = [:]) {
+    /// `environment` is added to the user's own for every command. `memory` is where to keep what remotes
+    /// said, and `pause` how long to leave them alone after asking.
+    public init(environment: [String: String] = [:], memory: URL? = nil, pause: Duration = .seconds(30)) {
         self.environment = environment
+        self.memory = RemoteMemory(file: memory, pause: pause)
     }
 
     func git(_ folder: String) -> Git { Git(folder: folder, environment: environment) }

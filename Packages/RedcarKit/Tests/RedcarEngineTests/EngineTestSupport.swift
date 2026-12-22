@@ -173,7 +173,6 @@ final class FakeGit: GitWorking {
         var pulls: [String: Agent.PullRequest] = [:]
         /// Nil when git can't tell.
         var unpushed: Agent.Unpushed? = .init(files: 0, commits: 0)
-        var foldersToWatch: [String] = []
         var pullCalls = 0
         /// What each folder brings, and what of that is new on its branch.
         var runnable: (all: [RunnableFile], changed: [RunnableFile]) = ([], [])
@@ -205,11 +204,13 @@ final class FakeGit: GitWorking {
     func runnableFiles(in folder: String, changedOnly: Bool) async -> [RunnableFile] { changedOnly ? behaviour.runnable.changed : behaviour.runnable.all }
     func repositories(at path: String) async -> [String] { behaviour.repositories[path] ?? [] }
     func changeCount(at path: String) async -> Agent.ChangeCount? { .init(files: 1, added: 2, removed: 3) }
-    func unpushed(at path: String, branch: String?) async throws -> Agent.Unpushed? {
+    func unpushed(_ question: UnpushedQuestion, tell: @escaping @Sendable (UnpushedNews) -> Void) async throws -> Agent.Unpushed? {
         guard let unpushed = behaviour.unpushed else { throw HostError("Another git process seems to be running.") }
         return unpushed
     }
-    func foldersToWatch(for path: String) async -> [String] { behaviour.foldersToWatch }
+    func repositoriesWithWork(in path: String) async throws -> Int { 0 }
+    func folderToWatch(for path: String) async -> WatchedFolder { WatchedFolder(folder: path.realPath) }
+    func refs(in folder: String) async -> [String: String]? { nil }
     func changes(at path: String, scope: Changes.Scope) async throws -> Changes { Changes(base: path) }
     func shipPlan(for agent: Agent) async throws -> ShipPlan { ShipPlan(branch: agent.branch ?? "") }
     func commit(at path: String, message: String, asShown plan: ShipPlan) async throws { set { $0.shipped.append(plan) } }

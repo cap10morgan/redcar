@@ -203,15 +203,25 @@ public struct Agent: Codable, Hashable, Identifiable, Sendable {
         /// Not committed, new files included.
         public var files: Int
         public var commits: Int
+        public var stashes: Int
+        /// Repositories inside the folder with such work of their own.
+        public var inside: Int
         /// Whether there is anywhere to push to.
         public var hasRemote: Bool
-        public init(files: Int, commits: Int, hasRemote: Bool = true) {
+        /// Git can't tell at the moment, so there may be more than this.
+        public var isUnsure: Bool
+
+        public init(files: Int, commits: Int, stashes: Int = 0, hasRemote: Bool = true, inside: Int = 0, isUnsure: Bool = false) {
             self.files = files
             self.commits = commits
+            self.stashes = stashes
+            self.inside = inside
             self.hasRemote = hasRemote
+            self.isUnsure = isUnsure
         }
 
-        public var isEmpty: Bool { files == 0 && commits == 0 }
+        /// Certainly nothing. Not knowing is not the same as nothing.
+        public var isEmpty: Bool { files == 0 && commits == 0 && stashes == 0 && inside == 0 && !isUnsure }
     }
 
     public var hasUnpushedWork: Bool { unpushed?.isEmpty == false }

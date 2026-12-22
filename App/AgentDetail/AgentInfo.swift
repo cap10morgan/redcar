@@ -31,6 +31,7 @@ struct AgentInfo: View {
                 LabeledContent("Folder") {
                     Text(agent.workingPath).truncationMode(.head).lineLimit(2).help(agent.workingPath)
                 }
+                UnpushedLabel(agent: agent)
                 if !host.isLocal || app.hosts.count > 1 { LabeledContent("Mac", value: host.state.host.name) }
                 if let pull = agent.pullRequest {
                     Link(destination: pull.url) { PullRequestLabel(pull: pull) }

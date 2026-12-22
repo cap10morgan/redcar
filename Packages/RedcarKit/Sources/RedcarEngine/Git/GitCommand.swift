@@ -12,14 +12,14 @@ struct Git: Sendable {
     func at(_ folder: String) -> Git { Git(folder: folder, environment: environment) }
 
     /// Runs a command that only reads. The caller decides what a non-zero exit means.
-    func run(_ arguments: [String], input: Data? = nil, extra: [String: String] = [:]) async throws -> Shell.Output {
+    func run(_ arguments: [String], input: Data? = nil, extra: [String: String] = [:], timeout: Duration = .seconds(120)) async throws -> Shell.Output {
         try checkFolder()
         var environment = await Self.environment(adding: self.environment.merging(extra) { _, new in new })
         // Reading must not take the index lock while an agent is using it.
         environment["GIT_OPTIONAL_LOCKS"] = "0"
         let options = ["--no-pager", "-c", "core.quotePath=false", "-c", "color.ui=false", "-c", "diff.suppressBlankEmpty=false"]
         let command = await Self.command(environment) + options + arguments
-        return try await Shell.run(command[0], Array(command.dropFirst()), in: folder, environment: environment, input: input, timeout: .seconds(120))
+        return try await Shell.run(command[0], Array(command.dropFirst()), in: folder, environment: environment, input: input, timeout: timeout)
     }
 
     /// What a reading command printed. Throws git's own words if it fails.

@@ -56,7 +56,7 @@ struct AgentRow: View {
 
     private var spoken: String {
         [agent.title, agent.state.title, agent.isUnread ? "Unread" : nil, AgentRowWords.activity(agent), AgentRowWords.why(agent),
-         AgentRowWords.place(agent, hostLabel: model.hostLabel(host)), UnpushedWords.what(agent.unpushed).map { "\(UnpushedWords.title): \($0)" }, agent.pullRequest.map { "Pull request " + AgentRowWords.pullRequest($0) },
+         AgentRowWords.place(agent, hostLabel: model.hostLabel(host)), UnpushedWords.what(agent.unpushed).map { "\(UnpushedWords.title(agent.unpushed)): \($0)" }, agent.pullRequest.map { "Pull request " + AgentRowWords.pullRequest($0) },
          AgeText.spoken(from: agent.updatedAt, to: .now)]
             .compactMap(\.self).joined(separator: ", ")
     }
@@ -161,7 +161,7 @@ struct RemoveAgentDialog: ViewModifier {
 
     private func message(_ agent: Agent) -> String {
         var stops = agent.canStop ? "It will be stopped. " : ""
-        if let what = UnpushedWords.what(agent.unpushed), agent.hasOwnWorktree { stops = "It has work that isn’t pushed: \(what). " + stops }
+        if let what = UnpushedWords.what(agent.unpushed), agent.hasOwnWorktree { stops = "\(UnpushedWords.title(agent.unpushed)): \(what). " + stops }
         guard agent.hasOwnWorktree else { return stops + "Its conversation goes away. Files it changed stay as they are." }
         return stops + "Its conversation goes away. Its worktree is \((agent.workingPath as NSString).lastPathComponent). A worktree with uncommitted or unpushed work is never deleted."
     }

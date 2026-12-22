@@ -195,16 +195,12 @@ extension GitWorker {
         if let inner = worktrees.first(where: { ($0.path.realPath + "/").hasPrefix(top) && $0.path.realPath + "/" != top && FileManager.default.fileExists(atPath: $0.path) }) {
             throw HostError("Another worktree, “\(inner.path.realPath.dropFirst(top.count))”, is inside \(name). Remove that one first.")
         }
-        let found = try await Shell.run("/usr/bin/find", [checkout.folder, "-mindepth", "2", "-name", ".git", "-prune", "-print0"], timeout: .seconds(300))
-        for path in found.stdout.split(separator: 0).map({ String(decoding: $0, as: UTF8.self) }) {
-            let folder = (path as NSString).deletingLastPathComponent, inner = checkout.at(folder)
-            // Something may only be called ".git". And package managers check out tags that are on no branch.
-            guard (try? await inner.topLevel())??.realPath == folder.realPath else { continue }
-            let shown = "“\(folder.realPath.dropFirst(top.count))” inside \(name)"
-            guard try await inner.status().isEmpty else { throw HostError("\(shown) has changes that aren't committed. Commit or discard them first.") }
-            let stash = await inner.existing(["refs/stash"]), head = await inner.commit("HEAD") == nil ? [] : ["HEAD"]
-            guard try await inner.list(["log", "-z", "--format=%H", "--max-count=1", "--branches"] + stash + head + ["--not", "--remotes", "--tags"]).isEmpty else {
-                throw HostError("\(shown) has work that isn't pushed anywhere. Push it first.")
+        for inner in try await checkout.repositoriesInside() {
+            let shown = "“\(inner.path.realPath.dropFirst(top.count))” inside \(name)"
+            switch inner.work {
+            case .files: throw HostError("\(shown) has changes that aren't committed. Commit or discard them first.")
+            case .commits: throw HostError("\(shown) has work that isn't pushed anywhere. Push it first.")
+            case nil: break
             }
         }
         return try await checkout.list(["ls-files", "--stage", "-z"]).contains { $0.hasPrefix("160000 ") && FileManager.default.fileExists(atPath: checkout.folder + "/" + ($0.split(separator: "\t", maxSplits: 1).last ?? "") + "/.git") }
@@ -242,7 +238,9 @@ extension GitWorker {
               let tree = try? await main.text(["rev-parse", ref + "^{tree}"]),
               tree != (try? await main.text(["rev-parse", fork + "^{tree}"])) else { return false }
         // Merging would change nothing...
-        if let merged = try? await main.text(["merge-tree", "--write-tree", "--no-messages", base, ref]),
+        // The repository's own merge drivers are left out, because one may drop what the branch did.
+        if let nothing = try? await main.text(["hash-object", "-t", "tree", "/dev/null"]),
+           let merged = try? await main.text(["--attr-source=" + nothing, "merge-tree", "--write-tree", "--no-messages", base, ref]),
            merged == (try? await main.text(["rev-parse", base + "^{tree}"])) { return true }
         // ...or `base` has one commit with exactly this change, even if later ones touched it again.
         // `git cherry` would find it faster, but takes a change in spaces alone for no change at all.
