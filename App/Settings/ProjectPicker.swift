@@ -68,7 +68,7 @@ private struct AddProject: ViewModifier {
                     .textInputAutocapitalization(.never)
                     #endif
                 Button("Add") {
-                    if !typed.trimmed.isEmpty { add(typed.trimmed) }
+                    if !typed.withoutPadding.isEmpty { add(typed.withoutPadding) }
                     typed = ""
                 }
                 Button("Cancel", role: .cancel) { typed = "" }

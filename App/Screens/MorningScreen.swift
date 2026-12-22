@@ -120,7 +120,7 @@ private struct MorningPages: View {
         switch summary.state {
         case .writing: "Being written"
         case .failed: "Couldn’t be written"
-        case .ready: summary.headline.trimmed.isEmpty ? "No headline" : summary.headline
+        case .ready: summary.headline.withoutPadding.isEmpty ? "No headline" : summary.headline
         }
     }
 

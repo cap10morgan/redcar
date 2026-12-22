@@ -87,13 +87,13 @@ struct TriggerEditor: View {
         trigger.when = when.condition
         trigger.then = then.action
         let sentence = trigger.when.sentence(among: host.state.triggers)
-        trigger.name = name.trimmed.isEmpty ? sentence : name.trimmed
+        trigger.name = name.withoutPadding.isEmpty ? sentence : name.withoutPadding
         return trigger
     }
 
     /// Closing now would throw away edits, or a trigger Claude just wrote.
     private var losesWork: Bool {
-        let isEdited = when.condition != original.when || then.action != original.then || name.trimmed != original.name
+        let isEdited = when.condition != original.when || then.action != original.then || name.withoutPadding != original.name
         return isEdited || (isNew && !original.name.isEmpty)
     }
 
@@ -142,7 +142,7 @@ struct TriggerEditor: View {
     }
 
     private func revise() {
-        let sentence = change.trimmed
+        let sentence = change.withoutPadding
         guard !sentence.isEmpty else { return }
         problem = nil
         changing = Task {
@@ -237,8 +237,8 @@ struct SentenceField: View {
                     .font(.title2)
             }
             .buttonStyle(.plain)
-            .foregroundStyle(text.trimmed.isEmpty ? AnyShapeStyle(.tertiary) : AnyShapeStyle(Color.carRed))
-            .disabled(text.trimmed.isEmpty)
+            .foregroundStyle(text.withoutPadding.isEmpty ? AnyShapeStyle(.tertiary) : AnyShapeStyle(Color.carRed))
+            .disabled(text.withoutPadding.isEmpty)
             .help("Send to Claude")
         }
     }

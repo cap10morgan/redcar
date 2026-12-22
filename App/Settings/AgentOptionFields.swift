@@ -22,7 +22,7 @@ struct ModelField: View {
         .alert("Model name", isPresented: $isTyping) {
             TextField("Full model name", text: $typed)
                 .autocorrectionDisabled()
-            Button("Use This Model") { if !typed.trimmed.isEmpty { model = typed.trimmed } }
+            Button("Use This Model") { if !typed.withoutPadding.isEmpty { model = typed.withoutPadding } }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Any name that “claude --model” accepts.")

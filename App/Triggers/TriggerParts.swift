@@ -38,8 +38,8 @@ struct ConditionParts: Hashable {
 
     var condition: Trigger.Condition {
         switch kind {
-        case .jira: .jira(query: jiraQuery.trimmed)
-        case .github: .github(query: githubQuery.trimmed)
+        case .jira: .jira(query: jiraQuery.withoutPadding)
+        case .github: .github(query: githubQuery.withoutPadding)
         case .agent: .agent(agent)
         case .schedule: .schedule(schedule)
         case .command: .command(script: script, everySeconds: everySeconds)
@@ -82,8 +82,8 @@ struct ActionParts: Hashable {
     var action: Trigger.Action {
         switch kind {
         case .startAgent: .startAgent(plan)
-        case .reply: .reply(text: reply.trimmed)
-        case .notify: .notify(text: notice.trimmed)
+        case .reply: .reply(text: reply.withoutPadding)
+        case .notify: .notify(text: notice.withoutPadding)
         case .morningSummary: .morningSummary
         }
     }
@@ -93,19 +93,19 @@ extension Trigger {
     /// What to fill in before this can be turned on. Nil when it is complete.
     var missing: String? {
         switch when {
-        case .jira(let query) where query.trimmed.isEmpty: return "Enter a Jira search."
-        case .github(let query) where query.trimmed.isEmpty: return "Enter a GitHub search."
+        case .jira(let query) where query.withoutPadding.isEmpty: return "Enter a Jira search."
+        case .github(let query) where query.withoutPadding.isEmpty: return "Enter a GitHub search."
         case .schedule(let schedule) where schedule.weekdays.isEmpty: return "Choose at least one day."
-        case .command(let script, _) where script.trimmed.isEmpty: return "Enter a script."
+        case .command(let script, _) where script.withoutPadding.isEmpty: return "Enter a script."
         default: break
         }
         switch then {
         case .startAgent(let plan) where plan.projectPath.isEmpty: return "Choose a project for the agent to work in."
-        case .startAgent(let plan) where plan.prompt.trimmed.isEmpty: return "Say what the agent should do."
-        case .reply(let text) where text.trimmed.isEmpty: return "Enter the answer to give."
+        case .startAgent(let plan) where plan.prompt.withoutPadding.isEmpty: return "Say what the agent should do."
+        case .reply(let text) where text.withoutPadding.isEmpty: return "Enter the answer to give."
         case .reply:
             guard case .agent = when else { return "Only an agent can be answered. Choose something else to do." }
-        case .notify(let text) where text.trimmed.isEmpty: return "Enter what to tell you."
+        case .notify(let text) where text.withoutPadding.isEmpty: return "Enter what to tell you."
         default: break
         }
         return nil

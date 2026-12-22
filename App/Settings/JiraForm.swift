@@ -43,7 +43,7 @@ struct JiraForm: View {
                         if isBusy { ProgressView().controlSize(.small) }
                         Button(isBusy ? "Checking…" : "Sign In", action: signIn)
                             .keyboardShortcut(.defaultAction)
-                            .disabled(isBusy || site.trimmed.isEmpty || email.trimmed.isEmpty || token.trimmed.isEmpty)
+                            .disabled(isBusy || site.withoutPadding.isEmpty || email.withoutPadding.isEmpty || token.withoutPadding.isEmpty)
                     }
                 } header: {
                     Text("Sign in")
@@ -67,7 +67,7 @@ struct JiraForm: View {
         isBusy = true
         Task {
             do {
-                _ = try await host.perform(.signInToJira(site: site.trimmed, email: email.trimmed, token: token.trimmed))
+                _ = try await host.perform(.signInToJira(site: site.withoutPadding, email: email.withoutPadding, token: token.withoutPadding))
                 token = ""
             } catch {
                 problem = error.localizedDescription

@@ -122,8 +122,8 @@ private extension Trigger {
     /// There is nothing to try yet.
     var missingSearch: Bool {
         switch when {
-        case .jira(let query), .github(let query): query.trimmed.isEmpty
-        case .command(let script, _): script.trimmed.isEmpty
+        case .jira(let query), .github(let query): query.withoutPadding.isEmpty
+        case .command(let script, _): script.withoutPadding.isEmpty
         case .schedule(let schedule): schedule.weekdays.isEmpty
         case .agent: false
         }

@@ -47,7 +47,7 @@ struct SummaryPage: View {
     }
 
     private var headline: String {
-        if !summary.headline.trimmed.isEmpty { return summary.headline }
+        if !summary.headline.withoutPadding.isEmpty { return summary.headline }
         return summary.isEmpty ? "Nothing to report." : "Here is where things stand."
     }
 

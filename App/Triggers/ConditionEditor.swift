@@ -25,7 +25,7 @@ struct ConditionEditor: View {
 
     private func search(_ title: String, _ query: Binding<String>, example: String) -> some View {
         WideField(title, text: query, prompt: example, isCode: true) {
-            if query.wrappedValue.trimmed.isEmpty {
+            if query.wrappedValue.withoutPadding.isEmpty {
                 Text("The same search you can type on the \(parts.kind == .jira ? "Jira" : "GitHub") website.")
             } else {
                 Text("\(parts.condition.sentence()). It fires once for each one that starts to match.")

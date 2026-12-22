@@ -39,7 +39,7 @@ extension Trigger.AgentCondition {
         } else {
             "any agent"
         }
-        let about = about.flatMap { $0.trimmed.isEmpty ? nil : $0.trimmed }
+        let about = about.flatMap { $0.withoutPadding.isEmpty ? nil : $0.withoutPadding }
         return switch (moment, about) {
         case (.asks, nil): "When \(who) asks something"
         case (.asks, let about?): "When \(who) asks something like “\(about.oneLine)”"
@@ -127,7 +127,7 @@ extension Trigger {
 }
 
 extension String {
-    var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+    var withoutPadding: String { trimmingCharacters(in: .whitespacesAndNewlines) }
     var oneLine: String { split(whereSeparator: \.isWhitespace).joined(separator: " ") }
 }
 
@@ -211,7 +211,7 @@ private enum QueryWords {
     }
 
     static func jira(_ query: String) -> String {
-        var text = query.trimmed
+        var text = query.withoutPadding
         if let order = text.range(of: #"\s*\border\s+by\b[^"']*$"#, options: [.regularExpression, .caseInsensitive]) {
             text.removeSubrange(order)
         }
@@ -229,7 +229,7 @@ private enum QueryWords {
         guard let match = clause.wholeMatch(of: pattern) else { return nil }
         let field = unquoted(String(match.field)).lowercased()
         let sign = match.sign.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        let raw = String(match.value).trimmed
+        let raw = String(match.value).withoutPadding
         let isNot = sign == "!=" || sign == "not in" || sign == "is not"
         var values = [raw]
         if sign.hasSuffix("in"), raw.hasPrefix("("), raw.hasSuffix(")") {
@@ -301,10 +301,10 @@ private enum QueryWords {
             piece.append(character)
         }
         pieces.append(piece)
-        return pieces.map(\.trimmed).filter { !$0.isEmpty }
+        return pieces.map(\.withoutPadding).filter { !$0.isEmpty }
     }
 
     private static func unquoted(_ text: String) -> String {
-        text.trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+        text.withoutPadding.trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
     }
 }

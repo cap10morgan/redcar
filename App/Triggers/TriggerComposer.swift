@@ -73,7 +73,7 @@ struct TriggerComposer: View {
     }
 
     private func write() {
-        let sentence = text.trimmed
+        let sentence = text.withoutPadding
         guard !sentence.isEmpty else { return }
         problem = nil
         writing = Task {

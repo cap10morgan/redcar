@@ -160,7 +160,7 @@ struct DevicesForm: View {
                     .keyboardType(.URL)
                     #endif
                     .onSubmit(connect)
-                Button("Connect", action: connect).disabled(address.trimmed.isEmpty)
+                Button("Connect", action: connect).disabled(address.withoutPadding.isEmpty)
             }
         } header: {
             Text("Add by address")
@@ -170,8 +170,8 @@ struct DevicesForm: View {
     }
 
     private func connect() {
-        guard !address.trimmed.isEmpty else { return }
-        devices.pairWithAddress(address.trimmed)
+        guard !address.withoutPadding.isEmpty else { return }
+        devices.pairWithAddress(address.withoutPadding)
     }
 
     private func footer(_ text: String) -> some View {
