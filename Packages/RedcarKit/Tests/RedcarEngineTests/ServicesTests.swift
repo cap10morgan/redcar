@@ -9,9 +9,10 @@ import Testing
     private func services(claude: [String: Shell.Output] = [:], gh: Shell.Output = .printed("sam\n"), http: StubHTTP = StubHTTP { _ in .init(status: 401) }, secrets: StubSecrets = StubSecrets()) -> Services {
         Services(
             run: { command, arguments in
-                guard let output = claude[arguments.joined(separator: " ")] else { throw HostError("Couldn't find “\(command)” on this Mac.") }
+                guard let output = claude[arguments.joined(separator: " ")] else { throw HostError("“\(command)” took too long and was stopped.") }
                 return output
             },
+            find: { claude.isEmpty ? nil : $0 == "claude" ? "/opt/bin/claude" : $0 },
             github: GitHubClient { _, _ in gh }, jira: JiraClient(http: http, secrets: secrets)
         )
     }
@@ -24,7 +25,7 @@ import Testing
             http: StubHTTP { _ in .init(body: Self.person) }, secrets: try .signedIn()
         )
         #expect(await services.check(claudePath: "") == [
-            ServiceStatus(service: .claude, condition: .ready(account: "2.1.352")),
+            ServiceStatus(service: .claude, condition: .ready(account: "2.1.352"), location: "/opt/bin/claude"),
             ServiceStatus(service: .github, condition: .ready(account: "sam")),
             ServiceStatus(service: .jira, condition: .ready(account: "Sam Doe")),
         ])
@@ -44,6 +45,21 @@ import Testing
         #expect(signedOut[0].condition == .needsSetup("Run “claude” in Terminal and sign in."))
         let old = await services(claude: ["--version": version, "auth status": .printed("", error: "unknown command", status: 1)]).check(claudePath: "")
         #expect(old[0].condition == .ready(account: "2.1.352"))
+    }
+
+    @Test func aMissingClaudeComesWithWhatHelps() async {
+        let version = ["--version": Shell.Output.printed("2.1.352 (Claude Code)")]
+        func claude(_ path: String, _ claude: [String: Shell.Output]) async -> ServiceStatus { await services(claude: claude).check(claudePath: path)[0] }
+        #expect(await claude("", [:]).remedy == .install)
+        #expect(await claude("/opt/old/claude", [:]).remedy == .choosePath)
+        // Something is there, but it isn't Claude Code.
+        #expect(await claude("/bin/ls", ["--version": .printed("", error: "illegal option", status: 1)]).remedy == .choosePath)
+        #expect(await claude("/opt/new/claude", version) == ServiceStatus(service: .claude, condition: .ready(account: "2.1.352"), location: "/opt/new/claude"))
+        let signedOut = await claude("", version.merging(["auth status": .printed(#"{"loggedIn":false}"#, status: 1)]) { $1 })
+        #expect(signedOut.remedy == nil && signedOut.location == "/opt/bin/claude")
+        // It is there, so installing it again wouldn't help.
+        let stuck = await claude("", ["auth status": .printed("{}")])
+        #expect(stuck.remedy == nil && stuck.location == "/opt/bin/claude")
     }
 
     @Test func offlineIsAProblemNotASetup() async {

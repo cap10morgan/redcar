@@ -7,11 +7,18 @@ public struct Services: ServiceChecking {
     typealias Runner = @Sendable (_ command: String, _ arguments: [String]) async throws -> Shell.Output
 
     private let run: Runner
+    /// Where a command is, given its name or a path.
+    private let find: @Sendable (String) async -> String?
     private let github: GitHubClient
     private let jira: JiraClient
 
-    init(run: @escaping Runner = { try await Shell.run($0, $1, timeout: .seconds(20)) }, github: GitHubClient = GitHubClient(), jira: JiraClient) {
+    init(
+        run: @escaping Runner = { try await Shell.run($0, $1, timeout: .seconds(20)) },
+        find: @escaping @Sendable (String) async -> String? = { UserEnvironment.find($0, in: await UserEnvironment.shared.values) },
+        github: GitHubClient = GitHubClient(), jira: JiraClient
+    ) {
         self.run = run
+        self.find = find
         self.github = github
         self.jira = jira
     }
@@ -21,28 +28,31 @@ public struct Services: ServiceChecking {
         async let github = checkGitHub()
         async let jira = checkJira()
         return await [
-            ServiceStatus(service: .claude, condition: claude),
+            claude,
             ServiceStatus(service: .github, condition: github),
             ServiceStatus(service: .jira, condition: jira),
         ]
     }
 
-    private func checkClaude(_ path: String) async -> ServiceStatus.Condition {
-        let command = path.isEmpty ? "claude" : path
-        let missing: ServiceStatus.Condition = .needsSetup(path.isEmpty
-            ? "Install Claude Code from claude.com/code, then check again."
-            : "There is no Claude Code at \(path). Clear the path to let Redcar find it.")
-        guard let version = try? await run(command, ["--version"]) else { return missing }
-        guard version.succeeded, let number = version.text.split(whereSeparator: \.isWhitespace).first(where: { $0.first?.isNumber == true }) else {
-            return .problem("Claude Code is installed but doesn’t start. Run “claude” in Terminal to see why.")
+    private func checkClaude(_ path: String) async -> ServiceStatus {
+        guard let location = await find(path.isEmpty ? "claude" : path) else {
+            return path.isEmpty
+                ? ServiceStatus(service: .claude, condition: .needsSetup("Install Claude Code from claude.com/code, then check again."), remedy: .install)
+                : ServiceStatus(service: .claude, condition: .needsSetup("There is no Claude Code at \(path). Clear the path to let Redcar find it."), remedy: .choosePath)
+        }
+        guard let version = try? await run(location, ["--version"]), version.succeeded,
+              let number = version.text.split(whereSeparator: \.isWhitespace).first(where: { $0.first?.isNumber == true }) else {
+            return path.isEmpty
+                ? ServiceStatus(service: .claude, condition: .problem("Claude Code is installed but doesn’t start. Run “claude” in Terminal to see why."), location: location)
+                : ServiceStatus(service: .claude, condition: .problem("What is at \(path) doesn’t start as Claude Code. Clear the path to let Redcar find it."), remedy: .choosePath)
         }
         // Older versions don't have this command; then the first agent will find out.
-        if let status = try? await run(command, ["auth", "status"]),
-           let answer = try? JSONSerialization.jsonObject(with: status.stdout) as? [String: Any],
-           answer["loggedIn"] as? Bool == false {
-            return .needsSetup("Run “claude” in Terminal and sign in.")
+        var isSignedOut = false
+        if let status = try? await run(location, ["auth", "status"]),
+           let answer = try? JSONSerialization.jsonObject(with: status.stdout) as? [String: Any] {
+            isSignedOut = answer["loggedIn"] as? Bool == false
         }
-        return .ready(account: String(number))
+        return ServiceStatus(service: .claude, condition: isSignedOut ? .needsSetup("Run “claude” in Terminal and sign in.") : .ready(account: String(number)), location: location)
     }
 
     private func checkGitHub() async -> ServiceStatus.Condition {
