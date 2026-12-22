@@ -298,6 +298,25 @@ final class HostModel: Identifiable {
         return await attempt(.remove(id, deletingWorktree: deletingWorktree)) != nil
     }
 
+    /// Removes agents that are over, one after the other, and says in an alert what stood in the way of any. Each
+    /// is looked at again first: things may have changed since they were chosen. Returns those that are gone.
+    func remove(_ ids: [Agent.ID], deletingWorktrees: Bool) async -> [Agent.ID] {
+        var gone: [Agent.ID] = [], reason: String?
+        for id in ids {
+            guard let agent = agent(id), RemovalPlan.Obstacle(agent) == nil else { continue }
+            do {
+                _ = try await perform(.remove(id, deletingWorktree: deletingWorktrees && agent.hasOwnWorktree)) {}
+                gone.append(id)
+            } catch {
+                reason = reason ?? error.localizedDescription
+                if connection != .connected { break }
+            }
+        }
+        let left = ids.count - gone.count
+        if left > 0 { problem = "\(left == 1 ? "1 agent wasn’t" : "\(left) agents weren’t") removed. \(reason ?? "Something about \(left == 1 ? "it" : "them") changed in the meantime.")" }
+        return gone
+    }
+
     // MARK: Lookups
 
     func agent(_ id: Agent.ID) -> Agent? { state.agents.first { $0.id == id } }

@@ -12,6 +12,10 @@ final class ShellModel {
     var isAddingProject = false
     /// The agent someone asked to remove, until they confirm.
     var removing: AppModel.AgentRef?
+    /// The same for several at once.
+    var removingSeveral: Removal?
+    /// More than one agent chosen in the list, on a Mac. Empty while there is just the open one.
+    var severalAgents: Set<AppModel.AgentRef> = []
     /// What was put into New Agent, so closing the sheet by accident loses nothing.
     var newAgentPrompt = ""
     var newAgentImages: [AgentDraft.Image] = []

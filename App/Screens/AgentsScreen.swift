@@ -5,6 +5,9 @@ import SwiftUI
 /// it is pushed. On an iPad `RootView` gives the list and the conversation a column each.
 struct AgentsScreen: View {
     @Environment(AppModel.self) private var model
+    #if os(macOS)
+    @Environment(ShellModel.self) private var shell
+    #endif
 
     var body: some View {
         #if os(macOS)
@@ -13,7 +16,8 @@ struct AgentsScreen: View {
         } else {
             HSplitView {
                 AgentsList(opensInPlace: false).frame(minWidth: 300, idealWidth: 330, maxWidth: 460, maxHeight: .infinity)
-                SelectedAgentView().frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity).layoutPriority(1)
+                Group { if shell.severalAgents.isEmpty { SelectedAgentView() } else { SeveralAgentsView() } }
+                    .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity).layoutPriority(1)
             }
         }
         #else
@@ -21,6 +25,29 @@ struct AgentsScreen: View {
         #endif
     }
 }
+
+/// For the agents chosen together in the list.
+struct RemoveSeveralButton: View {
+    @Environment(ShellModel.self) private var shell
+
+    var body: some View {
+        Button("Remove \(shell.severalAgents.count) Agents…", systemImage: "trash", role: .destructive) { shell.removingSeveral = .chosen(shell.severalAgents) }
+    }
+}
+
+#if os(macOS)
+private struct SeveralAgentsView: View {
+    @Environment(ShellModel.self) private var shell
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("\(shell.severalAgents.count) agents selected", systemImage: "square.stack")
+        } actions: {
+            RemoveSeveralButton()
+        }
+    }
+}
+#endif
 
 private struct NoAgentsView: View {
     @Environment(AppModel.self) private var model
@@ -78,6 +105,7 @@ struct AgentsList: View {
     let opensInPlace: Bool
     @State private var search = ""
     @State private var showsEarlier = false
+    @Environment(ShellModel.self) private var shell
 
     var body: some View {
         let groups = AgentGroups(model, search: search)
@@ -100,13 +128,18 @@ struct AgentsList: View {
         }
         #else
         .searchable(text: $search, placement: .navigationBarDrawer, prompt: "Search agents")
+        .toolbar {
+            ToolbarItem(placement: .secondaryAction) {
+                Button("Remove Finished Agents…", systemImage: "trash") { shell.removingSeveral = .finished }.disabled(model.hosts.allSatisfy(\.state.agents.isEmpty))
+            }
+        }
         #endif
     }
 
     private func list(_ groups: AgentGroups) -> some View {
         #if os(macOS)
         // Not in sections: a row that changes section often stays as high as an empty one.
-        List(selection: Bindable(model).selectedAgent) {
+        List(selection: selection) {
             ForEach(lines(groups)) { line in
                 switch line {
                 case .title(let title): Text(title).modifier(GroupTitle())
@@ -116,6 +149,12 @@ struct AgentsList: View {
             }
             .listRowSeparator(.hidden)
         }
+        .onDeleteCommand {
+            if !shell.severalAgents.isEmpty { shell.removingSeveral = .chosen(shell.severalAgents) } else { shell.removing = model.selectedAgent }
+        }
+        // Something was opened from elsewhere.
+        .onChange(of: model.selectedAgent) { shell.severalAgents = [] }
+        .onDisappear { shell.severalAgents = [] }
         #else
         List(selection: opensInPlace ? nil : Bindable(model).selectedAgent) { sections(groups) }
             .tint(.carRedFill)
@@ -123,6 +162,14 @@ struct AgentsList: View {
     }
 
     #if os(macOS)
+    /// The open agent, or several to do something with. The open one stays the same meanwhile.
+    private var selection: Binding<Set<AppModel.AgentRef>> {
+        Binding { shell.severalAgents.isEmpty ? Set([model.selectedAgent].compactMap(\.self)) : shell.severalAgents } set: { chosen in
+            shell.severalAgents = chosen.count > 1 ? chosen : []
+            if chosen.count < 2 { model.selectedAgent = chosen.first }
+        }
+    }
+
     private enum Line: Identifiable {
         case title(String), agent(AgentGroups.Item), earlier(Int)
 
@@ -211,7 +258,7 @@ private struct AgentListRow: View {
         // The system doesn't always say so.
         .environment(\.backgroundProminence, isSelected ? .increased : .standard)
         #endif
-        .contextMenu { AgentActions(host: host, agent: agent) }
+        .contextMenu { if shell.severalAgents.contains(ref) { RemoveSeveralButton() } else { AgentActions(host: host, agent: agent) } }
         .swipeActions(edge: .leading) {
             if agent.isUnread {
                 Button("Read", systemImage: "envelope.open") { host.run(.markRead(agent.id)) }.tint(.blue)

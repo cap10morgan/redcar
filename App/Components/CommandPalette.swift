@@ -7,7 +7,7 @@ struct PaletteItem: Identifiable {
         case open(AppModel.AgentRef)
         case show(AppModel.Screen)
         case showTrigger(AppModel.TriggerRef)
-        case newAgent, addProject, nextWaiting
+        case newAgent, addProject, nextWaiting, removeFinished
         case run(HostCommand, on: HostModel)
     }
 
@@ -36,6 +36,9 @@ struct PaletteItem: Identifiable {
             let place = model.hostLabel(host).map { "Action on \($0)" } ?? "Action"
             items.append(PaletteItem(id: "summary-\(host.id)", title: "Write Morning Summary Now", detail: place, symbol: "sun.horizon", action: .run(.writeSummaryNow, on: host), alsoKnownAs: "standup"))
             items.append(PaletteItem(id: "services-\(host.id)", title: "Check Services Again", detail: place, symbol: "arrow.clockwise", action: .run(.refreshServices, on: host), alsoKnownAs: "claude github jira refresh"))
+        }
+        if !agents.isEmpty {
+            items.append(PaletteItem(id: "clean", title: "Remove Finished Agents…", detail: "Action", symbol: "trash", action: .removeFinished, alsoKnownAs: "delete old clean up"))
         }
         #if os(macOS)
         if model.localHost != nil {

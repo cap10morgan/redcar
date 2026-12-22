@@ -22,6 +22,7 @@ struct RootView: View {
             .sheet(isPresented: $model.isStartingAgent) { NewAgentSheet() }
             .sheet(isPresented: $shell.isFinding, onDismiss: runChosen) { CommandPalette { chosen = $0 } }
             .sheet(item: $shell.editing) { TriggerEditor($0) }
+            .sheet(item: $shell.removingSeveral) { RemoveAgentsSheet(removal: $0) }
             .modifier(RemoveAgentDialog())
             .modifier(ProblemAlert())
             .onChange(of: devices.incoming) { _, incoming in
@@ -59,6 +60,7 @@ struct RootView: View {
         case .show(let screen): model.screen = screen
         case .showTrigger(let ref): model.open(trigger: ref.trigger, on: ref.host)
         case .newAgent: model.isStartingAgent = true
+        case .removeFinished: shell.removingSeveral = .finished
         case .addProject: shell.isAddingProject = true
         case .nextWaiting: model.openNextWaiting()
         case .run(let command, let host): host.run(command)
