@@ -119,12 +119,12 @@ extension Git {
 
     /// How many commits on `revision` can't be reached from `others`.
     func countCommits(on revision: String, notOn others: [String]) async throws -> Int {
-        Int(try await text(["rev-list", "--count", revision, "--not"] + others)) ?? 0
+        Int(try await text(["rev-list", "--count", revision, "--not"] + others + ["--"])) ?? 0
     }
 
     /// Subjects of the commits on `revision` that aren't on `others`, newest first.
     func subjects(on revision: String, notOn others: [String]) async throws -> [String] {
-        try await list(["log", "-z", "--format=%s", "--no-show-signature", "--no-color", "--max-count=200", revision, "--not"] + others)
+        try await list(["log", "-z", "--format=%s", "--no-show-signature", "--no-color", "--max-count=200", revision, "--not"] + others + ["--"])
     }
 
     /// Those of `refs` that exist.

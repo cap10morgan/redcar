@@ -20,11 +20,16 @@ final class FolderChecks<ID: Hashable & Sendable> {
     }
 
     /// Looks at `id` soon, and once more if it is being looked at already: things may have changed since.
-    /// With `atOnce` it doesn't wait for the rest to be over.
-    func ask(_ id: ID, atOnce: Bool = false) {
+    /// With `isFirst` it goes before others, and with `atOnce` it doesn't wait for the rest to be over either.
+    func ask(_ id: ID, isFirst: Bool = false, atOnce: Bool = false) {
         guard !isStopped else { return }
         if atOnce { resting[id] = nil }
-        if !waiting.contains(id) { waiting.append(id) }
+        if isFirst || atOnce {
+            waiting.removeAll { $0 == id }
+            waiting.insert(id, at: 0)
+        } else if !waiting.contains(id) {
+            waiting.append(id)
+        }
         next()
     }
 

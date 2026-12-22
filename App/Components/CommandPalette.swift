@@ -25,7 +25,7 @@ struct PaletteItem: Identifiable {
         var items: [PaletteItem] = []
         let agents = Agent.State.allCases.flatMap { model.agents(in: $0) }
         let agentItems = agents.map { host, agent in
-            PaletteItem(id: "agent-\(host.id)-\(agent.id)", title: agent.title, detail: "\(agent.state.title) · \(AgentRowWords.place(agent, hostLabel: model.hostLabel(host)))", symbol: agent.state.symbol, action: .open(.init(host: host.id, agent: agent.id)), alsoKnownAs: "agent \(agent.branch ?? "") \(AgentRowWords.why(agent))")
+            PaletteItem(id: "agent-\(host.id)-\(agent.id)", title: agent.title, detail: ([agent.state.title, AgentRowWords.place(agent, hostLabel: model.hostLabel(host))] + (agent.hasUnpushedWork ? [UnpushedWords.title(agent.unpushed)] : [])).joined(separator: " · "), symbol: agent.state.symbol, action: .open(.init(host: host.id, agent: agent.id)), alsoKnownAs: "agent \(agent.branch ?? "") \(AgentRowWords.why(agent))")
         }
         items += agentItems.prefix(model.waitingCount)
         items.append(PaletteItem(id: "new", title: "New Agent", detail: "Action", symbol: "plus", action: .newAgent, alsoKnownAs: "start create"))

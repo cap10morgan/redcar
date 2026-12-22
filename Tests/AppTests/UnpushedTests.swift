@@ -12,12 +12,29 @@ import Testing
         #expect(UnpushedWords.what(.init(files: 1, commits: 0)) == "1 file not committed")
         #expect(UnpushedWords.what(.init(files: 3, commits: 2)) == "3 files not committed, 2 commits")
         #expect(UnpushedWords.what(.init(files: 0, commits: 1)) == "1 commit")
+        #expect(UnpushedWords.what(.init(files: 0, commits: 0, stashes: 1, inside: 2)) == "1 stash, work in 2 repositories inside it")
     }
 
     @Test func isQuietOnlyWhenThereIsNothingOrNobodyKnows() {
         #expect(UnpushedWords.what(.init(files: 0, commits: 0)) == nil && !agent(.init(files: 0, commits: 0)).hasUnpushedWork)
         #expect(UnpushedWords.what(nil) == nil && !agent(nil).hasUnpushedWork)
         #expect(agent(.init(files: 0, commits: 1)).hasUnpushedWork && agent(.init(files: 1, commits: 0, hasRemote: false)).hasUnpushedWork)
+    }
+
+    @Test func notKnowingIsSaidToo() {
+        let nothing = Agent.Unpushed(files: 0, commits: 0, isUnsure: true), some = Agent.Unpushed(files: 1, commits: 0, isUnsure: true)
+        #expect(agent(nothing).hasUnpushedWork)
+        #expect(UnpushedWords.title(nothing) == "Maybe not pushed" && UnpushedWords.what(nothing) == "git can’t read this folder")
+        #expect(UnpushedWords.title(some) == "Not pushed" && UnpushedWords.what(some) == "1 file not committed, git can’t read this folder")
+    }
+
+    @MainActor @Test func noListHidesIt() {
+        var old = agent(.init(files: 1, commits: 0))
+        old.updatedAt = .now.addingTimeInterval(-90 * 3600)
+        #expect(!AgentGroups.isOld(old, now: .now))
+        #expect(AgentGroups.matches(old, "pushed"))
+        old.unpushed = .init(files: 0, commits: 0)
+        #expect(AgentGroups.isOld(old, now: .now) && !AgentGroups.matches(old, "pushed"))
     }
 
     @Test func aSharedFolderAndAMissingRemoteAreNamed() {

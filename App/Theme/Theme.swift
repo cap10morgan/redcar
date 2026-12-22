@@ -45,7 +45,8 @@ extension Agent.State {
         case .working: .primary
         case .queued, .stopped: .secondary
         case .finished: .signalGreen
-        case .failed: .red
+        // The system's own is too light for text on white.
+        case .failed: .red.mix(with: .primary, by: 0.3)
         }
     }
 }

@@ -50,8 +50,18 @@ public final class Engine {
     var trust = Trust()
     private let folderWatcher = FolderWatcher()
     private var folderChecks: FolderChecks<Agent.ID>!
-    /// The folders watched for each agent, and the one it worked in when they were looked up.
-    private var watchedFolders: [Agent.ID: (path: String, folders: [String])] = [:]
+    private var watchedFolders: [Agent.ID: (path: String, watched: WatchedFolder)] = [:]
+    /// By the folder in which git keeps them.
+    private var knownRefs: [String: [String: String]] = [:]
+    private var readingRefs: Set<String> = []
+    /// Agents of which more than the commits may have changed.
+    private var wantsFiles: Set<Agent.ID> = []
+    /// Agents whose branch may be gone from its remote.
+    private var doubtsRemote: Set<Agent.ID> = []
+    private var failedLooks: [Agent.ID: Int] = [:]
+    private var searching: Set<Agent.ID> = []
+    /// Looks going on, so that nothing one says on the way arrives after its answer.
+    private var openLooks: [Agent.ID: UUID] = [:]
     /// Agents whose pull request is to be asked about after the next look at their folder.
     private var wantsPullRequest: Set<Agent.ID> = []
     /// Being taken away; nothing more may be asked of them.
@@ -110,14 +120,23 @@ public final class Engine {
                 try? await Task.sleep(for: refreshEvery)
                 guard !Task.isCancelled else { return }
                 self?.resumeAfterLimits()
-                // Folders on another machine don't say when they change.
-                self?.state.agents.forEach { self?.folderChecks.ask($0.id) }
+                self?.lookWhereNothingTells()
                 await self?.refreshPullRequests()
             }
         })
         // What changed while Redcar wasn't running.
-        state.agents.forEach { folderChecks.ask($0.id) }
-        background.append(Task { [weak self] in await self?.refreshPullRequests() })
+        for agent in state.agents {
+            wantsFiles.insert(agent.id)
+            folderChecks.ask(agent.id)
+        }
+        background.append(Task { [weak self] in
+            await self?.refreshPullRequests()
+            // One at a time, because it reads whole folders.
+            for agent in self?.state.agents ?? [] {
+                guard !Task.isCancelled else { return }
+                await self?.searchInside(agent.id)
+            }
+        })
     }
 
     /// Ends every Claude process, saves, and lets viewers know this host is gone.
@@ -246,42 +265,126 @@ public final class Engine {
     func refresh(_ id: Agent.ID) {
         guard !isShuttingDown, sessions[id] != nil else { return }
         wantsPullRequest.insert(id)
+        wantsFiles.insert(id)
         folderChecks.ask(id, atOnce: true)
+        Task { await searchInside(id) }
     }
 
     private func lookAtFolder(of id: Agent.ID) async {
-        guard let session = sessions[id], session.isInItsFolder else { return }
-        let agent = session.agent, path = agent.workingPath
-        // Before looking, so that no change falls in between.
-        if watchedFolders[id]?.path != path {
-            watchedFolders[id] = (path, await git.foldersToWatch(for: path))
+        guard !isShuttingDown, let session = sessions[id], session.isInItsFolder else { return }
+        let agent = session.agent, path = agent.workingPath, wasFull = wantsFiles.remove(id) != nil || agent.unpushed == nil
+        // Before looking, so that no change falls in between. A folder can become a repository at any time.
+        let watched = await git.folderToWatch(for: path)
+        if watchedFolders[id]?.watched != watched || watchedFolders[id]?.path != path {
+            watchedFolders[id] = (path, watched)
             watchFolders()
         }
-        let count = await git.changeCount(at: path)
+        let question = UnpushedQuestion(path: path, project: agent.projectPath, branch: agent.branch, since: agent.createdAt, known: agent.unpushed,
+                                        onlyCommits: !wasFull, doubtsRemote: doubtsRemote.remove(id) != nil)
+        let look = UUID()
+        openLooks[id] = look
+        defer { openLooks[id] = nil }
         do {
-            let unpushed = try await git.unpushed(at: path, branch: agent.branch)
-            guard session.agent.workingPath == path else { return folderChecks.ask(id) }
-            session.setUnpushed(unpushed)
+            let unpushed = try await git.unpushed(question) { [weak self] news in
+                Task { @MainActor in
+                    switch news {
+                    case .early(let unpushed): if self?.openLooks[id] == look { session.setUnpushed(unpushed) }
+                    case .lookAgain: self?.folderChecks.ask(id, isFirst: true)
+                    }
+                }
+            }
+            guard session.agent.workingPath == path else { return folderChecks.ask(id, isFirst: true) }
+            failedLooks[id] = nil
+            openLooks[id] = nil
+            // The search inside goes on by itself, also in a folder that isn't a repository.
+            let inside = session.agent.unpushed?.inside ?? 0
+            var found = unpushed ?? (inside > 0 ? .init(files: 0, commits: 0) : nil)
+            found?.inside = inside
+            session.setUnpushed(found)
         } catch {
-            // What was known last stands. An agent may be in the middle of something, so this isn't worth a word.
+            // An agent may be in the middle of something, so what was known stands for a moment.
+            failedLooks[id, default: 0] += 1
+            if wasFull { wantsFiles.insert(id) }
+            if failedLooks[id] ?? 0 < 3 {
+                folderChecks.ask(id)
+            } else {
+                var unsure = session.agent.unpushed ?? .init(files: 0, commits: 0)
+                unsure.isUnsure = true
+                session.setUnpushed(unsure)
+            }
         }
-        session.setChanges(count)
+        if wasFull { session.setChanges(await git.changeCount(at: path)) }
         if wantsPullRequest.remove(id) != nil { Task { await refreshPullRequests(only: id) } }
     }
 
-    private func foldersChanged(_ folders: Set<String>) {
-        for (id, watched) in watchedFolders where !folders.isDisjoint(with: watched.folders) { folderChecks.ask(id) }
+    /// Looks for repositories inside an agent's folder, which takes too long to do at each change.
+    private func searchInside(_ id: Agent.ID) async {
+        guard !isShuttingDown, let session = sessions[id], session.isInItsFolder, searching.insert(id).inserted else { return }
+        defer { searching.remove(id) }
+        let path = session.agent.workingPath
+        guard let count = try? await git.repositoriesWithWork(in: path), session.agent.workingPath == path, !isShuttingDown else { return }
+        var unpushed = session.agent.unpushed ?? .init(files: 0, commits: 0)
+        guard unpushed.inside != count else { return }
+        unpushed.inside = count
+        session.setUnpushed(unpushed)
+    }
+
+    /// Folders on another machine don't say when they change, and what git couldn't tell it may tell now.
+    private func lookWhereNothingTells() {
+        for agent in state.agents {
+            let isLocal = (try? URL(filePath: agent.workingPath).resourceValues(forKeys: [.volumeIsLocalKey]).volumeIsLocal) ?? false
+            if !isLocal || failedLooks[agent.id] != nil {
+                wantsFiles.insert(agent.id)
+                folderChecks.ask(agent.id)
+            }
+        }
+    }
+
+    private func foldersChanged(_ changes: [(path: String, below: Bool)]) {
+        var moved: Set<String> = []
+        for (id, (_, watched)) in watchedFolders {
+            let touches = changes.map { watched.isTouched(at: $0.path, below: $0.below) }
+            if touches.contains(where: \.own) {
+                wantsFiles.insert(id)
+                folderChecks.ask(id, isFirst: true)
+            }
+            if let shared = watched.shared, touches.contains(where: \.shared) { moved.insert(shared) }
+        }
+        for shared in moved { Task { await refsMayHaveMoved(in: shared) } }
+    }
+
+    /// Something changed in what the checkouts of a repository share. Only a push, a fetch or a stash concerns those that did nothing.
+    private func refsMayHaveMoved(in shared: String) async {
+        guard !isShuttingDown, readingRefs.insert(shared).inserted else { return }
+        defer { readingRefs.remove(shared) }
+        guard let now = await git.refs(in: shared) else { return }
+        let before = knownRefs.updateValue(now, forKey: shared)
+        let changed = Set(now.keys).union(before?.keys ?? [:].keys).filter { before?[$0] != now[$0] }
+        guard !changed.isEmpty else { return }
+        let concernsAll = before == nil || changed.contains { $0.hasPrefix("refs/remotes/") || $0 == "refs/stash" }
+        for agent in state.agents where watchedFolders[agent.id]?.watched.shared == shared {
+            if concernsAll || agent.branch.map({ changed.contains("refs/heads/" + $0) }) ?? false { folderChecks.ask(agent.id) }
+        }
     }
 
     private func watchFolders() {
         watchedFolders = watchedFolders.filter { sessions[$0.key] != nil }
         guard !isShuttingDown else { return }
-        folderWatcher.watch(Set(watchedFolders.values.flatMap(\.folders)))
+        folderWatcher.watch(Set(watchedFolders.values.flatMap { [$0.watched.folder, $0.watched.own, $0.watched.shared].compactMap(\.self) }))
     }
 
     func forgetFolder(of id: Agent.ID) {
         watchedFolders[id] = nil
+        failedLooks[id] = nil
+        wantsFiles.remove(id)
         watchFolders()
+    }
+
+    /// Git goes on listing a branch that was deleted on its remote.
+    func pullRequestChanged(_ id: Agent.ID, from old: Agent.PullRequest.State?, to new: Agent.PullRequest.State) {
+        guard new == .closed, old != .closed else { return }
+        doubtsRemote.insert(id)
+        folderChecks.ask(id)
     }
 
     /// Asks about agents that have a branch of their own and whose pull request, if any, isn't over.
@@ -299,7 +402,9 @@ public final class Engine {
             let found = await git.pullRequests(project: project, branches: Array(Set(agents.compactMap(\.branch))).sorted())
             guard !isShuttingDown else { return }
             for agent in agents {
-                if let branch = agent.branch, let pull = found[branch] { sessions[agent.id]?.setPullRequest(pull) }
+                guard let branch = agent.branch, let pull = found[branch] else { continue }
+                sessions[agent.id]?.setPullRequest(pull)
+                pullRequestChanged(agent.id, from: agent.pullRequest?.state, to: pull.state)
             }
         }
     }
@@ -312,7 +417,7 @@ extension Engine: AgentSessionOwner {
 
     func agentChanged(_ agent: Agent) {
         publish(.agent(agent))
-        if watchedFolders[agent.id]?.path != agent.workingPath, sessions[agent.id]?.isInItsFolder == true { folderChecks.ask(agent.id) }
+        if watchedFolders[agent.id]?.path != agent.workingPath, sessions[agent.id]?.isInItsFolder == true { folderChecks.ask(agent.id, isFirst: true) }
     }
 
     func transcriptChanged(_ id: Agent.ID, _ items: [TranscriptItem]) {

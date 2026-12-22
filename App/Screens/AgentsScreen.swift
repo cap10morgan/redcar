@@ -245,11 +245,12 @@ struct AgentGroups {
 
     static func isOld(_ agent: Agent, now: Date) -> Bool {
         let hasEnded = agent.state == .finished || agent.state == .failed || agent.state == .stopped
-        return hasEnded && !agent.isUnread && now.timeIntervalSince(agent.updatedAt) > 24 * 60 * 60
+        // Work that is only here is never put out of sight.
+        return hasEnded && !agent.isUnread && !agent.hasUnpushedWork && now.timeIntervalSince(agent.updatedAt) > 24 * 60 * 60
     }
 
     static func matches(_ agent: Agent, _ search: String) -> Bool {
-        let text = [agent.title, agent.activity, AgentRowWords.why(agent), agent.projectName, agent.branch ?? "", agent.pullRequest.map { "#\($0.number)" } ?? "", agent.state.title].joined(separator: " ")
+        let text = [agent.title, agent.activity, AgentRowWords.why(agent), agent.projectName, agent.branch ?? "", agent.pullRequest.map { "#\($0.number)" } ?? "", agent.state.title, agent.hasUnpushedWork ? UnpushedWords.title : ""].joined(separator: " ")
         return search.split(whereSeparator: \.isWhitespace).allSatisfy { text.localizedStandardContains($0) }
     }
 }
