@@ -28,7 +28,7 @@ struct RootView: View {
                 if incoming != nil { model.screen = .devices }
             }
             #if os(macOS)
-            .frame(minWidth: 860, minHeight: 480)
+            .frame(minWidth: 940, minHeight: 480)
             .fileImporter(isPresented: $shell.isAddingProject, allowedContentTypes: [.folder]) { result in
                 guard case .success(let folder) = result, let host = model.localHost else { return }
                 host.run(.addProject(path: folder.path(percentEncoded: false)))

@@ -4,15 +4,36 @@ import SwiftUI
 /// Every agent, grouped by state. On a Mac the chosen one is open beside the list; on an iPhone
 /// it is pushed. On an iPad `RootView` gives the list and the conversation a column each.
 struct AgentsScreen: View {
+    @Environment(AppModel.self) private var model
+
     var body: some View {
         #if os(macOS)
-        HSplitView {
-            AgentsList(opensInPlace: false).frame(minWidth: 300, idealWidth: 330, maxWidth: 460)
-            SelectedAgentView().frame(minWidth: 340, maxWidth: .infinity, maxHeight: .infinity).layoutPriority(1)
+        if model.hosts.allSatisfy(\.state.agents.isEmpty) {
+            NoAgentsView()
+        } else {
+            HSplitView {
+                AgentsList(opensInPlace: false).frame(minWidth: 300, idealWidth: 330, maxWidth: 460, maxHeight: .infinity)
+                SelectedAgentView().frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity).layoutPriority(1)
+            }
         }
         #else
         AgentsList(opensInPlace: true)
         #endif
+    }
+}
+
+private struct NoAgentsView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        ContentUnavailableView {
+            Label { Text("No agents yet").fontDesign(.serif) } icon: { Image(systemName: "bubble.left.and.bubble.right") }
+        } description: {
+            Text("Start one yourself, or turn on a trigger and Redcar starts them for you.")
+        } actions: {
+            Button("New Agent…") { model.isStartingAgent = true }.buttonStyle(.borderedProminent)
+            Button("Go to Triggers") { model.screen = .triggers }
+        }
     }
 }
 
@@ -63,16 +84,9 @@ struct AgentsList: View {
         let groups = AgentGroups(model, search: search)
         Group {
             if groups.isEmpty, search.isEmpty {
-                ContentUnavailableView {
-                    Label { Text("No agents yet").fontDesign(.serif) } icon: { Image(systemName: "bubble.left.and.bubble.right") }
-                } description: {
-                    Text("Start one yourself, or turn on a trigger and Redcar starts them for you.")
-                } actions: {
-                    Button("New Agent…") { model.isStartingAgent = true }.buttonStyle(.borderedProminent)
-                    Button("Go to Triggers") { model.screen = .triggers }
-                }
+                NoAgentsView()
             } else if groups.isEmpty {
-                ContentUnavailableView.search(text: search)
+                ContentUnavailableView.search(text: search).frame(maxHeight: .infinity)
             } else {
                 List(selection: opensInPlace ? nil : $model.selectedAgent) {
                     ForEach(groups.current, id: \.state) { group in

@@ -79,7 +79,8 @@ struct NoticePlanner {
         // "Tell me" triggers.
         for activity in state.recent where activity.kind == .fired && !before.activities.contains(activity.id) {
             guard let status = state.triggers.first(where: { $0.id == activity.triggerID }), case .notify = status.trigger.then else { continue }
-            news.notices.append(Notice(id: activity.id.uuidString, title: status.trigger.name, body: activity.text, link: .init(place: .triggers, host: state.host.id), makesSound: true))
+            let link = Notice.Link(place: activity.agentID == nil ? .triggers : .agent, host: state.host.id, agent: activity.agentID)
+            news.notices.append(Notice(id: activity.id.uuidString, title: status.trigger.name, body: activity.text, link: link, makesSound: true))
         }
         return news
     }
