@@ -107,7 +107,7 @@ public struct Agent: Codable, Hashable, Identifiable, Sendable {
             switch kind {
             case .start: "Wants to start"
             case .questions(let questions): questions.first?.text ?? "Has a question"
-            case .permission(let permission): "Wants to use \(permission.tool)"
+            case .permission(let permission): permission.summary
             case .plan: "Has a plan for you to approve"
             case .message(let text): text
             }
@@ -145,11 +145,29 @@ public struct Agent: Codable, Hashable, Identifiable, Sendable {
         public var detail: String
         /// What "Always allow" would allow, as Claude Code words the rule. Nil if it offers none.
         public var alwaysRule: String?
+        /// The same one by one, when there may be several.
+        public var alwaysRules: [String]?
 
-        public init(tool: String, detail: String, alwaysRule: String? = nil) {
+        public init(tool: String, detail: String, alwaysRule: String? = nil, alwaysRules: [String]? = nil) {
             self.tool = tool
             self.detail = detail
             self.alwaysRule = alwaysRule
+            self.alwaysRules = alwaysRules
+        }
+
+        /// What it is about, without the details. Claude Code's own tools go by names few people know.
+        public var summary: String {
+            switch tool {
+            case "Bash", "PowerShell": "Wants to run a command"
+            case "Edit", "MultiEdit", "NotebookEdit": "Wants to edit a file"
+            case "Write": "Wants to write a file"
+            case "Read": "Wants to read a file"
+            case "Grep", "Glob", "LS": "Wants to search files"
+            case "WebFetch": "Wants to open a web page"
+            case "WebSearch": "Wants to search the web"
+            case "Skill": "Wants to use a skill"
+            default: "Wants to use \(tool)"
+            }
         }
     }
 

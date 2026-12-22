@@ -95,6 +95,8 @@ public enum HostResult: Codable, Hashable, Sendable {
     case shipPlan(ShipPlan)
     case files([String])
     case slashCommands([SlashCommand])
+    /// A message taken back with `.unqueueMessage`, with its images.
+    case message(String, images: [Data])
     case draft(TriggerDraft)
     case preview(TriggerPreview)
 }
