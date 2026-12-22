@@ -1,0 +1,123 @@
+#if os(macOS)
+import Foundation
+import RedcarModel
+
+extension GitWorker {
+    public func shipPlan(for agent: Agent) async throws -> ShipPlan {
+        guard FileManager.default.fileExists(atPath: agent.workingPath) else { return ShipPlan(problem: "This folder no longer exists") }
+        guard let top = try await git(agent.workingPath).topLevel() else { return ShipPlan(problem: "Not a git repository") }
+        let git = git(top)
+        let status = try await git.status()
+        let base = await git.base()
+        let remote = await git.remoteURL()
+        var plan = ShipPlan(base: base?.name ?? "", remote: remote?.withoutCredentials, uncommittedFiles: status.map(\.path))
+        guard let branch = await git.currentBranch() else {
+            plan.problem = "No branch is checked out here"
+            return plan
+        }
+        plan.branch = branch
+        if status.contains(where: \.isConflict) { plan.problem = "There are merge conflicts to resolve first" }
+
+        var subjects: [String] = []
+        if await git.commit("HEAD") != nil {
+            let pushed = await git.existing(["refs/remotes/origin/" + branch])
+            plan.unpushedCommits = try await git.subjects(on: "HEAD", notOn: pushed + (base.map { [$0.ref] } ?? []))
+            // A branch of its own with nothing to compare with: the first push of a new repository.
+            if remote != nil, pushed.isEmpty, base?.name == branch { plan.unpushedCommits = try await git.subjects(on: "HEAD", notOn: []) }
+            if let base { subjects = try await git.subjects(on: "HEAD", notOn: [base.ref]) }
+        }
+        let title = Self.title(for: agent, branch: branch)
+        plan.suggestedMessage = title
+        plan.suggestedTitle = subjects.count == 1 && status.isEmpty ? subjects[0] : title
+        plan.suggestedBody = Self.body(for: agent, subjects: subjects, template: Self.pullRequestTemplate(in: top))
+        plan.pullRequest = await pullRequests(project: top, branches: [branch])[branch] ?? agent.pullRequest
+        return plan
+    }
+
+    /// The agent's title, led by the ticket it works on when the branch is named after one.
+    static func title(for agent: Agent, branch: String) -> String {
+        let title = agent.title.firstLine(limit: 120)
+        guard case .trigger(_, _, let event, _) = agent.reason,
+              let key = event.prefixMatch(of: /[A-Z][A-Z0-9]+-[0-9]+\b/).map({ String($0.output) }),
+              branch.lowercased().contains(key.lowercased()),
+              !title.localizedCaseInsensitiveContains(key) else { return title }
+        return "\(key): \(title)"
+    }
+
+    static func body(for agent: Agent, subjects: [String], template: String?) -> String {
+        var summary = agent.outcome?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if summary.isEmpty { summary = subjects.reversed().map { "- \($0)" }.joined(separator: "\n") }
+        if case .trigger(_, _, _, let url?) = agent.reason, !summary.contains(url.absoluteString) {
+            summary += (summary.isEmpty ? "" : "\n\n") + "For \(url.absoluteString)"
+        }
+        guard let template else { return summary }
+        var lines = template.replacing("\r\n", with: "\n").components(separatedBy: "\n")
+        // Under the template's own description heading if it has one, otherwise above the whole template.
+        guard let heading = lines.firstIndex(where: { $0.contains(/^#+\s.*(summary|description|overview|what|change)/.ignoresCase()) }) else {
+            return summary.isEmpty ? template : summary + "\n\n" + template
+        }
+        lines.insert(contentsOf: ["", summary], at: heading + 1)
+        return lines.joined(separator: "\n")
+    }
+
+    /// Where GitHub looks for a template, in its order. Letter case doesn't matter there.
+    static func pullRequestTemplate(in top: String) -> String? {
+        let files = FileManager.default
+        for folder in [top + "/.github", top, top + "/docs"] {
+            guard let names = try? files.contentsOfDirectory(atPath: folder).sorted() else { continue }
+            func file(_ folder: String, _ names: [String]) -> String? {
+                names.lazy.compactMap { files.contents(atPath: folder + "/" + $0) }.first { $0.count <= 60_000 }
+                    .map { String(decoding: $0, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) }
+            }
+            if let text = file(folder, names.filter { ["pull_request_template.md", "pull_request_template.txt", "pull_request_template"].contains($0.lowercased()) }) { return text }
+            // Several templates in a folder are for a person to choose from. One is as good as a file.
+            if let choices = names.first(where: { $0.lowercased() == "pull_request_template" }),
+               let templates = try? files.contentsOfDirectory(atPath: folder + "/" + choices).filter({ $0.lowercased().hasSuffix(".md") }), templates.count == 1,
+               let text = file(folder + "/" + choices, templates) { return text }
+        }
+        return nil
+    }
+
+    public func commit(at path: String, message: String) async throws {
+        let message = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !message.isEmpty else { throw HostError("Write a commit message first.") }
+        let git = try await checkout(path)
+        let status = try await git.status()
+        guard !status.isEmpty else { throw HostError("There is nothing to commit.") }
+        guard !status.contains(where: \.isConflict) else { throw HostError("There are merge conflicts to resolve first.") }
+        // Git would record only a pointer to it, and its files would be missing for everyone else.
+        if let nested = status.first(where: { $0.isUntracked && $0.path.hasSuffix("/") }) {
+            throw HostError("“\(nested.path)” is a git repository of its own, so its files can't be committed here. Move or ignore it first.")
+        }
+        let staged = try await git.change(["add", "--all"], timeout: .seconds(300))
+        guard staged.succeeded else { throw HostError("Git couldn't stage the changes.\(staged.output.asDetail)") }
+        // Without the clean-up option a line starting with # could be dropped as a comment.
+        let result = try await git.change(["commit", "--cleanup=whitespace", "--file=-"], input: Data((message + "\n").utf8), timeout: .seconds(900))
+        guard result.succeeded else {
+            let signing = ["failed to sign", "signing failed", "Couldn't sign", "Couldn't load public key", "incorrect passphrase supplied", "user.signingkey"]
+            if signing.contains(where: result.output.contains) {
+                throw HostError("Git is set to sign commits, but couldn't sign this one. The key may need its passphrase or your approval: commit once in Terminal, then try again.\(result.output.asDetail)")
+            }
+            throw HostError("The commit didn't go through. Your changes are still here.\(result.output.asDetail)")
+        }
+    }
+
+    public func push(at path: String) async throws {
+        let git = try await checkout(path)
+        guard let branch = await git.currentBranch() else { throw HostError("No branch is checked out here, so there is nothing to push.") }
+        guard await git.commit("HEAD") != nil else { throw HostError("There are no commits to push yet.") }
+        guard await git.remoteURL() != nil else { throw HostError("This repository has no remote called origin to push to.") }
+        let ref = "refs/heads/" + branch
+        // The full name on both sides, so no push setting of the user's can send anything else.
+        let result = try await git.change(["push", "--set-upstream", "--no-follow-tags", "origin", "\(ref):\(ref)"], timeout: .seconds(1_800))
+        guard !result.succeeded else { return }
+        if result.output.contains("(fetch first)") || result.output.contains("(non-fast-forward)") {
+            throw HostError("“\(branch)” has commits on origin that aren't here, so the push was refused. Ask the agent to bring them in, then push again.")
+        }
+        if ["Permission denied (", "could not read Username", "could not read Password", "Authentication failed", "Host key verification failed"].contains(where: result.output.contains) {
+            throw HostError("Origin didn't accept this Mac's sign-in. Push once in Terminal, then try again.\(result.output.asDetail)")
+        }
+        throw HostError("The push didn't go through.\(result.output.asDetail)")
+    }
+}
+#endif
