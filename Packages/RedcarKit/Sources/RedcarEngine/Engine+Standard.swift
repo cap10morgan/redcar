@@ -23,6 +23,11 @@ extension Engine {
             renderPrompt: Self.fillIn
         )
         settings.engine = engine
+        Task { [weak engine] in
+            await UserEnvironment.shared.onProblem { words in
+                Task { @MainActor in engine?.record(.problem, words) }
+            }
+        }
         return engine
     }
 

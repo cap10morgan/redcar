@@ -102,7 +102,7 @@ extension GitWorker {
 
     private func runSetup(_ script: String, in folder: String) async throws {
         guard !script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        let result = try await CommandGroup.run(["/bin/bash", "-e", "-c", script], in: folder, environment: environment, timeout: .seconds(1_800), name: "The project's setup script")
+        let result = try await LoggedCommand.run(["/bin/bash", "-e", "-c", script], in: folder, environment: environment, timeout: .seconds(1_800), name: "The project's setup script")
         guard result.succeeded else {
             throw HostError("The project's setup script failed, so the agent didn't start.\(result.output.asDetail)")
         }

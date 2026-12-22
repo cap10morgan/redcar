@@ -45,10 +45,10 @@ struct Git: Sendable {
     }
 
     /// Runs a command that changes something, reaches the network or starts the user's hooks.
-    func change(_ arguments: [String], input: Data? = nil, timeout: Duration) async throws -> CommandGroup.Result {
+    func change(_ arguments: [String], input: Data? = nil, timeout: Duration) async throws -> LoggedCommand.Result {
         try checkFolder()
         let environment = await Self.environment(adding: environment)
-        return try await CommandGroup.run(await Self.command(environment) + arguments, in: folder, environment: environment, input: input, timeout: timeout, name: "“git \(arguments.first ?? "")”")
+        return try await LoggedCommand.run(await Self.command(environment) + arguments, in: folder, environment: environment, input: input, timeout: timeout, name: "“git \(arguments.first ?? "")”")
     }
 
     private func checkFolder() throws {
@@ -78,10 +78,9 @@ struct Git: Sendable {
     }
 }
 
-/// Runs a command that may start others, such as hooks, `ssh` or a setup script. Its output goes to a
-/// file, not a pipe, so something it leaves in the background can't hold us up, and stopping it also
-/// stops everything it started.
-enum CommandGroup {
+/// Runs a command whose output is worth showing, such as a hook's or a setup script's. It goes to a file:
+/// in the order it was printed, however much it is, and there to read when the command had to be stopped.
+enum LoggedCommand {
     struct Result: Sendable {
         var status: Int32
         /// Standard output and errors, in the order they were printed.
@@ -89,20 +88,11 @@ enum CommandGroup {
         var succeeded: Bool { status == 0 }
     }
 
-    private static let script = """
-        set -m
-        out=$1; shift
-        "$@" >"$out" 2>&1 <&0 &
-        job=$!
-        trap 'kill -TERM -$job; sleep 1; kill -KILL -$job' TERM
-        wait $job
-        """
-
     static func run(_ command: [String], in folder: String, environment: [String: String] = [:], input: Data? = nil, timeout: Duration, name: String) async throws -> Result {
         let log = FileManager.default.temporaryDirectory.appending(path: "redcar-\(UUID().uuidString).log")
         defer { try? FileManager.default.removeItem(at: log) }
         do {
-            let output = try await Shell.run("/bin/bash", ["-c", script, "redcar", log.path] + command, in: folder, environment: environment, input: input, timeout: timeout)
+            let output = try await Shell.run("/bin/sh", ["-c", #"exec "$@" >"$0" 2>&1"#, log.path] + command, in: folder, environment: environment, input: input, timeout: timeout)
             return Result(status: output.status, output: read(log))
         } catch is HostError {
             throw HostError("\(name) took too long and was stopped.\(read(log).asDetail)")
