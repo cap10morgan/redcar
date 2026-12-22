@@ -52,6 +52,10 @@ public actor DemoHost: HostClient {
             transcripts[agent.id] = [TranscriptItem(kind: .user(text: plan.prompt, answeredBy: nil, imageCount: 0))]
             send(.agent(agent))
             return .agent(agent.id)
+        case .reply(let id, .text(let text, _), nil) where try agent(id).isBusy:
+            // Nobody reads it in the demo, so it can be taken back for as long as one likes.
+            try change(id) { $0.queuedMessages.append(text) }
+            return .done
         case .reply(let id, let reply, _):
             try change(id) { $0.request = nil; $0.state = .working; $0.activity = "Thinking" }
             append(id, .user(text: Self.words(reply), answeredBy: nil, imageCount: 0))
@@ -66,7 +70,7 @@ public actor DemoHost: HostClient {
         case .setPermissionMode(let id, let mode): try change(id) { $0.permissionMode = mode }; return .done
         case .setModel(let id, let model): try change(id) { $0.model = model }; return .done
         case .setEffort(let id, let effort): try change(id) { $0.effort = effort }; return .done
-        case .unqueueMessage(let id, let text): try change(id) { $0.queuedMessages.removeAll { $0 == text } }; return .done
+        case .unqueueMessage(let id, let text): try change(id) { $0.queuedMessages.removeAll { $0 == text } }; return .message(text, images: [])
         case .loadShipPlan(let id):
             let agent = try agent(id)
             return .shipPlan(ShipPlan(branch: agent.branch ?? "main", base: "main", remote: "git@example.com:sam/corner-shop.git", uncommittedFiles: Array(Self.sampleChanges.files.map(\.path).prefix(agent.unpushed?.files ?? 0)), unpushedCommits: Array(repeating: "Apply gift cards before the total", count: agent.unpushed?.commits ?? 0), suggestedMessage: "Take gift cards off the cart total", suggestedTitle: agent.title, suggestedBody: "Gift cards now come off the subtotal, and the total can't go below zero.", pullRequest: agent.pullRequest))
@@ -289,4 +293,15 @@ extension DemoHost {
         +}
         """),
     ])
+}
+
+private extension Agent {
+    /// In the middle of something, or waiting for a yes or no that a message isn't.
+    var isBusy: Bool {
+        switch request?.kind {
+        case .permission, .plan, .start: true
+        case .questions, .message: false
+        case nil: state == .working
+        }
+    }
 }

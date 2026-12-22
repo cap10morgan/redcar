@@ -59,6 +59,8 @@ private struct AgentPage: View {
     private var isCompact: Bool { sizeClass == .compact }
     /// An iPhone on its side.
     private var isShort: Bool { heightClass == .compact }
+    /// There is room for the card or the message box, but not for both.
+    private var isTight: Bool { isShort || typeSize.isAccessibilitySize }
     private var message: MessageModel { host.message(to: agent.id) }
 
     var body: some View {
@@ -79,6 +81,8 @@ private struct AgentPage: View {
                 header
                 UnpushedBar(agent: agent, isCompact: isCompact) { isShipping = true }
             }
+            // As the system does with its own bars: what is said and asked needs the room.
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             .onGeometryChange(for: CGFloat.self, of: \.size.height) { headerHeight = $0 }
         }
         .safeAreaBar(edge: .bottom, spacing: 0) {
@@ -93,6 +97,8 @@ private struct AgentPage: View {
         #else
         .navigationTitle(agent.title)
         .navigationBarTitleDisplayMode(.inline)
+        // Going to the changes is to read them.
+        .onChange(of: tab) { if tab == .changes { isComposing = false } }
         #endif
         .inspector(isPresented: $showsInfo) {
             AgentInfo(host: host, agent: agent) { trigger in
@@ -286,11 +292,11 @@ private struct AgentPage: View {
                 // Checked again every minute, for when the limit passes.
                 TimelineView(.everyMinute) { context in notice(at: context.date) }
             }
-            if showsCard, !(isShort && isComposing) {
+            if showsCard, !(isTight && isComposing) {
                 AtMost(height: cardLimit) {
                     RequestCard(host: host, agent: agent, showsLeftover: false).padding(14)
                 }
-                .environment(\.cardRoom, isShort || typeSize.isAccessibilitySize ? .tight : .limited)
+                .environment(\.cardRoom, isTight ? .tight : .limited)
                 .background(.background, in: .rect(cornerRadius: 18))
                 .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Color.brass.opacity(0.55)))
             }
@@ -330,11 +336,11 @@ private struct AgentPage: View {
         }
     }
 
-    /// Beside the keyboard there is room for one thing to write in, and on an iPhone's side for this or the card.
+    /// Beside the keyboard there is room for one thing to write in, and where it is tight for this or the card.
     private var showsComposer: Bool {
         if agent.isAskingToStart { return false }
         #if os(iOS)
-        if isAnswering || isCommenting || (isShort && showsCard && !isComposing) { return false }
+        if isAnswering || isCommenting || (isTight && showsCard && !isComposing) { return false }
         #endif
         return true
     }
@@ -342,7 +348,7 @@ private struct AgentPage: View {
     /// The conversation keeps some room, unless there is little or the keyboard is there for the card.
     private var cardLimit: CGFloat {
         let left = height - headerHeight - (showsComposer ? composerHeight + 10 : 0) - 18
-        return max(60, isShort || (isAnswering && !showsComposer) ? left : min(left, height * 0.55))
+        return max(60, isTight || (isAnswering && !showsComposer) ? left : min(left, height * 0.55))
     }
 
     // MARK: Toolbar
