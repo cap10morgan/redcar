@@ -3,9 +3,10 @@ import SwiftUI
 
 struct WeekdayPicker: View {
     @Binding var weekdays: Set<Int>
+    @ScaledMetric(relativeTo: .callout) private var size = 30
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             ForEach(Trigger.Schedule.weekOrder, id: \.self) { day in
                 let isOn = weekdays.contains(day)
                 Button {
@@ -14,7 +15,9 @@ struct WeekdayPicker: View {
                     Text(Calendar.current.veryShortStandaloneWeekdaySymbols[day - 1])
                         .font(.callout.weight(isOn ? .semibold : .regular))
                         .foregroundStyle(isOn ? AnyShapeStyle(.background) : AnyShapeStyle(.primary))
-                        .frame(minWidth: 30, minHeight: 30)
+                        .minimumScaleFactor(0.6)
+                        // All seven have to fit across an iPhone.
+                        .frame(width: min(size, 40), height: min(size, 40))
                         .background(isOn ? AnyShapeStyle(.primary) : AnyShapeStyle(.quaternary), in: .circle)
                         .contentShape(.circle)
                 }

@@ -48,7 +48,11 @@ struct TriggerEditor: View {
                 ConditionEditor(host: host, triggerID: original.id, parts: $when)
                 ActionEditor(host: host, condition: when.kind, parts: $then, hidesProject: needsProject)
                 Section {
-                    TextField("Name", text: $name, prompt: Text("Optional"))
+                    LabeledContent("Name") {
+                        TextField("Name", text: $name, prompt: Text("Optional"))
+                            .labelsHidden()
+                            .multilineTextAlignment(.trailing)
+                    }
                 }
                 #if os(iOS)
                 if let secondary { Section { secondary.frame(maxWidth: .infinity) } }

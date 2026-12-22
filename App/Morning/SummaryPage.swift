@@ -86,7 +86,7 @@ struct SummaryPage: View {
         if let url = line.url {
             Link(destination: url) {
                 // The arrow is part of the text so that it wraps with the last word.
-                Text("\(line.text) \(Text(Image(systemName: "arrow.up.right")).font(.footnote).foregroundStyle(.secondary))")
+                Text("\(line.text)\u{00A0}\(Text(Image(systemName: "arrow.up.right")).font(.footnote).foregroundStyle(.secondary))")
                     .multilineTextAlignment(.leading)
             }
             .buttonStyle(.plain)
