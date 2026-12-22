@@ -73,6 +73,25 @@ struct RemoteHostTests {
         proxy.stop()
     }
 
+    @Test func aCommandThatNeverGetsThroughIsGivenUp() async throws {
+        let counting = CountingHost()
+        let host = try await TestHost(counting).start()
+        let proxy = try Proxy(to: host.endpoint)
+        let remote = await host.remote(host.newDevice(), via: try await proxy.start())
+        let answer = Task { try await remote.perform(.writeSummaryNow) }
+        await eventually("the host is at it") { await counting.performed.count == 1 }
+        for connection in 1...3 {
+            await eventually("connection \(connection) is up") { await remote.connection == .connected && host.served.all.count == connection }
+            proxy.cut()
+        }
+        let error = await #expect(throws: HostError.self) { try await answer.value }
+        #expect(error?.message.contains("Check whether this went through") == true)
+        #expect(await counting.performed.count == 1)
+        await counting.open()
+        await remote.stop()
+        proxy.stop()
+    }
+
     @Test func aCommandSentAgainGetsItsFirstAnswer() async throws {
         let host = try await TestHost().start()
         let device = host.newDevice(), id = UUID()
@@ -260,6 +279,43 @@ struct RemoteHostTests {
         await eventually("the host keeps one connection per device") { host.server.connectedDevices.count == 1 }
         await remote.stop()
         proxy.stop()
+    }
+
+    @Test func aLongUploadOnASlowConnectionIsNotMistakenForSilence() async throws {
+        let host = try await TestHost().start()
+        let proxy = try Proxy(to: host.endpoint, delay: .milliseconds(20))
+        var timing = RemoteHost.Timing.fast
+        timing.ping = .milliseconds(200)
+        timing.silence = .milliseconds(1500)
+        let remote = await host.remote(host.newDevice(), via: try await proxy.start(), timing: timing)
+        await eventually("it connects") { await remote.connection == .connected }
+        let start = ContinuousClock.now
+        let photo = Data(count: 8 * 1024 * 1024)
+        _ = try await remote.perform(.startAgent(title: "Photo", AgentPlan(prompt: "Look", projectPath: "/tmp"), images: [photo]))
+        #expect(start.duration(to: .now) > timing.silence, "or this shows nothing")
+        #expect(host.served.all.count == 1, "over one connection")
+        await remote.stop()
+        proxy.stop()
+    }
+
+    @Test func aRefusalFromSomeoneElseIsNotBelieved() async throws {
+        // Answers the first bytes with the alert a refusing Mac sends, only in the clear.
+        let queue = DispatchQueue(label: "test.forger"), ready = Promise<UInt16>()
+        let forger = try NWListener(using: { let p = NWParameters.tcp; p.requiredInterfaceType = .loopback; return p }())
+        forger.newConnectionHandler = { connection in
+            connection.start(queue: queue)
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 4096) { _, _, _, _ in
+                connection.send(content: Data([0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x2E]), completion: .idempotent)
+            }
+        }
+        forger.stateUpdateHandler = { [weak forger] in if case .ready = $0 { ready.finish(.success(forger?.port?.rawValue ?? 0)) } }
+        forger.start(queue: queue)
+        let route = local(try await ready.value())
+        let remote = RemoteHost(identity: DeviceIdentity(), key: DeviceIdentity().fingerprint, name: "Studio", timing: .fast, routes: { [route] })
+        await remote.start()
+        await eventually("it gives up on that") { if case .lost = await remote.connection { true } else { false } }
+        await remote.stop()
+        forger.cancel()
     }
 
     @Test func theBestWayInWinsAndDeadOnesDontHoldItUp() async throws {

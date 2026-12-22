@@ -47,14 +47,27 @@ final class LinkChannel: Sendable {
         }
     }
 
-    /// When the peer last sent anything, part of a large message included.
+    /// When there was last a sign that the peer is there: something arrived from it, part of a
+    /// large message included, or it took in part of a large message from us.
     var lastHeard: ContinuousClock.Instant { heard.withLock { $0 } }
 
-    /// Returns once the system took the data, so a slow peer slows its sender down.
+    /// Returns once the system took the data, so a slow peer slows its sender down. Call from one
+    /// task at a time.
     func send(_ frame: Data) async throws {
         guard frame.count <= maxFrame else { throw LinkError.frameTooLarge }
-        try await sendRaw(withUnsafeBytes(of: UInt32(frame.count).bigEndian) { Data($0) } + frame)
+        var rest = withUnsafeBytes(of: UInt32(frame.count).bigEndian) { Data($0) } + frame
+        while rest.count > Self.piece {
+            try await sendRaw(rest.prefix(Self.piece))
+            rest = rest.dropFirst(Self.piece)
+            // Photos can take a minute on a slow connection, and the peer has nothing to say until
+            // it has all of them. More goes out only as it takes data in, so that counts. A small
+            // message doesn't: the system takes those even if nobody is there any more.
+            heard.withLock { $0 = .now }
+        }
+        try await sendRaw(rest)
     }
+
+    private static let piece = 256 * 1024
 
     func sendRaw(_ bytes: Data) async throws {
         let sent = Promise<Void>()
@@ -75,7 +88,7 @@ final class LinkChannel: Sendable {
         // The length is only a claim: memory grows with what arrives, not with what is announced.
         var frame = Data()
         while frame.count < length {
-            frame.append(try await read(atLeast: 1, atMost: min(length - frame.count, 256 * 1024)))
+            frame.append(try await read(atLeast: 1, atMost: min(length - frame.count, Self.piece)))
         }
         return frame
     }

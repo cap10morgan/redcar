@@ -62,6 +62,7 @@ public actor RemoteHost: HostClient {
         var isRepeatable: Bool
         /// The host that may have carried it out already.
         var sentTo: UUID?
+        var sends = 0
         let answer = Promise<HostResult>()
     }
 
@@ -220,6 +221,7 @@ public actor RemoteHost: HostClient {
     private func transmit(_ id: UUID) {
         guard let session, let frame = pending[id]?.frame else { return }
         pending[id]?.sentTo = session.run
+        pending[id]?.sends += 1
         session.outgoing.yield(frame)
     }
 
@@ -331,9 +333,9 @@ public actor RemoteHost: HostClient {
     /// Connects over one route and waits until the Mac says that this device is welcome.
     private static func greet(_ route: NWEndpoint, identity: DeviceIdentity, key: Fingerprint, version: Version, timeout: Duration) async throws -> (LinkChannel, Welcome) {
         let queue = DispatchQueue(label: "redcar.link.device")
-        let metStranger = Mutex(false)
+        let isRightMac = Mutex<Bool?>(nil)
         let parameters = try LinkTLS.parameters(identity: identity, queue: queue) { theirs in
-            metStranger.withLock { $0 = theirs != key }
+            isRightMac.withLock { $0 = theirs == key }
             return theirs == key
         }
         do {
@@ -349,7 +351,13 @@ public actor RemoteHost: HostClient {
                 throw error
             }
         } catch {
-            throw metStranger.withLock { $0 } ? LinkError.wrongKey : error
+            switch isRightMac.withLock({ $0 }) {
+            case true?: throw error
+            case false?: throw LinkError.wrongKey
+            // Before the Mac has proved its key anyone on the way could make up a refusal, to
+            // get people to pair again while they are listening.
+            case nil: throw LinkError(error) == .notAllowed ? LinkError.closed : error
+            }
         }
     }
 
@@ -369,8 +377,10 @@ public actor RemoteHost: HostClient {
         name = Pairing.displayName(welcome.name)
         onGreeting(Greeting(name: name, addresses: welcome.addresses, port: welcome.port))
         for (id, command) in pending.sorted(by: { $0.value.order < $1.value.order }) {
-            // A host that restarted doesn't remember whether it carried this out.
-            if let sentTo = command.sentTo, sentTo != welcome.run, !command.isRepeatable { giveUp(on: id) } else { transmit(id) }
+            // A host that restarted doesn't remember whether it carried this out. And if the
+            // connection broke every time, this command may be what breaks it.
+            let isForgotten = command.sentTo.map { $0 != welcome.run } ?? false
+            if isForgotten && !command.isRepeatable || command.sends >= 3 { giveUp(on: id) } else { transmit(id) }
         }
         defer {
             continuation.finish()

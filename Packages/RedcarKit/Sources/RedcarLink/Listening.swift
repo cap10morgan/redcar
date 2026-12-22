@@ -16,24 +16,31 @@ struct Listening: Sendable {
         accept: @escaping @Sendable (NWConnection) -> Void,
         failed: @escaping @Sendable (LinkError) -> Void
     ) async throws -> Listening {
-        for port in ports.compactMap(NWEndpoint.Port.init(rawValue:)) + [.any] {
+        var service = service
+        var candidates = ports.compactMap(NWEndpoint.Port.init(rawValue:)) + [.any]
+        while let port = candidates.first {
             let parameters = try parameters()
             // Without this a restart within a minute would find the port still taken by itself.
             parameters.allowLocalEndpointReuse = true
             if loopbackOnly { parameters.requiredInterfaceType = .loopback }
             // Two listeners may be allowed to share a port, and then connections go to either.
-            if port != .any, try await staysTaken(port.rawValue) { continue }
+            if port != .any, try await staysTaken(port.rawValue) {
+                candidates.removeFirst()
+                continue
+            }
             let listener = try NWListener(using: parameters, on: port)
             if let service {
-                listener.service = .init(name: service.name, type: service.type, txtRecord: NWTXTRecord([MacFinder.keyHint: MacFinder.hint(for: service.key)]))
+                listener.service = .init(name: serviceName(service.name), type: service.type, txtRecord: NWTXTRecord([MacFinder.keyHint: MacFinder.hint(for: service.key)]))
             }
             listener.newConnectionHandler = accept
             let started = Promise<UInt16>()
             listener.stateUpdateHandler = { [weak listener] state in
                 switch state {
                 case .ready: started.finish(.success(listener?.port?.rawValue ?? 0))
-                case .failed(let error), .waiting(let error):
+                case .failed(let error):
                     if started.isFinished { failed(LinkError(error)) } else { started.finish(.failure(error)) }
+                // Once started, waiting is not the end: those who are connected still are.
+                case .waiting(let error): started.finish(.failure(error))
                 case .cancelled: started.finish(.failure(LinkError.closed))
                 default: break
                 }
@@ -43,10 +50,24 @@ struct Listening: Sendable {
                 return Listening(listener: listener, port: try await started.value())
             } catch {
                 listener.cancel()
-                if error is CancellationError || port == .any { throw error }
+                if error is CancellationError { throw error }
+                if case .dns? = error as? NWError, service != nil {
+                    // Not allowed to announce itself. Devices can still come in by address.
+                    service = nil
+                    continue
+                }
+                if port == .any { throw LinkError(error) }
+                candidates.removeFirst()
             }
         }
         throw LinkError.closed
+    }
+
+    /// Bonjour names have room for 63 bytes.
+    private static func serviceName(_ name: String) -> String {
+        var short = Pairing.displayName(name)
+        while short.utf8.count > 63 { short.removeLast() }
+        return short
     }
 
     func stop() {

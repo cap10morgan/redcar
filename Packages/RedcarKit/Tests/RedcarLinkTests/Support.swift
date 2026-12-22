@@ -168,9 +168,12 @@ final class Proxy: Sendable {
     private let queue = DispatchQueue(label: "test.proxy")
     private let connections = Mutex<[NWConnection]>([])
     private let isSwallowing = Mutex(false)
+    /// Before each piece of up to 64 KB is passed on.
+    private let delay: DispatchTimeInterval?
 
-    init(to target: NWEndpoint) throws {
+    init(to target: NWEndpoint, delay: DispatchTimeInterval? = nil) throws {
         self.target = target
+        self.delay = delay
         let parameters = NWParameters.tcp
         parameters.requiredInterfaceType = .loopback
         listener = try NWListener(using: parameters)
@@ -200,7 +203,7 @@ final class Proxy: Sendable {
             guard let self else { return }
             if let data, !self.isSwallowing.withLock({ $0 }) { to.send(content: data, completion: .idempotent) }
             if isDone || error != nil { return to.cancel() }
-            self.pump(from, to)
+            if let delay { queue.asyncAfter(deadline: .now() + delay) { [weak self] in self?.pump(from, to) } } else { pump(from, to) }
         }
     }
 

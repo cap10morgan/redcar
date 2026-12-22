@@ -27,6 +27,7 @@ public final class PairingHost: Sendable {
     private let identity: DeviceIdentity
     private let trust: TrustStore
     private let info: HostInfo
+    private let name: String
     private let timing: Pairing.Timing
     private let reach: @Sendable () -> (port: UInt16, addresses: [String])
     private let confirm: ConfirmCode
@@ -43,6 +44,7 @@ public final class PairingHost: Sendable {
         self.identity = identity
         self.trust = trust
         self.info = info
+        name = Pairing.displayName(info.name)
         self.timing = timing
         self.reach = reach
         self.confirm = confirm
@@ -140,7 +142,7 @@ public final class PairingHost: Sendable {
             throw LinkError.busy
         }
         let nonce = Pairing.newNonce()
-        try await channel.send(.offer(name: info.name, commitment: Pairing.commitment(host: me, device: channel.peer, hostNonce: nonce)))
+        try await channel.send(.offer(name: name, commitment: Pairing.commitment(host: me, device: channel.peer, hostNonce: nonce)))
         guard case .nonce(let deviceNonce) = try await channel.receivePairing(), deviceNonce.count == Pairing.nonceSize else { throw LinkError.badMessage }
         // From here the device can work out the code, so from here it counts.
         let isOurTurn = state.withLock { state in
@@ -155,7 +157,7 @@ public final class PairingHost: Sendable {
             throw LinkError.busy
         }
         try await channel.send(.nonce(nonce))
-        return (Pairing.code(host: me, device: channel.peer, hostNonce: nonce, deviceNonce: deviceNonce, hostName: info.name, deviceName: deviceName), deviceName)
+        return (Pairing.code(host: me, device: channel.peer, hostNonce: nonce, deviceNonce: deviceNonce, hostName: name, deviceName: deviceName), deviceName)
     }
 
     /// Returns once both people said yes and the device is saved.
