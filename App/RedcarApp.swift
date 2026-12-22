@@ -1,3 +1,4 @@
+import RedcarLink
 import RedcarModel
 import SwiftUI
 
@@ -18,7 +19,9 @@ struct RedcarApp: App {
         UserDefaults.standard.register(defaults: ["NSTreatUnknownArgumentsAsOpen": "NO"])
         #endif
         let model = AppModel(), devices = DevicesModel(), shell = ShellModel()
-        let link = LinkController(file: LaunchOptions.current.supportFolder.appending(path: "devices.json"))
+        let support = LaunchOptions.current.supportFolder
+        let keys: any IdentityStore = LaunchOptions.current.dataFolder == nil ? KeychainIdentityStore() : FileIdentityStore(file: support.appending(path: "device-key"))
+        let link = LinkController(identityStore: keys, file: support.appending(path: "devices.json"))
         let notices = SystemNotices()
         let notifier = Notifier(model: model, center: notices)
         notices.onResponse = { [weak notifier] in await notifier?.respond($0, to: $1) }

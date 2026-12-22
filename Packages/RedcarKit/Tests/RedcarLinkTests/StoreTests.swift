@@ -5,6 +5,14 @@ import Security
 import Testing
 
 struct StoreTests {
+    @Test func aKeyInAFileIsKeptAndPrivate() throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "redcar-key-\(UUID().uuidString)/device-key")
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let first = try FileIdentityStore(file: file).identity()
+        #expect(try FileIdentityStore(file: file).identity().fingerprint == first.fingerprint)
+        #expect(try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int == 0o600)
+    }
+
     @Test func theCertificateIsValidAndCarriesTheKey() throws {
         let identity = DeviceIdentity()
         let certificate = try #require(SecCertificateCreateWithData(nil, try identity.certificateDER() as CFData))

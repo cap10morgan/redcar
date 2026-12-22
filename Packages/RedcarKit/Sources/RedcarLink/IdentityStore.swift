@@ -15,6 +15,23 @@ public final class MemoryIdentityStore: IdentityStore {
     public func identity() -> DeviceIdentity { kept }
 }
 
+/// Keeps the key in a file only the user can read. For trying Redcar out in a folder of its own,
+/// where it must neither use nor disturb this device's real key.
+public struct FileIdentityStore: IdentityStore {
+    private let file: URL
+    public init(file: URL) { self.file = file }
+
+    public func identity() throws -> DeviceIdentity {
+        if FileManager.default.fileExists(atPath: file.path) { return try DeviceIdentity(rawKey: Data(contentsOf: file)) }
+        let new = DeviceIdentity()
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        guard FileManager.default.createFile(atPath: file.path, contents: new.rawKey, attributes: [.posixPermissions: 0o600]) else {
+            throw LinkError.identity("Redcar couldn’t write this device’s key to \(file.path).")
+        }
+        return new
+    }
+}
+
 /// Keeps the key in the Keychain: only on this device, never in iCloud or in a backup that is
 /// restored elsewhere, and readable once the device was unlocked after starting up.
 public struct KeychainIdentityStore: IdentityStore {
