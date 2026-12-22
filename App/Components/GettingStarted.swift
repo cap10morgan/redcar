@@ -15,7 +15,7 @@ extension HostModel {
 
 extension HostState {
     /// The morning summary is on from the start, so it doesn't count.
-    fileprivate var hasOwnTrigger: Bool { triggers.contains { $0.trigger.isOn && $0.trigger.then != .morningSummary } }
+    var hasOwnTrigger: Bool { triggers.contains { $0.trigger.isOn && $0.trigger.then != .morningSummary } }
 }
 
 /// First launch: the three things to do before Redcar is useful, and which are done.

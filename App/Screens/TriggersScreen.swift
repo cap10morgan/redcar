@@ -39,7 +39,7 @@ private struct TriggerList: View {
             Section {
                 TriggerComposer(host: host, description: description, showsExamples: triggers.count < 8)
             } header: {
-                if triggers.isEmpty { introduction }
+                if !host.state.hasOwnTrigger { introduction }
             } footer: {
                 VStack(alignment: .leading, spacing: 8) {
                     if let trouble = host.trouble(with: .claude) {

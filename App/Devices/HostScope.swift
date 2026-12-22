@@ -7,7 +7,7 @@ struct HostScope<Content: View>: View {
     @ViewBuilder let content: (HostModel) -> Content
 
     @Environment(AppModel.self) private var model
-    @AppStorage("chosenHost") private var chosen = ""
+    @AppStorage("chosenHost", store: .redcar) private var chosen = ""
 
     var body: some View {
         if let host = model.hosts.first(where: { $0.id.uuidString == chosen }) ?? model.hosts.first {

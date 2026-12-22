@@ -7,7 +7,7 @@ struct MenuBarItem: Scene {
     static let isShownKey = "showsMenuBarItem"
     let model: AppModel
     let shell: ShellModel
-    @AppStorage(isShownKey) private var isShown = true
+    @AppStorage(isShownKey, store: .redcar) private var isShown = true
 
     var body: some Scene {
         MenuBarExtra(isInserted: $isShown) {
@@ -28,7 +28,6 @@ struct MenuBarItem: Scene {
 
 struct MenuBarContent: View {
     @Environment(AppModel.self) private var model
-    @Environment(ShellModel.self) private var shell
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismiss) private var dismiss
 
