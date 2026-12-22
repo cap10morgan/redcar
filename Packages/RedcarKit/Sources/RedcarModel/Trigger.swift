@@ -162,10 +162,13 @@ public struct TriggerPreview: Codable, Hashable, Sendable {
         public var id: String
         public var title: String
         public var url: URL?
-        public init(id: String, title: String, url: URL? = nil) {
+        /// What would keep this one from starting, such as a repository that isn't one of the projects.
+        public var note: String?
+        public init(id: String, title: String, url: URL? = nil, note: String? = nil) {
             self.id = id
             self.title = title
             self.url = url
+            self.note = note
         }
     }
 

@@ -383,6 +383,9 @@ import Testing
             _ = try await host.client.perform(.addProject(path: host.project))
             host.git.set { $0.repositories = [host.project: ["sam/shop"]] }
             let trigger = try await host.add(Trigger(name: "Review", isOn: true, when: .github(query: "x"), then: .startAgent(AgentPlan(prompt: "say Reviewed", projectPath: ""))))
+            host.watcher.shown = TriggerPreview(matches: ["sam/shop", "acme/tools"].map { .init(id: $0, title: $0, url: URL(string: "https://github.com/\($0)/pull/1")) })
+            guard case .preview(let preview) = try await host.client.perform(.previewTrigger(trigger)) else { Issue.record("No preview"); return }
+            #expect(preview.matches.map(\.note) == [nil, "acme/tools isn’t one of your projects"])
             host.watcher.onFire?(trigger, pull("acme/tools"))
             try await host.wait("the agent") { !host.engine.state.agents.isEmpty }
             let id = host.engine.state.agents[0].id

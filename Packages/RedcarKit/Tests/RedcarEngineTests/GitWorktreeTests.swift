@@ -283,6 +283,11 @@ import Testing
         let (box, worktree) = try await withWorktree()
         try box.write("vendor/\n", to: ".git/info/exclude")
         let clone = worktree.path + "/vendor/lib"
+        // A release that is on no branch, checked out as a package manager would.
+        try await box.git("commit", "-q", "--allow-empty", "-m", "Release")
+        try await box.git("push", "-q", "origin", "HEAD:refs/tags/v1")
+        try await box.git("reset", "-q", "--hard", "HEAD~")
+        try await box.git("clone", "-q", "--branch", "v1", "-c", "advice.detachedHead=false", box.root + "/origin.git", worktree.path + "/vendor/package", in: box.root)
         try await box.git("clone", "-q", box.root + "/origin.git", clone, in: box.root)
         try box.write("mine", to: "mine.txt", in: clone)
         #expect(await refusal(box, worktree.path)?.contains("“vendor/lib” inside “corner-shop-x” has changes that aren't committed") == true)

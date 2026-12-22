@@ -78,7 +78,7 @@ extension Engine {
             return .draft(try await writer.draft(text, revising: revising, projects: state.projects, triggers: state.triggers.map(\.trigger), settings: state.settings))
         case .draftStandingAnswer(let id, let answer):
             return .draft(try await draftStandingAnswer(id, answer: answer))
-        case .previewTrigger(let trigger): return .preview(await watcher.preview(trigger))
+        case .previewTrigger(let trigger): return .preview(await preview(trigger))
         case .saveTrigger(let trigger): try save(trigger, by: client)
         case .deleteTrigger(let id): try deleteTrigger(id, by: client)
         case .checkTriggerNow(let id):

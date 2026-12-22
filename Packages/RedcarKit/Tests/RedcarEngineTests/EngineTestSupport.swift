@@ -224,6 +224,7 @@ final class FakeWatcher: TriggerWatching {
     var onStatus: ((TriggerStatus) -> Void)?
     var watched: [Trigger] = []
     var watchCalls = 0
+    var shown = TriggerPreview(problem: "previewed")
     var isStopped = false
     var asked: [(moment: Trigger.AgentCondition.Moment, text: String, among: [Trigger])] = []
     /// Matches slowly when set, so that a person can get in first.
@@ -234,7 +235,7 @@ final class FakeWatcher: TriggerWatching {
     func watch(_ triggers: [Trigger], everySeconds: Int) { watched = triggers; watchCalls += 1 }
     func stop() { isStopped = true }
     func checkNow(_ id: Trigger.ID) async {}
-    func preview(_ trigger: Trigger) async -> TriggerPreview { TriggerPreview(problem: "previewed") }
+    func preview(_ trigger: Trigger) async -> TriggerPreview { shown }
     func match(_ moment: Trigger.AgentCondition.Moment, text: String, agent: Agent, among triggers: [Trigger]) async -> Trigger? {
         asked.append((moment, text, triggers))
         try? await Task.sleep(for: delay)

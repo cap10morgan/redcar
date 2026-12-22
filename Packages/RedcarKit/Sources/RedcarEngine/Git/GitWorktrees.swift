@@ -198,12 +198,12 @@ extension GitWorker {
         let found = try await Shell.run("/usr/bin/find", [checkout.folder, "-mindepth", "2", "-name", ".git", "-prune", "-print0"], timeout: .seconds(300))
         for path in found.stdout.split(separator: 0).map({ String(decoding: $0, as: UTF8.self) }) {
             let folder = (path as NSString).deletingLastPathComponent, inner = checkout.at(folder)
-            // Something may only be called ".git".
+            // Something may only be called ".git". And package managers check out tags that are on no branch.
             guard (try? await inner.topLevel())??.realPath == folder.realPath else { continue }
             let shown = "“\(folder.realPath.dropFirst(top.count))” inside \(name)"
             guard try await inner.status().isEmpty else { throw HostError("\(shown) has changes that aren't committed. Commit or discard them first.") }
             let stash = await inner.existing(["refs/stash"]), head = await inner.commit("HEAD") == nil ? [] : ["HEAD"]
-            guard try await inner.list(["log", "-z", "--format=%H", "--max-count=1", "--branches"] + stash + head + ["--not", "--remotes"]).isEmpty else {
+            guard try await inner.list(["log", "-z", "--format=%H", "--max-count=1", "--branches"] + stash + head + ["--not", "--remotes", "--tags"]).isEmpty else {
                 throw HostError("\(shown) has work that isn't pushed anywhere. Push it first.")
             }
         }

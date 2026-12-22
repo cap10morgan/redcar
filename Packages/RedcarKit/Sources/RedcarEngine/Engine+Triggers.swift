@@ -134,6 +134,20 @@ extension Engine {
         }
     }
 
+    func preview(_ trigger: Trigger) async -> TriggerPreview {
+        var preview = await watcher.preview(trigger)
+        guard case .github = trigger.when, case .startAgent(let plan) = trigger.then, plan.projectPath.isEmpty else { return preview }
+        var known: [String: Bool] = [:]
+        for i in preview.matches.indices {
+            // https://github.com/owner/name/pull/212
+            guard let parts = preview.matches[i].url?.pathComponents, parts.count > 2 else { continue }
+            let repository = "\(parts[1])/\(parts[2])"
+            if known[repository] == nil { known[repository] = await project(for: repository) != nil }
+            if known[repository] == false { preview.matches[i].note = "\(repository) isn’t one of your projects" }
+        }
+        return preview
+    }
+
     /// The project that is a checkout of this repository, by its origin first and then by its other remotes.
     func project(for repository: String) async -> String? {
         var second: String?
