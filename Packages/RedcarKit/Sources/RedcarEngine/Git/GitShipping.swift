@@ -9,21 +9,21 @@ extension GitWorker {
         let git = git(top)
         let status = try await git.status()
         let base = await git.base()
-        let remote = await git.remoteURL()
-        var plan = ShipPlan(base: base?.name ?? "", remote: remote?.withoutCredentials, uncommittedFiles: status.map(\.path))
-        guard let branch = await git.currentBranch() else {
+        var plan = try await facts(of: git)
+        guard !plan.branch.isEmpty else {
             plan.problem = "No branch is checked out here"
             return plan
         }
-        plan.branch = branch
+        let branch = plan.branch
         if status.contains(where: \.isConflict) { plan.problem = "There are merge conflicts to resolve first" }
 
         var subjects: [String] = []
-        if await git.commit("HEAD") != nil {
+        if plan.head != nil {
+            await git.learnRemoteBranch(branch)
             let pushed = await git.existing(["refs/remotes/origin/" + branch])
             plan.unpushedCommits = try await git.subjects(on: "HEAD", notOn: pushed + (base.map { [$0.ref] } ?? []))
             // A branch of its own with nothing to compare with: the first push of a new repository.
-            if remote != nil, pushed.isEmpty, base?.name == branch { plan.unpushedCommits = try await git.subjects(on: "HEAD", notOn: []) }
+            if plan.remote != nil, pushed.isEmpty, base?.name == branch { plan.unpushedCommits = try await git.subjects(on: "HEAD", notOn: []) }
             if let base { subjects = try await git.subjects(on: "HEAD", notOn: [base.ref]) }
         }
         let title = Self.title(for: agent, branch: branch)
@@ -32,6 +32,18 @@ extension GitWorker {
         plan.suggestedBody = Self.body(for: agent, subjects: subjects, template: Self.pullRequestTemplate(in: top))
         plan.pullRequest = await pullRequests(project: top, branches: [branch])[branch] ?? agent.pullRequest
         return plan
+    }
+
+    /// What a commit, a push or a pull request takes for granted.
+    func facts(of git: Git) async throws -> ShipPlan {
+        try await ShipPlan(branch: git.currentBranch() ?? "", base: git.base()?.name ?? "", remote: git.shownRemote(), uncommittedFiles: git.status().map(\.path), head: git.commit("HEAD"))
+    }
+
+    /// An agent may have gone on working since the person looked. They said yes to what they saw.
+    func check(_ plan: ShipPlan, in git: Git, _ parts: (ShipPlan) -> [String?]) async throws {
+        guard parts(plan) == parts(try await facts(of: git)) else {
+            throw HostError("Something changed here after you looked, so nothing was done. Close this and open it again to see how things are now.")
+        }
     }
 
     /// The agent's title, led by the ticket it works on when the branch is named after one.
@@ -78,7 +90,7 @@ extension GitWorker {
         return nil
     }
 
-    public func commit(at path: String, message: String) async throws {
+    public func commit(at path: String, message: String, asShown plan: ShipPlan) async throws {
         let message = message.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !message.isEmpty else { throw HostError("Write a commit message first.") }
         let git = try await checkout(path)
@@ -89,6 +101,7 @@ extension GitWorker {
         if let nested = status.first(where: { $0.isUntracked && $0.path.hasSuffix("/") }) {
             throw HostError("“\(nested.path)” is a git repository of its own, so its files can't be committed here. Move or ignore it first.")
         }
+        try await check(plan, in: git) { [$0.branch, $0.head] + $0.uncommittedFiles.sorted() }
         let staged = try await git.change(["add", "--all"], timeout: .seconds(300))
         guard staged.succeeded else { throw HostError("Git couldn't stage the changes.\(staged.output.asDetail)") }
         // Without the clean-up option a line starting with # could be dropped as a comment.
@@ -102,15 +115,20 @@ extension GitWorker {
         }
     }
 
-    public func push(at path: String) async throws {
+    public func push(at path: String, asShown plan: ShipPlan) async throws {
         let git = try await checkout(path)
         guard let branch = await git.currentBranch() else { throw HostError("No branch is checked out here, so there is nothing to push.") }
-        guard await git.commit("HEAD") != nil else { throw HostError("There are no commits to push yet.") }
+        guard let head = await git.commit("HEAD") else { throw HostError("There are no commits to push yet.") }
         guard await git.remoteURL() != nil else { throw HostError("This repository has no remote called origin to push to.") }
+        try await check(plan, in: git) { [$0.branch, $0.head, $0.remote] }
         let ref = "refs/heads/" + branch
-        // The full name on both sides, so no push setting of the user's can send anything else.
-        let result = try await git.change(["push", "--set-upstream", "--no-follow-tags", "origin", "\(ref):\(ref)"], timeout: .seconds(1_800))
-        guard !result.succeeded else { return }
+        // The commit itself and the full name, so neither a push setting nor an agent still at work can send anything else.
+        let result = try await git.change(["push", "--no-follow-tags", "origin", "\(head):\(ref)"], timeout: .seconds(1_800))
+        guard !result.succeeded else {
+            // As --set-upstream would, which needs a branch rather than a commit.
+            for (key, value) in [("remote", "origin"), ("merge", ref)] { _ = try? await git.change(["config", "branch.\(branch).\(key)", value], timeout: .seconds(60)) }
+            return await git.learnRemoteBranch(branch)
+        }
         if result.output.contains("(fetch first)") || result.output.contains("(non-fast-forward)") {
             throw HostError("“\(branch)” has commits on origin that aren't here, so the push was refused. Ask the agent to bring them in, then push again.")
         }

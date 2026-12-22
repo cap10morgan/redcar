@@ -206,7 +206,56 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: file))
     }
 
+    /// `gh auth switch` makes "asked for my review" someone else's list.
+    @Test func anotherAccountStartsOver() async throws {
+        let bench = try Bench(), trigger = jira()
+        bench.jira.set("q", ["work-1", "work-2"], account: "work")
+        bench.watcher.adopt([trigger], everySeconds: 60)
+        await bench.pass(0)
+        bench.jira.set("q", ["home-1", "home-2"], account: "home")
+        await bench.pass()
+        #expect(bench.ids.isEmpty && bench.status(trigger)?.matchCount == 2)
+        bench.jira.set("q", ["home-1", "home-2", "home-3"], account: "home")
+        await bench.pass()
+        #expect(bench.ids == ["home-3"])
+        bench.relaunch()
+        bench.jira.set("q", ["work-1", "work-2"], account: "work")
+        bench.watcher.adopt([trigger], everySeconds: 60)
+        await bench.pass()
+        #expect(bench.ids == ["home-3"])
+    }
+
+    @Test func aNewNameForARepositoryIsNotNewWork() async throws {
+        let bench = try Bench(), trigger = jira()
+        func items(_ repo: String, _ numbers: [Int], id: Bool = true) -> [FoundItem] {
+            numbers.map { FoundItem(id: "https://github.com/\(repo)/pull/\($0)", title: "t", summary: "", remoteID: id ? "PR_\($0)" : "") }
+        }
+        // As versions that knew only addresses remembered it.
+        bench.jira.set("q", items: items("acme/web", [1, 2], id: false))
+        bench.watcher.adopt([trigger], everySeconds: 60)
+        await bench.pass(0)
+        bench.jira.set("q", items: items("acme/web", [1, 2]))
+        await bench.pass()
+        bench.jira.set("q", items: items("acme/storefront", [3, 1, 2]))
+        await bench.pass()
+        #expect(bench.ids == ["https://github.com/acme/storefront/pull/3"])
+    }
+
     // MARK: Pace
+
+    @Test func aClockSetBackDoesNotStopTheChecks() async throws {
+        let bench = try Bench(), trigger = jira()
+        bench.jira.set("q", [])
+        bench.watcher.adopt([trigger], everySeconds: 60)
+        await bench.pass(0)
+        bench.jira.set("q", ["A-1"])
+        await bench.pass(-6 * 3600)
+        #expect(bench.ids == ["A-1"])
+        // Only a little back, or not at all: the usual wait.
+        await bench.pass(-10)
+        await bench.pass(5)
+        #expect(bench.jira.checks.count == 3)
+    }
 
     @Test func failuresAreTriedLessAndLessOften() async throws {
         let bench = try Bench(), trigger = jira()
@@ -396,6 +445,18 @@ import Testing
         bench.watcher.adopt([trigger], everySeconds: 60)
         await bench.pass(3 * 3600) // 8:45 in Los Angeles
         #expect(bench.ids == ["2026-12-21"])
+    }
+
+    // MARK: Standing answers
+
+    /// The person may have been quicker, so only the engine knows whether it was used.
+    @Test func matchingAloneIsNotFiring() async throws {
+        let bench = try Bench()
+        let trigger = Trigger(name: "a", isOn: true, when: asking(example: "What next?"), then: .reply(text: "Post it"))
+        bench.watcher.adopt([trigger], everySeconds: 60)
+        let agent = Agent(title: "x", reason: .person(device: nil), state: .waiting, activity: "", projectPath: "/p")
+        #expect(await bench.watcher.match(.asks, text: "What next?", agent: agent, among: [trigger]) == trigger)
+        #expect(bench.statuses.allSatisfy { $0.lastFired == nil })
     }
 
     // MARK: Preview

@@ -1,0 +1,215 @@
+#if os(macOS)
+import Foundation
+@testable import RedcarEngine
+import RedcarModel
+import Synchronization
+import Testing
+
+/// Turns that overlap: questions left open, stops, limits, check-backs and quitting.
+@MainActor
+@Suite struct AgentTurnTests {
+    private func asked(_ host: TestHost) -> Int { host.engine.state.recent.count { $0.kind == .asked } }
+
+    // MARK: A question nobody has answered
+
+    @Test(arguments: ["quietly", "fails", "dies"])
+    func aQuestionStaysOpenWhileClaudeGoesOnByItself(_ then: String) async throws {
+        try await withHost(TestHost()) { host in
+            let id = try await host.start("aside \(then) The tests are running. Which database should I use?")
+            try await host.wait(id, .waiting)
+            let request = try #require(host.agent(id).request)
+            var changed = false, news = 0
+            for _ in 0..<2000 where news < 3 || (try? host.session(id).turnNumber) != 2 {
+                changed = changed || host.agent(id).request != request || host.agent(id).state != .waiting
+                news = try await host.transcript(id).count
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(news == 3)
+            // The end of that turn comes just after its words.
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(!changed && host.agent(id).request == request && host.agent(id).state == .waiting)
+            #expect(asked(host) == 1)
+            #expect(!host.engine.state.recent.contains { $0.kind == .finished })
+
+            try await host.reply(id, .text("say Postgres"))
+            try await host.wait(id, .finished)
+            #expect(host.agent(id).outcome == "Postgres")
+        }
+    }
+
+    @Test func aQuestionCanBeAnsweredWhileClaudeIsBusyWithSomethingElse() async throws {
+        try await withHost(TestHost()) { host in
+            let id = try await host.start("aside works Which database should I use?")
+            try await host.wait(id, .waiting)
+            try await host.wait("the other work") { (try? host.session(id).turnNumber) == 2 }
+            try await host.reply(id, .text("say Postgres"))
+            #expect(host.agent(id).state == .working && host.agent(id).queuedMessages == ["say Postgres"])
+            _ = try await host.client.perform(.interrupt(id))
+            try await host.wait(id, .stopped)
+            #expect(host.agent(id).request == nil)
+        }
+    }
+
+    @Test func aPermissionInBetweenGivesWayToTheQuestion() async throws {
+        try await withHost(TestHost()) { host in
+            let id = try await host.start("aside permits Which database should I use?")
+            try await host.wait("the permission") { if case .permission? = host.agent(id).request?.kind { true } else { false } }
+            try await host.reply(id, .allow)
+            try await host.wait("the question") { if case .message? = host.agent(id).request?.kind { true } else { false } }
+            #expect(host.agent(id).state == .waiting && host.agent(id).activity == "Which database should I use?")
+            // The question was asked once and so was the permission.
+            #expect(asked(host) == 2)
+        }
+    }
+
+    @Test func aNewerQuestionReplacesIt() async throws {
+        try await withHost(TestHost()) { host in
+            let id = try await host.start("aside asks Which database should I use?")
+            try await host.wait("the newer one") { host.agent(id).request?.summary == "Never mind. Shall I go on?" }
+            try await host.reply(id, .text("say Yes"))
+            try await host.wait(id, .finished)
+        }
+    }
+
+    // MARK: Whose turn it is to answer
+
+    @Test func recentSaysAnAgentWaitsOnlyWhenItReallyDoes() async throws {
+        try await withHost(TestHost()) { host in
+            host.watcher.delay = .milliseconds(100)
+            try await host.add(Trigger(name: "Always blue", isOn: true, when: asking("colours"), then: .reply(text: "Blue")))
+            let covered = try await host.start("ask Which color?")
+            try await host.wait(covered, .finished)
+            #expect(asked(host) == 0)
+
+            host.watcher.answers = false
+            let open = try await host.start("ask Which color?")
+            try await host.wait(open, .waiting)
+            #expect(host.agent(open).request?.isBeingChecked == true)
+            #expect(asked(host) == 0)
+            try await host.wait("the check") { host.agent(open).request?.isBeingChecked == false }
+            #expect(asked(host) == 1)
+        }
+    }
+
+    // MARK: Stopping
+
+    @Test(arguments: ["say Hello again", "ask Which color?"])
+    func whatIsSaidAfterStopIsNotStopped(_ message: String) async throws {
+        try await withHost(TestHost(stopPatience: .seconds(1))) { host in
+            let id = try await host.start("linger")
+            try await host.wait("the tool") { host.agent(id).activity == "Running the tests" }
+            try await host.say(id, "say Dropped")
+            _ = try await host.client.perform(.interrupt(id))
+            try await host.say(id, message)
+            try await host.wait("the new turn") { [.finished, .waiting].contains(host.agent(id).state) }
+            // Longer than Stop would have waited.
+            try await Task.sleep(for: .seconds(1.2))
+            #expect([.finished, .waiting].contains(host.agent(id).state))
+            #expect(host.launches.count == 1)
+            let notes = try await host.transcript(id).compactMap { if case .note(let text) = $0.kind { text } else { nil } }
+            #expect(notes == ["Not sent: say Dropped", "Stopped by you"])
+        }
+    }
+
+    @Test func stopHoldsForAnAgentQueuedAgainAfterALimit() async throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let clock = TestClock(now)
+        try await withHost(TestHost(now: { clock.now })) { host in
+            var settings = host.engine.state.settings
+            settings.maxWorkingAgents = 1
+            settings.resumesAfterLimit = true
+            _ = try await host.client.perform(.saveSettings(settings))
+            let limited = try await host.start("limit 1800003600")
+            try await host.wait(limited, .stopped)
+            #expect(host.agent(limited).limitedUntil != nil)
+            let busy = try await host.start("slow")
+            clock.now = now.addingTimeInterval(4000)
+            host.engine.resumeAfterLimits()
+            #expect(host.agent(limited).state == .queued && host.agent(limited).limitedUntil == nil)
+            _ = try await host.client.perform(.stop(limited))
+            host.engine.resumeAfterLimits()
+            #expect(host.agent(limited).state == .stopped)
+            _ = try await host.client.perform(.stop(busy))
+        }
+    }
+
+    // MARK: Check-backs
+
+    @Test func aProcessWithSomethingScheduledIsKept() async throws {
+        try await withHost(TestHost(idleLimit: .milliseconds(50))) { host in
+            let id = try await host.start(#"schedule {"tool":"CronCreate","cron":"0 3 * * *","prompt":"x","recurring":true,"says":"Scheduled recurring job 7d9d51e6 (Every day)."}"#)
+            try await host.wait(id, .finished)
+            try await Task.sleep(for: .milliseconds(400))
+            #expect(try host.session(id).isLive)
+            try await host.say(id, #"schedule {"tool":"CronDelete","id":"7d9d51e6","says":"Cancelled job 7d9d51e6."}"#)
+            try await host.wait("the process to end") { (try? host.session(id).isLive) == false }
+        }
+    }
+
+    @Test func checkBacksAreOverWhenTheirTimeHasPassed() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "UTC"))
+        let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 31, hour: 23, minute: 50, second: 30)))
+        func last(_ name: String, _ input: JSONValue, _ says: String, isError: Bool = false) -> Date? {
+            var checkBacks = CheckBacks()
+            checkBacks.began(.init(id: "t", name: name, input: input))
+            checkBacks.ended(.init(toolUseID: "t", text: says, isError: isError, wasDenied: false), now: now, calendar: calendar)
+            return checkBacks.last
+        }
+        let once: JSONValue = ["cron": "10 0 1 1 *", "recurring": false]
+        #expect(last("CronCreate", once, "Scheduled one-shot task c7ed1c95 (10 0 1 1 *).") == now.addingTimeInterval(20 * 60 - 30 + 45 * 60))
+        #expect(last("CronCreate", ["cron": "*/5 * * * *"], "Scheduled recurring job 7d9d51e6 (…).") == .distantFuture)
+        #expect(last("ScheduleWakeup", ["delaySeconds": .int(1200)], "Next wakeup scheduled") == now.addingTimeInterval(1200 + 45 * 60))
+        #expect(last("CronCreate", once, "No", isError: true) == nil)
+        #expect(last("Bash", ["command": "ls"], "x") == nil)
+    }
+
+    // MARK: Quitting
+
+    @Test func quittingRemembersAWorktreeThatIsStillBeingMade() async throws {
+        let before = try TestHost()
+        before.git.set { $0.delay = .milliseconds(300) }
+        let id = try await before.start("say Hello", worktree: true)
+        try await before.wait("git to begin") { before.git.behaviour.asked == 1 }
+        try await withHost(before.restarted()) { host in
+            #expect(host.agent(id).branch == "redcar/say-hello")
+            _ = try await host.client.perform(.resume(id))
+            try await host.wait(id, .finished)
+            #expect(host.git.behaviour.made.isEmpty)
+        }
+    }
+
+    @Test func nothingClaudeStartedIsLeftWhenQuittingIsDone() async throws {
+        let host = try TestHost()
+        try await host.start("detach")
+        try await host.wait("the child") { host.log.contains { $0["child"] != nil } }
+        let children = host.log.compactMap { $0["child"]?.integer }
+        let child = try pid_t(#require(children.first))
+        try await host.wait("the tool") { host.engine.state.agents.first?.activity == "Running the tests" }
+        await host.engine.shutdown()
+        // Killed is not yet reaped, but it no longer runs.
+        for _ in 0..<10 where kill(child, 0) == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(kill(child, 0) != 0)
+        kill(child, SIGKILL)
+        await host.close()
+    }
+
+    @Test func aSignedOutClaudeSaysWhereToSignIn() async throws {
+        try await withHost(TestHost()) { host in
+            let id = try await host.start("error Not logged in · Please run /login")
+            try await host.wait(id, .failed)
+            #expect(host.agent(id).outcome == "Claude Code isn’t signed in. Run “claude” in Terminal and sign in, then press Resume.")
+        }
+    }
+}
+
+/// A time the test sets.
+final class TestClock: Sendable {
+    private let state: Mutex<Date>
+    init(_ now: Date) { state = Mutex(now) }
+    var now: Date {
+        get { state.withLock { $0 } }
+        set { state.withLock { $0 = newValue } }
+    }
+}
+#endif

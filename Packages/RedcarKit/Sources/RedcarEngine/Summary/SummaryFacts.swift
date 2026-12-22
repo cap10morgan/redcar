@@ -33,6 +33,8 @@ struct SummarySources: Sendable {
     var github: GitHubWork?
     var jira: JiraWork?
     var gaps: [String] = []
+    /// Nothing could be read and at least one service didn't even answer.
+    var isOffline = false
 
     struct JiraWork: Sendable {
         var site: URL
@@ -85,6 +87,8 @@ struct SummarySources: Sendable {
             var commits: List<CommitNode>?
 
             var id: String { "\(repository?.nameWithOwner ?? "")#\(number ?? 0)" }
+            /// GitHub works out whether something can be merged only when asked, and answers before it knows.
+            var isBeingWorkedOut: Bool { isDraft != true && mergeStateStatus == "UNKNOWN" }
         }
     }
 }
@@ -95,25 +99,27 @@ extension SummaryFacts {
 
     init(_ sources: SummarySources, agents: [Agent], recent: [Activity], since: Date, now: Date, calendar: Calendar) {
         let day = DayNames(now: now, calendar: calendar)
-        var done = Self.agentsDone(agents, recent: recent)
         var gaps = sources.gaps
         if let github = sources.github {
-            done += Self.done(github)
             if [github.merged, github.opened, github.reviewed, github.awaiting, github.mine].contains(where: { $0.issueCount > $0.nodes.count }) {
                 gaps.append("GitHub had more than fits here, so some older items are left out.")
             }
         }
-        if let jira = sources.jira { done += Self.done(jira) }
+        func work(since: Date) -> [SummaryFact] {
+            (sources.github.map { Self.done($0, since: since) } ?? []) + (sources.jira.map { Self.done($0, since: since) } ?? [])
+        }
 
         // Nothing since the last working day usually means a holiday: go back to when I last did something.
+        // What triggers had agents do in the meantime doesn't count.
         var since = since
         let today = calendar.startOfDay(for: now)
-        let latest = done.compactMap(\.at).filter { $0 < today }.max()
+        let mine = agents.filter { if case .person = $0.reason { true } else { false } }
+        let latest = (work(since: .distantPast) + Self.agentsDone(mine, recent: [])).compactMap(\.at).filter { $0 < today }.max()
         if let latest, latest < since { since = calendar.startOfDay(for: latest) }
 
         self.init(now: now, since: since)
         self.gaps = gaps
-        self.done = done.filter { $0.at.map { $0 >= since && $0 <= now } ?? false }
+        self.done = (Self.agentsDone(agents, recent: recent) + work(since: since)).filter { $0.at.map { $0 >= since && $0 <= now } ?? false }
             .sorted { ($0.at ?? now, $0.id) > ($1.at ?? now, $1.id) }
             .map { fact in
                 var fact = fact
@@ -138,28 +144,33 @@ extension SummaryFacts {
 
     // MARK: What I did
 
-    private static func done(_ github: SummarySources.GitHubWork) -> [SummaryFact] {
+    private static func done(_ github: SummarySources.GitHubWork, since: Date) -> [SummaryFact] {
         var facts = github.merged.pullRequests.map { fact($0, "merged my pull request", at: $0.mergedAt) }
         facts += github.opened.pullRequests.filter { $0.mergedAt == nil }.map {
             fact($0, $0.isDraft == true ? "opened draft pull request" : "opened pull request", at: $0.createdAt)
         }
         facts += github.reviewed.pullRequests.compactMap { pullRequest in
-            let reviews = (pullRequest.reviews?.nodes ?? []).compactMap { $0 }.filter { $0.submittedAt != nil }
-            guard let last = reviews.compactMap(\.submittedAt).max() else { return nil }
-            let states = Set(reviews.map(\.state)), whose = "\(pullRequest.author?.login ?? "someone")’s pull request"
-            let did = if states.contains("CHANGES_REQUESTED") { "reviewed \(whose) and requested changes" }
-                else if states.contains("APPROVED") { "approved \(whose)" }
-                else { "commented on \(whose)" }
-            return fact(pullRequest, did, at: last)
+            let reviews = (pullRequest.reviews?.nodes ?? []).compactMap { $0 }
+                .filter { date($0.submittedAt).map { $0 >= since } ?? false }.sorted { ($0.submittedAt ?? "") < ($1.submittedAt ?? "") }
+            guard let last = reviews.last else { return nil }
+            let whose = "\(pullRequest.author?.login ?? "someone")’s pull request"
+            // Where it ended up counts: people ask for changes first and approve later.
+            let did = switch reviews.last(where: { ["CHANGES_REQUESTED", "APPROVED"].contains($0.state) })?.state {
+            case "CHANGES_REQUESTED": "reviewed \(whose) and requested changes"
+            case "APPROVED": "approved \(whose)"
+            default: "commented on \(whose)"
+            }
+            return fact(pullRequest, did, at: last.submittedAt)
         }
         return facts
     }
 
-    private static func done(_ jira: SummarySources.JiraWork) -> [SummaryFact] {
+    private static func done(_ jira: SummarySources.JiraWork, since: Date) -> [SummaryFact] {
         jira.moved.compactMap { issue in
             let moves = (issue.changelog?.histories ?? [])
                 .filter { $0.author?.accountId == jira.accountID }
                 .flatMap { history in history.items.filter { $0.field == "status" }.map { (at: date(history.created), item: $0) } }
+                .filter { ($0.at ?? .distantPast) >= since }
                 .sorted { ($0.at ?? .distantPast) < ($1.at ?? .distantPast) }
             guard let first = moves.first, let last = moves.last, let from = first.item.fromString, let to = last.item.toString, from != to else { return nil }
             return SummaryFact(id: issue.key, title: issue.fields.summary ?? issue.key, status: "moved ticket from \(from) to \(to)", at: last.at, url: jira.site.appending(path: "browse/\(issue.key)"))
@@ -220,7 +231,8 @@ extension SummaryFacts {
                 ready.append(Self.fact(pullRequest, "my pull request is approved and ready to merge", at: nil))
             } else {
                 let opened = Self.date(pullRequest.createdAt).map { ", opened \(day.name($0))" } ?? ""
-                inProgress.append(Self.fact(pullRequest, "my pull request is open, " + (isApproved ? "approved but not mergeable yet" : "waiting for review")
+                let standing = !isApproved ? "waiting for review" : pullRequest.isBeingWorkedOut ? "approved" : "approved but not mergeable yet"
+                inProgress.append(Self.fact(pullRequest, "my pull request is open, " + standing
                     + (rollup?.state == "PENDING" ? ", checks running" : "") + opened, at: nil))
             }
         }

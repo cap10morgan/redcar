@@ -66,12 +66,31 @@ struct GitHubClient: Sendable {
         if mentions("rate limit") { return CheckFailure("GitHub’s hourly limit is used up. Redcar will try again soon.", retryAfter: 900) }
         if mentions("SAML", "SSO") { return CheckFailure("Your GitHub login needs your organization’s approval. Run “gh auth refresh” in Terminal and allow it.") }
         if mentions("HTTP 5") { return CheckFailure("GitHub is having trouble. Redcar will keep trying.") }
-        return CheckFailure("Couldn’t reach GitHub. Redcar will keep trying.")
+        return CheckFailure("Couldn’t reach GitHub. Redcar will keep trying.", isOffline: true)
     }
 }
 
 /// Runs every GitHub trigger's search in one request.
 extension GitHubClient: ItemSource {
+    private struct Answer: Decodable {
+        struct Viewer: Decodable { var url: URL }
+        /// The person whose login this is, by an address that also names the host.
+        var viewer: Viewer?
+        var pages: [String: Page?]
+
+        init(from decoder: any Decoder) throws {
+            struct Name: CodingKey {
+                var stringValue: String
+                var intValue: Int? { nil }
+                init(stringValue: String) { self.stringValue = stringValue }
+                init?(intValue: Int) { nil }
+            }
+            let values = try decoder.container(keyedBy: Name.self)
+            viewer = try? values.decode(Viewer.self, forKey: Name(stringValue: "viewer"))
+            pages = try values.allKeys.filter { $0.stringValue != "viewer" }.reduce(into: [:]) { $0[$1.stringValue] = .some(try values.decodeIfPresent(Page.self, forKey: $1)) }
+        }
+    }
+
     private struct Page: Decodable {
         struct Info: Decodable { var hasNextPage: Bool; var endCursor: String? }
         struct Node: Decodable {
@@ -98,14 +117,15 @@ extension GitHubClient: ItemSource {
         var changed = false
         var items: [FoundItem] = []
         var ids: Set<String> = []
+        var account = ""
     }
 
     /// As many searches as one request may hold.
     private static var batchSize: Int { 10 }
 
-    func matches(_ queries: [String]) async -> [String: Result<[FoundItem], CheckFailure>] {
+    func matches(_ queries: [String]) async -> [String: Result<FoundList, CheckFailure>] {
         let queries = Array(Set(queries)).sorted()
-        var results: [String: Result<[FoundItem], CheckFailure>] = [:]
+        var results: [String: Result<FoundList, CheckFailure>] = [:]
         for start in stride(from: 0, to: queries.count, by: Self.batchSize) {
             let batch = Array(queries[start..<min(start + Self.batchSize, queries.count)])
             var readings = await read(batch, into: &results)
@@ -123,32 +143,32 @@ extension GitHubClient: ItemSource {
                     }
                 }
             }
-            for reading in readings where results[reading.query] == nil { results[reading.query] = .success(reading.items) }
+            for reading in readings where results[reading.query] == nil { results[reading.query] = .success(FoundList(items: reading.items, account: reading.account)) }
         }
         return results
     }
 
     /// Reads every page. Searches that fail go straight into `results`.
-    private func read(_ queries: [String], into results: inout [String: Result<[FoundItem], CheckFailure>]) async -> [Reading] {
+    private func read(_ queries: [String], into results: inout [String: Result<FoundList, CheckFailure>]) async -> [Reading] {
         var pending = queries.map { Reading(query: $0) }
         var done: [Reading] = []
         while !pending.isEmpty {
             var declarations: [String] = [], searches: [String] = [], variables: [String: Any] = [:]
             for (i, reading) in pending.enumerated() {
                 declarations.append("$q\(i): String!, $c\(i): String")
-                searches.append("q\(i): search(query: $q\(i), type: ISSUE, first: 100, after: $c\(i)) { ...page }")
+                searches.append("q\(i): search(query: $q\(i), type: \(Self.searchType(reading.query)), first: 100, after: $c\(i)) { ...page }")
                 variables["q\(i)"] = Self.searchText(reading.query)
                 variables["c\(i)"] = reading.cursor ?? NSNull()
             }
             let query = """
-            query(\(declarations.joined(separator: ", "))) { \(searches.joined(separator: " ")) }
+            query(\(declarations.joined(separator: ", "))) { viewer { url } \(searches.joined(separator: " ")) }
             fragment page on SearchResultItemConnection { issueCount pageInfo { hasNextPage endCursor } nodes { __typename
               ... on Issue { id number title url author { login } repository { nameWithOwner } }
               ... on PullRequest { id number title url author { login } repository { nameWithOwner } } } }
             """
-            let response: Response<[String: Page?]>
+            let response: Response<Answer>
             do {
-                response = try await graphQL([String: Page?].self, query, variables: variables)
+                response = try await graphQL(Answer.self, query, variables: variables)
             } catch {
                 for reading in pending { results[reading.query] = .failure(CheckFailure(error)) }
                 return done
@@ -163,9 +183,10 @@ extension GitHubClient: ItemSource {
             for (i, var reading) in pending.enumerated() {
                 if let error = errors.first(where: { $0.field == "q\(i)" }) {
                     results[reading.query] = .failure(Self.searchFailure(error))
-                } else if let page = response.data?["q\(i)"] ?? nil {
+                } else if let page = response.data?.pages["q\(i)"] ?? nil {
                     reading.changed = reading.changed || (reading.total != nil && reading.total != page.issueCount)
                     reading.total = page.issueCount
+                    reading.account = response.data?.viewer?.url.absoluteString ?? ""
                     if page.issueCount > CheckFailure.mostItems { results[reading.query] = .failure(.tooMany); continue }
                     for item in page.nodes.compactMap({ $0.flatMap(Self.item) }) where reading.ids.insert(item.id).inserted { reading.items.append(item) }
                     if page.pageInfo.hasNextPage, let cursor = page.pageInfo.endCursor, cursor != reading.cursor {
@@ -210,6 +231,13 @@ extension GitHubClient: ItemSource {
     /// Newest first whatever the user asked for, so that pages don't shuffle while being read.
     static func searchText(_ query: String) -> String {
         query.replacing(/(^|\s)sort:\S+/.ignoresCase(), with: "").trimmingCharacters(in: .whitespacesAndNewlines) + " sort:created-desc"
+    }
+
+    /// GitHub's older search finds nothing, without an error, for OR, AND and parentheses. The newer one
+    /// understands them, but takes "repo:a repo:b" to mean both at once, so it isn't for everything.
+    static func searchType(_ query: String) -> String {
+        let bare = query.replacing(/"[^"]*"/, with: "x")
+        return bare.contains(/[()]|(^|\s)(OR|AND)(\s|$)/) ? "ISSUE_ADVANCED" : "ISSUE"
     }
 
     private static func searchFailure(_ error: GraphQLError) -> CheckFailure {

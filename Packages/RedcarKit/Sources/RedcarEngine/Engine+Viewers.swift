@@ -15,6 +15,13 @@ final class EngineClient: HostClient {
     let deviceName: String?
     /// Conversations this viewer has on screen.
     var openTranscripts: Set<Agent.ID> = []
+    /// What this viewer was last shown about each agent's branch: all that a push or commit from here may do.
+    var shownPlans: [Agent.ID: ShipPlan] = [:]
+
+    func shownPlan(_ id: Agent.ID) throws -> ShipPlan {
+        guard let plan = shownPlans[id] else { throw HostError("Look at what would be sent first. Close this and open it again.") }
+        return plan
+    }
 
     init(engine: Engine, deviceName: String?) {
         self.engine = engine

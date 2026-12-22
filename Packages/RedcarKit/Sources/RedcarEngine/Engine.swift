@@ -47,6 +47,7 @@ public final class Engine {
     var serviceCheck: Task<Void, Never>?
     /// Starters to turn on once Claude Code is known to work.
     var heldStarters: Set<Trigger.ID> = []
+    var trust = Trust()
     private var refreshing: Set<Agent.ID> = []
     /// Being taken away; nothing more may be asked of them.
     var removing: Set<Agent.ID> = []
@@ -145,6 +146,7 @@ public final class Engine {
             state.host.id = file.id
             heldStarters = file.heldStarters
         }
+        trust = storage.load(Trust.self, "trust.json") ?? Trust()
         state.settings = storage.load(HostSettings.self, "settings.json") ?? HostSettings()
         state.projects = storage.load([Project].self, "projects.json") ?? []
         state.recent = Array((storage.load([Activity].self, "recent.json") ?? []).prefix(HostState.recentLimit))
@@ -199,8 +201,13 @@ public final class Engine {
     }
 
     @discardableResult
-    func record(_ kind: Activity.Kind, _ text: String, agent: Agent.ID? = nil, trigger: Trigger.ID? = nil) -> Activity {
-        let activity = Activity(date: now(), kind: kind, text: text, agentID: agent, triggerID: trigger)
+    func record(_ kind: Activity.Kind, _ text: String, agent: Agent.ID?, trigger: Trigger.ID?) -> Activity {
+        record(kind, text, agent: agent, trigger: trigger, url: nil)
+    }
+
+    @discardableResult
+    func record(_ kind: Activity.Kind, _ text: String, agent: Agent.ID? = nil, trigger: Trigger.ID? = nil, url: URL? = nil) -> Activity {
+        let activity = Activity(date: now(), kind: kind, text: text, agentID: agent, triggerID: trigger, url: url?.scheme == "https" ? url : nil)
         publish(.activity(activity))
         if saveRecent == nil, !isShuttingDown {
             saveRecent = Task { [weak self] in

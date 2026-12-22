@@ -88,7 +88,7 @@ import Testing
         let box = try GitSandbox()
         let clock = ContinuousClock.now
         let text = await message {
-            _ = try await CommandGroup.run(["/bin/bash", "-c", "echo $$ > pid; echo started; sleep 61 & sleep 62"], in: box.root, timeout: .milliseconds(500), name: "The script")
+            _ = try await LoggedCommand.run(["/bin/bash", "-c", "echo $$ > pid; echo started; sleep 61 & sleep 62"], in: box.root, timeout: .milliseconds(500), name: "The script")
         }
         #expect(text == "The script took too long and was stopped.\n\nstarted")
         #expect(ContinuousClock.now - clock < .seconds(20))
@@ -99,7 +99,7 @@ import Testing
     @Test func aBackgroundHelperDoesNotHoldUpACommand() async throws {
         let box = try GitSandbox()
         let clock = ContinuousClock.now
-        let result = try await CommandGroup.run(["/bin/bash", "-c", "sleep 15 & cat; exit 3"], in: box.root, input: Data("in".utf8), timeout: .seconds(20), name: "The script")
+        let result = try await LoggedCommand.run(["/bin/bash", "-c", "sleep 15 & cat; exit 3"], in: box.root, input: Data("in".utf8), timeout: .seconds(20), name: "The script")
         #expect(result.status == 3 && result.output == "in")
         #expect(ContinuousClock.now - clock < .seconds(12))
     }

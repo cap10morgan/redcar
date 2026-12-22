@@ -34,7 +34,7 @@ public enum StarterTriggers {
             review,
             Trigger(
                 name: "After a review, post the top findings",
-                when: .agent(.init(moment: .asks, about: "The agent has finished reviewing a pull request and asks what to do next.", fromTrigger: review.id)),
+                when: .agent(.init(moment: .asks, about: "what to do next after reviewing a pull request", fromTrigger: review.id)),
                 then: .reply(text: "Post your 6 most important findings on the pull request as concise questions, each on the line it is about. Leave out anything minor.")
             ),
             Trigger(

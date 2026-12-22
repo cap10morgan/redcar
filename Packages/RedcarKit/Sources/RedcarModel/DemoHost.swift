@@ -92,7 +92,7 @@ public actor DemoHost: HostClient {
             let agent = try agent(id)
             var from: Trigger.ID?
             if case .trigger(let trigger, _, _, _) = agent.reason { from = trigger }
-            return .draft(TriggerDraft(trigger: Trigger(name: "After a review, post the top findings", isOn: true, when: .agent(.init(moment: .asks, about: "What to do next after finishing a pull request review", example: agent.request?.summary, fromTrigger: from)), then: .reply(text: answer))))
+            return .draft(TriggerDraft(trigger: Trigger(name: "After a review, post the top findings", isOn: true, when: .agent(.init(moment: .asks, about: "what to do next after reviewing a pull request", example: agent.request?.summary, fromTrigger: from)), then: .reply(text: answer))))
         case .previewTrigger(let trigger):
             if case .schedule = trigger.when { return .preview(TriggerPreview(nextRun: .now.addingTimeInterval(50_000))) }
             return .preview(TriggerPreview(matches: [
@@ -190,7 +190,7 @@ extension DemoHost {
             triggers: [
                 TriggerStatus(trigger: Trigger(id: ticketTrigger, name: ticket, isOn: true, when: .jira(query: "assignee = currentUser() AND status = \"In Progress\""), then: .startAgent(AgentPlan(prompt: "Implement {{key}}: {{title}}\n{{url}}\n\n{{details}}", projectPath: shop))), lastChecked: ago(0.5), nextCheck: now.addingTimeInterval(30), lastFired: ago(6), matchCount: 2),
                 TriggerStatus(trigger: Trigger(id: reviewTrigger, name: review, isOn: true, when: .github(query: "is:pr is:open review-requested:@me"), then: .startAgent(AgentPlan(prompt: "Review {{url}}. Don't post anything. Ask me what to do with the findings.", projectPath: shop, permissionMode: .plan, usesWorktree: false))), lastChecked: ago(0.7), nextCheck: now.addingTimeInterval(20), lastFired: ago(18), matchCount: 1),
-                TriggerStatus(trigger: Trigger(id: answerTrigger, name: "Allow running the test suite again", isOn: true, when: .agent(.init(moment: .asks, about: "Whether to run the tests again after a fix", fromTrigger: ticketTrigger)), then: .reply(text: "Yes, always run the tests after a fix.")), lastFired: ago(25)),
+                TriggerStatus(trigger: Trigger(id: answerTrigger, name: "Allow running the test suite again", isOn: true, when: .agent(.init(moment: .asks, about: "whether to run the tests again after a fix", fromTrigger: ticketTrigger)), then: .reply(text: "Yes, always run the tests after a fix.")), lastFired: ago(25)),
                 TriggerStatus(trigger: Trigger(id: checksTrigger, name: "Tell me when my checks fail", isOn: false, when: .github(query: "is:pr is:open author:@me status:failure"), then: .notify(text: "Checks failed on {{title}}"))),
                 TriggerStatus(trigger: Trigger(id: summaryTrigger, name: "Morning summary", isOn: true, when: .schedule(.init(hour: 8, minute: 30)), then: .morningSummary), nextCheck: now.addingTimeInterval(50_000), lastFired: ago(200)),
             ],

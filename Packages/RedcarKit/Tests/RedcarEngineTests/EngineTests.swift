@@ -157,12 +157,26 @@ import Testing
             let id = try await host.start("ask Which color?")
             try await host.wait(id, .finished)
             #expect(host.agent(id).outcome == "You chose Blue")
-            #expect(host.watcher.asked.first?.text == "Which color?")
+            // Whoever judges it must see what there is to choose from.
+            #expect(host.watcher.asked.first?.text == "Which color?\n- Red: warm\n- Blue: cool")
             let answer = try await host.transcript(id).compactMap { if case .user(let text, let by?, _) = $0.kind { "\(by): \(text)" } else { nil } }
             #expect(answer == ["Always blue: Blue"])
             let entry = try #require(host.engine.state.recent.first { $0.kind == .answeredAutomatically })
             #expect(entry.triggerID == trigger.id && entry.agentID == id)
             #expect(host.engine.state.triggers.first?.lastFired != nil)
+        }
+    }
+
+    @Test func aStandingAnswerIsMatchedWithAllThatWasSaid() async throws {
+        try await withHost(TestHost()) { host in
+            host.watcher.answers = false
+            try await host.add(Trigger(name: "Run it", isOn: true, when: asking(example: "Should I run this?"), then: .reply(text: "Yes")))
+            let message = "This removes everything.\n\nShould I run this?\n\n```\ndropdb production\n```"
+            let id = try await host.start("say \(message)")
+            try await host.wait(id, .waiting)
+            try await host.wait("the check") { !host.watcher.asked.isEmpty }
+            #expect(host.watcher.asked.first?.text == message)
+            #expect(host.agent(id).request?.kind == .message("Should I run this?\n\n```\ndropdb production\n```"))
         }
     }
 
@@ -260,7 +274,8 @@ import Testing
             try await host.wait(id, .waiting)
             for _ in 0..<2 {
                 guard case .draft(let draft) = try await host.client.perform(.draftStandingAnswer(id, answer: "Blue")) else { Issue.record("No draft"); return }
-                #expect(draft.trigger.when == asking("about Which color?", example: "Which color?"))
+                let question = "Which color?\n- Red: warm\n- Blue: cool"
+                #expect(draft.trigger.when == asking("about \(question)", example: question))
                 if host.agent(id).state == .waiting { try await host.reply(id, .text("Blue")); try await host.wait(id, .finished) }
             }
             let permission = try await host.start("permit ls")
@@ -321,6 +336,70 @@ import Testing
             _ = try await host.client.perform(.refreshServices)
             #expect(host.engine.state.triggers.map(\.trigger.isOn) == [true, false])
             #expect(host.watcher.watched.filter(\.isOn).map(\.id) == [summary.id])
+        }
+    }
+
+    @Test func signingInTriesTriggersAgainAtOnce() async throws {
+        try await withHost(TestHost()) { host in
+            _ = try await host.client.perform(.refreshServices)
+            var calls = host.watcher.watchCalls
+            _ = try await host.client.perform(.refreshServices)
+            #expect(host.watcher.watchCalls == calls)
+            _ = try await host.client.perform(.signInToJira(site: "acme", email: "me@example.com", token: "x"))
+            #expect(host.watcher.watchCalls > calls)
+            // As after “gh auth login” and Check Again.
+            host.services.claudeWorks.withLock { $0 = false }
+            _ = try await host.client.perform(.refreshServices)
+            calls = host.watcher.watchCalls
+            host.services.claudeWorks.withLock { $0 = true }
+            _ = try await host.client.perform(.refreshServices)
+            #expect(host.watcher.watchCalls > calls)
+        }
+    }
+
+    // MARK: Which project
+
+    private func pull(_ repo: String) -> TriggerEvent {
+        TriggerEvent(id: repo, title: "Add export", url: URL(string: "https://github.com/\(repo)/pull/212"), fields: ["repo": repo, "number": "212", "key": "x#212"], summary: "Pull request x#212 from sam")
+    }
+
+    @Test func aPullRequestIsReviewedInItsOwnProject() async throws {
+        try await withHost(TestHost()) { host in
+            let website = host.root.appending(path: "website").path
+            try FileManager.default.createDirectory(atPath: website, withIntermediateDirectories: true)
+            _ = try await host.client.perform(.addProject(path: host.project))
+            _ = try await host.client.perform(.addProject(path: website))
+            host.git.set { $0.repositories = [host.project: ["sam/shop", "acme/website"], website: ["Acme/Website"]] }
+            let trigger = try await host.add(Trigger(name: "Review", isOn: true, when: .github(query: "x"), then: .startAgent(AgentPlan(prompt: "say Reviewed", projectPath: "", usesWorktree: false))))
+            host.watcher.onFire?(trigger, pull("acme/website"))
+            try await host.wait("the agent") { host.engine.state.agents.first?.state == .finished }
+            #expect(host.engine.state.agents.first?.projectPath == website)
+            #expect(host.engine.state.recent.first { $0.kind == .fired }?.url?.absoluteString == "https://github.com/acme/website/pull/212")
+        }
+    }
+
+    @Test func withoutAProjectForItAnAgentWaits() async throws {
+        try await withHost(TestHost()) { host in
+            _ = try await host.client.perform(.addProject(path: host.project))
+            host.git.set { $0.repositories = [host.project: ["sam/shop"]] }
+            let trigger = try await host.add(Trigger(name: "Review", isOn: true, when: .github(query: "x"), then: .startAgent(AgentPlan(prompt: "say Reviewed", projectPath: ""))))
+            host.watcher.shown = TriggerPreview(matches: ["sam/shop", "acme/tools"].map { .init(id: $0, title: $0, url: URL(string: "https://github.com/\($0)/pull/1")) })
+            guard case .preview(let preview) = try await host.client.perform(.previewTrigger(trigger)) else { Issue.record("No preview"); return }
+            #expect(preview.matches.map(\.note) == [nil, "acme/tools isn’t one of your projects"])
+            host.watcher.onFire?(trigger, pull("acme/tools"))
+            try await host.wait("the agent") { !host.engine.state.agents.isEmpty }
+            let id = host.engine.state.agents[0].id
+            #expect(host.agent(id).state == .waiting && host.agent(id).activity == "Add acme/tools as a project first")
+            await #expect(throws: HostError.self) { try await host.reply(id, .allow) }
+            #expect(host.agent(id).state == .waiting && host.launches.isEmpty)
+
+            let tools = host.root.appending(path: "tools").path
+            try FileManager.default.createDirectory(atPath: tools, withIntermediateDirectories: true)
+            host.git.set { $0.repositories[tools] = ["acme/tools"] }
+            _ = try await host.client.perform(.addProject(path: tools))
+            try await host.reply(id, .allow)
+            try await host.wait(id, .finished)
+            #expect(host.agent(id).projectPath == tools && host.agent(id).workingPath.hasPrefix(tools))
         }
     }
 
@@ -473,14 +552,31 @@ import Testing
 
             host.git.set { $0.removalProblem = nil }
             let folder = host.agent(id).workingPath
+            host.git.set { $0.kept = "Redcar kept its branch." }
             _ = try await host.client.perform(.remove(id, deletingWorktree: true))
             #expect(host.engine.state.agents.isEmpty)
+            #expect(host.engine.state.recent.first?.text == "Redcar kept its branch.")
             #expect(host.git.behaviour.removed == [folder])
             host.engine.disk.flush()
             #expect(!FileManager.default.fileExists(atPath: host.root.appending(path: "store/agents/\(id.uuidString)").path))
 
             let busy = try await host.start("slow")
             await #expect(throws: HostError.self) { _ = try await host.client.perform(.remove(busy, deletingWorktree: false)) }
+        }
+    }
+
+    @Test func whatIsSentIsWhatThisViewerWasShown() async throws {
+        try await withHost(TestHost()) { host in
+            let id = try await host.start("say Hello", worktree: true)
+            try await host.wait(id, .finished)
+            let commands: [HostCommand] = [.commit(id, message: "x"), .push(id), .openPullRequest(id, title: "x", body: "", draft: true)]
+            for command in commands { await #expect(throws: HostError.self) { _ = try await host.client.perform(command) } }
+            // What was shown on another device doesn't count here.
+            _ = try await host.engine.client(deviceName: "Phone").perform(.loadShipPlan(id))
+            await #expect(throws: HostError.self) { _ = try await host.client.perform(.push(id)) }
+            guard case .shipPlan(let plan) = try await host.client.perform(.loadShipPlan(id)) else { Issue.record("No plan"); return }
+            for command in commands { _ = try await host.client.perform(command) }
+            #expect(host.git.behaviour.shipped == [plan, plan, plan])
         }
     }
 

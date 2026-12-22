@@ -108,6 +108,14 @@ import Testing
 
     // MARK: Standing answers
 
+    @Test(arguments: [
+        ("The agent asks whether to run the tests.", "whether to run the tests"), ("When an agent asks which size", "which size"),
+        ("Whether a discount is a percentage", "whether a discount is a percentage"), ("what to do\nnext", "what to do next"), ("API keys", "API keys"),
+    ])
+    func descriptionsCompleteTheSentence(about: String, phrase: String) {
+        #expect(WrittenTrigger.phrase(about) == phrase)
+    }
+
     private func agent(_ source: Trigger.ID) -> Agent {
         Agent(title: "Review", reason: .trigger(id: source, name: "R", event: "", url: nil), state: .waiting, activity: "", projectPath: "/p")
     }
@@ -117,7 +125,7 @@ import Testing
         let claude = StubClaude(.success(#"{"name":"After a review, post it","about":"The agent asks what next."}"#))
         let draft = try await TriggerWriter(claude: claude).draftStandingAnswer(to: "What next?", agent: agent(source), answer: "Post it")
         #expect(draft.trigger.isOn)
-        #expect(draft.trigger.when == .agent(.init(moment: .asks, about: "The agent asks what next.", example: "What next?", fromTrigger: source)))
+        #expect(draft.trigger.when == .agent(.init(moment: .asks, about: "what next", example: "What next?", fromTrigger: source)))
         #expect(draft.trigger.then == .reply(text: "Post it"))
     }
 

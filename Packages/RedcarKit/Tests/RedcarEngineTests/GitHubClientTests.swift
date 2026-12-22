@@ -38,7 +38,7 @@ private final class FakeGitHub: Sendable {
                 let more = search.after + 100 < all.count
                 return #""\#(name)":{"issueCount":\#(all.count),"pageInfo":{"hasNextPage":\#(more),"endCursor":"\#(search.after + 100)"},"nodes":[\#(nodes.joined(separator: ","))]}"#
             }
-            return .printed(#"{"data":{\#(pages.joined(separator: ","))}}"#)
+            return .printed(#"{"data":{"viewer":{"url":"https://github.com/me"},\#(pages.joined(separator: ","))}}"#)
         }
     }
 }
@@ -47,12 +47,25 @@ private final class FakeGitHub: Sendable {
     @Test func readsSeveralSearchesAtOnce() async throws {
         let github = FakeGitHub(["a": [3, 2], "b": []])
         let results = await github.client.matches(["a", "b"])
-        let items = try #require(try results["a"]?.get())
+        let items = try #require(try results["a"]?.get().items)
         #expect(items.map(\.id) == ["https://github.com/acme/web/pull/3", "https://github.com/acme/web/pull/2"])
         #expect(items[0].fields == ["key": "web#3", "repo": "acme/web", "number": "3", "author": "sam"])
         #expect(items[0].summary == "Pull request web#3 from sam")
-        #expect(try results["b"]?.get() == [])
+        #expect(try results["b"]?.get().items == [])
         #expect(github.requests.count == 1)
+    }
+
+    @Test func remembersByWhatNeverChangesAndWhoseListItIs() async throws {
+        let list = try #require(try await FakeGitHub(["a": [3]]).client.matches(["a"])["a"]?.get())
+        #expect(list.account == "https://github.com/me" && list.items.map(\.lastingID) == ["N3"])
+    }
+
+    @Test(arguments: [
+        ("is:pr is:open (repo:a/x OR repo:b/y)", "ISSUE_ADVANCED"), ("is:pr AND author:@me", "ISSUE_ADVANCED"), ("OR", "ISSUE_ADVANCED"),
+        ("repo:a/x repo:b/y is:pr", "ISSUE"), ("is:pr \"this OR (that)\"", "ISSUE"), ("is:issue ORDER", "ISSUE"),
+    ])
+    func usesTheSearchThatUnderstandsIt(query: String, type: String) {
+        #expect(GitHubClient.searchType(query) == type)
     }
 
     @Test func splitsManySearchesIntoBatches() async throws {
@@ -64,7 +77,7 @@ private final class FakeGitHub: Sendable {
     @Test func readsLongListsToTheEnd() async throws {
         let github = FakeGitHub(["long": Array((1...250).reversed()), "short": [1]])
         let results = await github.client.matches(["long", "short"])
-        #expect(try results["long"]?.get().count == 250)
+        #expect(try results["long"]?.get().items.count == 250)
         #expect(github.requests.map(\.searches.count) == [2, 1, 1])
     }
 
@@ -75,7 +88,7 @@ private final class FakeGitHub: Sendable {
     @Test func oneBadSearchDoesNotSpoilTheOthers() async throws {
         let github = FakeGitHub(["a": [1]])
         let results = await github.client.matches(["a", "bad"])
-        #expect(try results["a"]?.get().count == 1)
+        #expect(try results["a"]?.get().items.count == 1)
         #expect(results["bad"] == .failure(CheckFailure("GitHub didn’t understand this search: Unknown issue status.")))
     }
 
@@ -84,7 +97,7 @@ private final class FakeGitHub: Sendable {
         let github = FakeGitHub(["long": Array((1...250).reversed())]) { request, lists in
             if request == 2 { lists["long"]?.removeFirst() }
         }
-        let items = try #require(try await github.client.matches(["long"])["long"]?.get())
+        let items = try #require(try await github.client.matches(["long"])["long"]?.get().items)
         #expect(Set(items.compactMap { Int($0.fields["number"] ?? "") }) == Set(1...249))
     }
 

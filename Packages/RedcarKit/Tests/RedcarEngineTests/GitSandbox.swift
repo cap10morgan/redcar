@@ -105,6 +105,16 @@ final class GitSandbox: Sendable {
     }
 }
 
+/// Shipping by someone who has just looked at how things are.
+extension GitWorker {
+    private func shown(_ path: String) async throws -> ShipPlan { try await facts(of: checkout(path)) }
+    func commit(at path: String, message: String) async throws { try await commit(at: path, message: message, asShown: shown(path)) }
+    func push(at path: String) async throws { try await push(at: path, asShown: shown(path)) }
+    func openPullRequest(at path: String, title: String, body: String, draft: Bool) async throws -> Agent.PullRequest {
+        try await openPullRequest(at: path, title: title, body: body, draft: draft, asShown: shown(path))
+    }
+}
+
 /// The message a person would see, or nil if nothing was thrown.
 func message(_ work: () async throws -> Void) async -> String? {
     do {

@@ -32,10 +32,10 @@ public struct SummaryWriter: SummaryWriting {
         return earlier.first { workdays.contains(calendar.component(.weekday, from: $0)) } ?? earlier.first ?? today
     }
 
-    public func write(since: Date, agents: [Agent], recent: [Activity]) async throws -> MorningSummary {
+    public func write(since: Date, agents: [Agent], recent: [Activity], waitsForNetwork: Bool) async throws -> MorningSummary {
         let date = now()
         let earliest = calendar.date(byAdding: .day, value: -SummaryFacts.lookbackDays, to: calendar.startOfDay(for: date)) ?? since
-        let sources = await collector.collect(from: min(since, earliest), reviewSearch: await reviewSearch() ?? "review-requested:@me")
+        let sources = await collector.collect(from: min(since, earliest), reviewSearch: await reviewSearch() ?? "review-requested:@me", waitsForNetwork: waitsForNetwork)
         try Task.checkCancellation()
         let facts = SummaryFacts(sources, agents: agents, recent: recent, since: since, now: date, calendar: calendar)
         return try await write(facts)

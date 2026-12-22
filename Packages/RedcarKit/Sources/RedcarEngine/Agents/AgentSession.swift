@@ -36,8 +36,12 @@ protocol AgentSessionOwner: AnyObject {
     func record(_ kind: Activity.Kind, _ text: String, agent: Agent.ID?, trigger: Trigger.ID?) -> Activity
     /// Makes the agent's own worktree, or returns nil if the project can't have one.
     func makeWorktree(for agent: Agent, slug: String) async throws -> Worktree?
-    /// It asked something a standing answer may cover. Never called for permissions, plans or starts.
-    func agentAsked(_ session: AgentSession, requestID: String, text: String)
+    /// What to ask a person before Claude Code may start in the agent's folder, if anything.
+    func folderQuestion(for agent: Agent, environment: [String: String]) async -> (request: Agent.Request, folder: FolderRequest)?
+    func allow(_ folder: FolderRequest, in project: String)
+    /// It asks something a standing answer may cover. Never called for permissions, plans or starts.
+    /// Returns whether one is being looked for; `answerWasSought` then tells the session when that is over.
+    func agentAsked(_ session: AgentSession, requestID: String, text: String) -> Bool
     func agentEnded(_ session: AgentSession, _ moment: Trigger.AgentCondition.Moment, text: String)
     /// It stopped working for whatever reason, so another may have its place.
     func agentPaused(_ session: AgentSession)
@@ -93,6 +97,7 @@ final class AgentSession {
     private var blockCounts: [String: Int] = [:]
     private var lastText = ""
     private var backgroundTasks: [ClaudeMessage.BackgroundTask] = []
+    private var checkBacks = CheckBacks()
     private var limit: ClaudeMessage.Limit?
     private var contextTokens: Double?
     private var contextModel: String?
@@ -139,7 +144,7 @@ final class AgentSession {
     /// question can be answered, only by a different road (see `answerAfterRestart`).
     private func recover() {
         syncQueuedMessages()
-        update(touching: false) { $0.request?.isBeingChecked = false }
+        if let request = agent.request { answerWasSought(requestID: request.id) }
         guard agent.state == .working else { return }
         update {
             $0.state = .stopped
@@ -190,13 +195,25 @@ final class AgentSession {
     }
 
     func retitle(_ title: String) { update(touching: false) { $0.title = title } }
+    /// The project for `work.start?.repository`, now that there is one.
+    func setProject(_ path: String) {
+        work.start?.repository = nil
+        update(touching: false) { $0.projectPath = path; $0.workingPath = path }
+        save()
+    }
     func markRead() { update(touching: false) { $0.isUnread = false } }
     func setChanges(_ changes: Agent.ChangeCount?) { update(touching: false) { $0.changes = changes } }
     func setPullRequest(_ pull: Agent.PullRequest?) { update(touching: false) { $0.pullRequest = pull } }
 
-    func setBeingChecked(_ isChecked: Bool, requestID: String) {
-        guard agent.request?.id == requestID else { return }
-        update(touching: false) { $0.request?.isBeingChecked = isChecked }
+    /// No standing answer came of it, so the question is the person's.
+    func answerWasSought(requestID: String) {
+        guard let request = agent.request, request.id == requestID, request.isBeingChecked else { return }
+        update(touching: false) { $0.request?.isBeingChecked = false }
+        recordAsked()
+    }
+
+    private func recordAsked() {
+        owner?.record(.asked, "\(agent.title) is waiting for you", agent: agent.id, trigger: nil)
     }
 
     func countAutomaticAnswer() { work.automaticAnswers += 1; save() }
@@ -211,6 +228,7 @@ final class AgentSession {
             $0.state = .queued
             $0.request = nil
             $0.activity = "Waiting for another agent to finish"
+            $0.limitedUntil = nil
         }
     }
 
@@ -251,7 +269,14 @@ final class AgentSession {
                 throw HostError("Couldn’t find Claude Code. Install it, or set where it is in Settings, then press Resume.")
             }
             let environment = await launcher.environment()
+            let question = await owner?.folderQuestion(for: agent, environment: environment)
             guard !Task.isCancelled else { return }
+            if let question {
+                launching = nil
+                isTurnOpen = false
+                work.folderRequest = question.folder
+                return ask(question.request)
+            }
             try start(executable: executable, environment: environment)
             launching = nil
             flushOutbox()
@@ -288,10 +313,14 @@ final class AgentSession {
         an interactive program, and never ask them to look at a terminal. End each turn with a short summary of what you did.
         """
 
+    /// Claude Code takes on changed settings in the middle of a session, hooks included. Checking out a pull
+    /// request would be enough to run its commands. Turned down here, they are asked about at the next start.
+    static let settings = #"{"hooks":{"ConfigChange":[{"matcher":"project_settings|local_settings","hooks":[{"type":"command","command":"exit 2"}]}]}}"#
+
     private func start(executable: String, environment: [String: String]) throws {
         var arguments = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                          "--permission-prompt-tool", "stdio", "--include-partial-messages",
-                         "--append-system-prompt", Self.instructions,
+                         "--append-system-prompt", Self.instructions, "--settings", Self.settings,
                          "--permission-mode", agent.permissionMode.rawValue]
         if let model = agent.model { arguments += ["--model", model] }
         if let effort = agent.effort { arguments += ["--effort", effort.rawValue] }
@@ -338,6 +367,7 @@ final class AgentSession {
         reports = [:]
         blockCounts = [:]
         backgroundTasks = []
+        checkBacks = CheckBacks()
         limit = nil
         reportedTotalCost = 0
         endsAfterTurn = false
@@ -364,10 +394,12 @@ final class AgentSession {
         if showsNow {
             transcript.add(.user(text: text, answeredBy: actor.triggerName, imageCount: images.count), at: now())
         }
+        // Whatever is said to it now is the answer.
+        work.openQuestion = nil
         syncQueuedMessages()
         save()
         if agent.state == .queued { return }
-        if !isBusy { setWorking(process == nil ? "Starting Claude Code" : "Thinking") }
+        if !isBusy || agent.state == .waiting { setWorking(process == nil ? "Starting Claude Code" : "Thinking") }
         wake()
     }
 
@@ -455,8 +487,16 @@ final class AgentSession {
             return send(text, images: images, from: actor)
         }
         guard let request = agent.request, request.id == requestID else { throw gone }
-        if case .trigger = actor, request.askedText == nil { throw HostError("Only a person can answer this.") }
+        if case .trigger = actor, request.asked() == nil { throw HostError("Only a person can answer this.") }
         let answer = try CheckedAnswer(reply, to: request)
+        if let folder = work.folderRequest, folder.id == requestID {
+            work.folderRequest = nil
+            guard case .yes = answer else { return showStopped(by: actor, "Not started: \(actor.nameAtEnd) said no to the folder’s own settings") }
+            owner?.allow(folder, in: agent.projectPath)
+            // It looks again first, in case something has changed since.
+            setWorking("Starting Claude Code")
+            return wake()
+        }
         let isLivePrompt = process != nil && prompts.contains { $0.id == requestID }
         if case .plan = request.kind, case .yes = answer, !isLivePrompt {
             // The plan's own approval would have left plan mode.
@@ -534,7 +574,9 @@ final class AgentSession {
     /// Shows the oldest thing Claude Code is waiting for, or goes back to work.
     private func showNextRequest(otherwise activity: String) {
         guard let prompt = prompts.first else {
-            if agent.request != nil || agent.state != .working { setWorking(activity) }
+            if let question = work.openQuestion {
+                if agent.request?.id != question.id { showAgain(question) }
+            } else if agent.request != nil || agent.state != .working { setWorking(activity) }
             return settleIfDone()
         }
         guard agent.request?.id != prompt.id else { return }
@@ -559,16 +601,36 @@ final class AgentSession {
     }
 
     private func ask(_ request: Agent.Request) {
+        var request = request
+        if let text = request.asked(in: agent.outcome) {
+            work.lastQuestion = text
+            request.isBeingChecked = owner?.agentAsked(self, requestID: request.id, text: text) ?? false
+        }
+        switch request.kind {
+        case .message: work.openQuestion = request
+        // Claude has moved on to another decision.
+        case .questions, .plan: work.openQuestion = nil
+        case .permission, .start: break
+        }
+        show(request)
+        if !request.isBeingChecked { recordAsked() }
+        owner?.agentPaused(self)
+        save()
+    }
+
+    private func show(_ request: Agent.Request) {
         update {
             $0.state = .waiting
             $0.request = request
             $0.activity = AgentWords.asking(request)
         }
-        owner?.record(.asked, "\(agent.title) is waiting for you", agent: agent.id, trigger: nil)
-        owner?.agentPaused(self)
-        if let text = request.askedText { work.lastQuestion = text }
-        save()
-        if let text = request.askedText { owner?.agentAsked(self, requestID: request.id, text: text) }
+    }
+
+    /// Something else came up after it asked, and is over. Nobody has answered yet.
+    private func showAgain(_ question: Agent.Request) {
+        var question = question
+        question.isBeingChecked = false
+        show(question)
     }
 
     // MARK: - Stopping
@@ -578,7 +640,8 @@ final class AgentSession {
         endsAfterTurn = endsAfterTurn || ending
         if stopping != nil { return }
         if isTurnOpen, let process {
-            stopping = Stopping(actor: actor, dropped: Set(work.outbox.map(\.id)))
+            stopping = Stopping(actor: actor, dropped: Set(work.outbox.map(\.id) + inFlight))
+            work.openQuestion = nil
             update { $0.activity = "Stopping"; $0.request = nil; $0.state = .working }
             guard lastResult == nil else {
                 // Only its subagents are still at work, and an interrupt doesn't reach them.
@@ -616,10 +679,12 @@ final class AgentSession {
 
     private func showStopped(by actor: Requester?, _ activity: String, deed: String = "stopped") {
         work.queuedAt = nil
+        work.openQuestion = nil
         update {
             $0.state = .stopped
             $0.request = nil
             $0.activity = activity
+            $0.limitedUntil = nil
         }
         save()
         owner?.record(.stopped, actor.map { "\($0.name) \(deed) \(agent.title)" } ?? "\(agent.title) stopped", agent: agent.id, trigger: actor?.triggerID)
@@ -651,6 +716,9 @@ final class AgentSession {
         save()
         process?.terminate()
         await listening?.value
+        // A half-made worktree is taken back or finished, and remembered. Not for ever: git may be
+        // waiting for a network that isn't there.
+        await launching?.wait(atMost: .seconds(15))
         save()
         isClosed = true
     }
@@ -776,7 +844,8 @@ final class AgentSession {
         idleTimer?.cancel()
         guard !isTurnOpen else { return }
         beginTurn()
-        if prompts.isEmpty { setWorking("Thinking") }
+        // Nobody spoke to it, so what it asked stays open.
+        if prompts.isEmpty, work.openQuestion == nil { setWorking("Thinking") }
     }
 
     private func beginTurn() {
@@ -890,6 +959,7 @@ final class AgentSession {
             // A plan is something to read, not a tool's output.
             transcript.put(TranscriptItem(id: "\(call.id)-plan", date: now(), kind: .assistant(text: plan)))
         }
+        checkBacks.began(call)
         let detail = AgentWords.detail(for: call.name, input: call.input, folder: agent.workingPath)
         let item = TranscriptItem(id: call.id, date: now(), kind: .tool(.init(name: AgentWords.toolName(call.name), detail: detail, status: .running)))
         openTools[call.id] = item
@@ -897,6 +967,7 @@ final class AgentSession {
     }
 
     private func finishTool(_ result: ClaudeMessage.ToolResult) {
+        checkBacks.ended(result, now: now())
         guard var item = openTools.removeValue(forKey: result.toolUseID), case .tool(var use) = item.kind else { return }
         use.status = result.wasDenied ? .denied : result.isError ? .failed : .done
         let output = reports.removeValue(forKey: result.toolUseID) ?? result.text
@@ -948,6 +1019,13 @@ final class AgentSession {
         } else {
             // It never got as far as reading anything.
             inFlight = []
+        }
+        if let stopping, !stopping.awaitsExit, !inFlight.isEmpty, stopping.dropped.isDisjoint(with: inFlight) {
+            // What was to be stopped is over. What was said after that is a new turn.
+            closeTurn(tools: .failed)
+            showInterrupted(by: stopping.actor)
+            beginTurn()
+            return setWorking("Thinking")
         }
         settleIfDone()
     }
@@ -1025,6 +1103,7 @@ final class AgentSession {
             update { $0.outcome = text }
             return ask(Agent.Request(kind: .message(question)))
         }
+        if let question = work.openQuestion { return endAside(question) }
         let headline = AgentWords.headline(text)
         update {
             $0.state = .finished
@@ -1038,8 +1117,15 @@ final class AgentSession {
         owner?.agentEnded(self, .finishes, text: text)
     }
 
+    /// The end of a turn nobody asked for, such as when a background command is done.
+    private func endAside(_ question: Agent.Request) {
+        if agent.request?.id != question.id { showAgain(question) }
+        owner?.agentPaused(self)
+    }
+
     private func fail(_ reason: String) {
         transcript.add(.problem(reason), at: now())
+        if let question = work.openQuestion { return endAside(question) }
         update {
             $0.state = .failed
             $0.request = nil
@@ -1061,6 +1147,10 @@ final class AgentSession {
     /// Not a failure: it can carry on, and nothing is lost.
     private func showLimited(until date: Date?) {
         let words = AgentWords.limited(until: date, now: now())
+        if let question = work.openQuestion {
+            transcript.add(.note(words), at: now())
+            return endAside(question)
+        }
         transcript.add(.note("\(words). Press Resume to carry on after that."), at: now())
         update {
             $0.state = .stopped
@@ -1076,8 +1166,10 @@ final class AgentSession {
     private func scheduleIdleEnd() {
         idleTimer?.cancel()
         guard process != nil, !isTurnOpen, backgroundTasks.isEmpty else { return }
-        idleTimer = Task { [weak self, limit = timing.idleLimit] in
-            try? await Task.sleep(for: limit)
+        let scheduled = checkBacks.last.map { Duration.seconds(min(max($0.timeIntervalSince(now()), 0), 60 * 24 * 3600)) } ?? .zero
+        idleTimer = Task { [weak self, limit = timing.idleLimit + scheduled] in
+            // Time asleep doesn't count: what came due meanwhile happens after the Mac wakes.
+            try? await Task.sleep(for: limit, clock: .suspending)
             guard !Task.isCancelled, let self, !self.isTurnOpen else { return }
             self.endProcess()
         }
@@ -1121,11 +1213,16 @@ private extension ClaudeMessage.DraftKey {
 }
 
 extension Agent.Request {
-    /// What was asked, for standing answers. Nil for requests that must always go to a person.
-    var askedText: String? {
+    /// What was asked with everything the decision depends on, for standing answers: "Should I run this?"
+    /// means nothing without what comes before and after it. Nil for requests that must always go to a person.
+    /// `message` is all that Claude said when it ended its turn with a question.
+    func asked(in message: String? = nil) -> String? {
         switch kind {
-        case .questions(let questions): questions.map(\.text).joined(separator: "\n")
-        case .message(let text): text
+        case .questions(let questions):
+            questions.map { question in
+                ([question.text] + question.options.map { "- \($0.label)" + ($0.detail.isEmpty ? "" : ": \($0.detail)") }).joined(separator: "\n")
+            }.joined(separator: "\n\n")
+        case .message(let text): (message ?? text).count > 6000 ? "…" + (message ?? text).suffix(6000) : message ?? text
         case .start, .permission, .plan: nil
         }
     }

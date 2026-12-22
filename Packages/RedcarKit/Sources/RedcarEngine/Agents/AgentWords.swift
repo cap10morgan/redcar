@@ -104,8 +104,10 @@ enum AgentWords {
         case "Bash", "PowerShell":
             detail = input["command"]?.string ?? input.text
             if input["dangerouslyDisableSandbox"]?.bool == true { detail += "\n\nThis runs outside Claude Code’s sandbox." }
-        case "Read", "Edit", "MultiEdit", "Write", "NotebookEdit":
-            detail = (input["file_path"] ?? input["notebook_path"])?.string ?? input.text
+        case "Read":
+            detail = input["file_path"]?.string ?? input.text
+        case "Edit", "MultiEdit", "Write", "NotebookEdit":
+            detail = change(input) ?? input.text
         case "WebFetch":
             detail = input["url"]?.string ?? input.text
         case "WebSearch":
@@ -114,6 +116,46 @@ enum AgentWords {
             detail = input.text
         }
         return Agent.Permission(tool: toolName(request.tool), detail: detail, alwaysRule: alwaysRule(in: request).map(ruleText))
+    }
+
+    /// The path of the file a tool wants to write, and the change as a unified diff.
+    private static func change(_ input: JSONValue) -> String? {
+        guard let path = (input["file_path"] ?? input["notebook_path"])?.string else { return nil }
+        // Only for what the change replaces, so one that is too large to read is as good as none.
+        let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int) ?? 0
+        let file = size < 2_000_000 ? (try? String(contentsOfFile: path, encoding: .utf8)) ?? "" : ""
+        if let content = input["content"]?.string { return "\(path)\n\n\(diff(file, content, in: file))" }
+        if let source = input["new_source"]?.string {
+            let cell = [input["edit_mode"]?.string ?? "replace", "cell", input["cell_id"]?.string].compactMap(\.self).joined(separator: " ")
+            return "\(path)\n(\(cell))\n\n\(diff("", source, in: ""))"
+        }
+        let edits = input["edits"]?.array ?? [input]
+        let parts = edits.compactMap { edit -> String? in
+            guard let old = edit["old_string"]?.string, let new = edit["new_string"]?.string else { return nil }
+            return diff(old, new, in: file)
+        }
+        guard parts.count == edits.count, !parts.isEmpty else { return nil }
+        let isEverywhere = edits.contains { $0["replace_all"]?.bool == true }
+        return "\(path)\(isEverywhere ? "\n(everywhere in the file)" : "")\n\n\(parts.joined(separator: "\n"))"
+    }
+
+    /// One part of a unified diff, with the lines both have in common at either end as context.
+    private static func diff(_ old: String, _ new: String, in file: String) -> String {
+        func lines(_ text: String) -> [Substring] {
+            let text = text.hasSuffix("\n") ? text.dropLast() : text[...]
+            return text.isEmpty ? [] : text.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" }
+        }
+        let before = lines(old), after = lines(new), most = min(before.count, after.count)
+        let head = zip(before, after).prefix { $0 == $1 }.count
+        let tail = min(zip(before.reversed(), after.reversed()).prefix { $0 == $1 }.count, most - head)
+        // The few nearest are enough to see where it is.
+        let first = max(0, head - 3), last = min(tail, 3)
+        let above = file.range(of: old).map { file[..<$0.lowerBound].count { $0.isNewline } } ?? 0
+        let start = above + first + 1
+        let context = before[first..<head].map { " " + $0 }, below = before[(before.count - tail)..<(before.count - tail + last)].map { " " + $0 }
+        let removed = before[head..<(before.count - tail)].map { "-" + $0 }, added = after[head..<(after.count - tail)].map { "+" + $0 }
+        let same = context.count + below.count
+        return (["@@ -\(start),\(same + removed.count) +\(start),\(same + added.count) @@"] + context + removed + added + below).joined(separator: "\n")
     }
 
     /// The one suggestion "Always allow" may send: a plain "allow this rule". Claude Code offers it
@@ -153,9 +195,9 @@ enum AgentWords {
         guard case .permission(let permission) = request.kind else { return short(request.summary, 200) }
         return switch permission.tool {
         case "Bash", "PowerShell": "Wants to run \(short(permission.detail, 120))"
-        case "Edit", "MultiEdit", "NotebookEdit": "Wants to edit \((permission.detail as NSString).lastPathComponent)"
-        case "Write": "Wants to write \((permission.detail as NSString).lastPathComponent)"
-        case "Read": "Wants to read \((permission.detail as NSString).lastPathComponent)"
+        case "Edit", "MultiEdit", "NotebookEdit": "Wants to edit \((permission.path as NSString).lastPathComponent)"
+        case "Write": "Wants to write \((permission.path as NSString).lastPathComponent)"
+        case "Read": "Wants to read \((permission.path as NSString).lastPathComponent)"
         default: request.summary
         }
     }
@@ -171,6 +213,9 @@ enum AgentWords {
         case "budget_exhausted": return "It reached its spending limit."
         case "max_turns": return "It reached its limit on turns."
         default: break
+        }
+        if result.apiStatus == 401 || result.text?.trimmed.hasPrefix("Not logged in") == true {
+            return "Claude Code isn’t signed in. Run “claude” in Terminal and sign in, then press Resume."
         }
         let said = [result.text] + result.errors.map { $0.hasPrefix("[ede_diagnostic]") ? nil : $0 }
         return said.compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }
@@ -198,12 +243,16 @@ enum AgentWords {
         let line = markdown.prefix(4000).split(separator: "\n").lazy
             .map { plain(String($0)) }
             .first { !$0.isEmpty && !$0.hasPrefix("```") && !$0.allSatisfy { "-=*_|: ".contains($0) } } ?? ""
+        return short(firstSentence(of: line), 140)
+    }
+
+    private static func firstSentence(of line: String) -> String {
         var sentence = line
         line.enumerateSubstrings(in: line.startIndex..., options: .bySentences) { found, _, _, stop in
             sentence = found?.trimmingCharacters(in: .whitespaces) ?? line
             stop = true
         }
-        return short(sentence, 140)
+        return sentence
     }
 
     /// One line of Markdown without its marks.
@@ -219,7 +268,10 @@ enum AgentWords {
 
     static func title(fromPrompt prompt: String) -> String {
         let line = prompt.prefix(4000).split(separator: "\n").lazy.map { plain(String($0)) }.first { !$0.isEmpty } ?? "New agent"
-        return short(line, 60)
+        let sentence = firstSentence(of: line)
+        // "Hi." says less than what follows it.
+        let title = short(sentence.count < 12 ? line : sentence, 80)
+        return title.hasSuffix(".") ? String(title.dropLast()) : title
     }
 
     static func title(for event: TriggerEvent) -> String {

@@ -85,6 +85,75 @@ import Testing
         #expect(try await box.git("log", "-1", "--format=%s") == "Signed")
     }
 
+    /// The agent may still be at work while the person reads.
+    @Test func sendsOnlyWhatWasShown() async throws {
+        let box = try await GitSandbox().makeShop()
+        let worker = box.worker
+        let path = try await worker.makeWorktree(for: box.project, name: "x").path
+        try box.write("one", to: "one.txt", in: path)
+        var plan = try await worker.shipPlan(for: agent(box, path: path))
+        try box.write("two", to: "two.txt", in: path)
+        #expect(await message { try await worker.commit(at: path, message: "x", asShown: plan) }?.hasPrefix("Something changed here after you looked") == true)
+        #expect(try await box.git("log", "--format=%s", in: path) == "First")
+
+        try await box.commitAll("Shown", in: path)
+        plan = try await worker.shipPlan(for: agent(box, path: path))
+        #expect(plan.unpushedCommits == ["Shown"])
+        try box.write("three", to: "three.txt", in: path)
+        try await box.commitAll("Not shown", in: path)
+        #expect(await message { try await worker.push(at: path, asShown: plan) }?.hasPrefix("Something changed") == true)
+        try await box.git("reset", "-q", "--hard", "HEAD~", in: path)
+
+        try await box.git("init", "-q", "--bare", box.root + "/other.git", in: box.root)
+        try await box.git("remote", "set-url", "--add", "--push", "origin", box.root + "/origin.git", in: path)
+        try await box.git("remote", "set-url", "--add", "--push", "origin", box.root + "/other.git", in: path)
+        #expect(await message { try await worker.push(at: path, asShown: plan) }?.hasPrefix("Something changed") == true)
+        #expect(try await worker.shipPlan(for: agent(box, path: path)).remote == "\(box.root)/origin.git and \(box.root)/other.git")
+        try await box.git("config", "--unset-all", "remote.origin.pushurl", in: path)
+
+        try await box.git("switch", "-q", "-c", "redcar/y", in: path)
+        #expect(await message { try await worker.push(at: path, asShown: plan) }?.hasPrefix("Something changed") == true)
+        #expect(await message { _ = try await worker.openPullRequest(at: path, title: "x", body: "", draft: true, asShown: plan) }?.hasPrefix("Something changed") == true)
+        try await box.git("switch", "-q", "redcar/x", in: path)
+        #expect(try await box.git("branch", "--list", "redcar/*", in: box.root + "/origin.git") == "")
+        try await worker.push(at: path, asShown: plan)
+        #expect(try await box.git("log", "-1", "--format=%s", "redcar/x", in: box.root + "/origin.git") == "Shown")
+    }
+
+    /// Git doesn't keep track of a new branch's place on origin in these.
+    @Test(arguments: [["--depth=1"], ["--single-branch"], ["--bare"]]) func shipsFromEveryKindOfClone(options: [String]) async throws {
+        let box = try await GitSandbox().makeShop()
+        let clone = box.root + "/clone", url = "file://\(box.root)/origin.git"
+        _ = try await Shell.run("git", ["clone", "-q"] + options + [url, clone], in: box.root, environment: box.environment)
+        var project = clone
+        if options == ["--bare"] {
+            project = box.root + "/checkout"
+            try await box.git("worktree", "add", "-q", project, "main", in: clone)
+        }
+        let path = try await box.worker.makeWorktree(for: Project(path: project, isGitRepository: true), name: "x").path
+        try box.write("new", to: "new.txt", in: path)
+        try await box.commitAll("New", in: path)
+        try await box.worker.push(at: path)
+        #expect(try await box.worker.shipPlan(for: agent(box, path: path)).unpushedCommits.isEmpty)
+        try stubGitHub(box, "https://github.com/sam/corner-shop/pull/42\n")
+        #expect(try await box.worker.openPullRequest(at: path, title: "x", body: "", draft: true).number == 42)
+        // Pushed by the agent itself this time.
+        try box.write("newer", to: "new.txt", in: path)
+        try await box.commitAll("Newer", in: path)
+        try await box.git("push", "-q", "origin", "redcar/x", in: path)
+        #expect(try await box.worker.shipPlan(for: agent(box, path: path)).unpushedCommits.isEmpty)
+        #expect(try await box.worker.removeWorktree(at: path, project: project) == nil)
+        #expect(!box.exists(path))
+    }
+
+    @Test func knowsWhichRepositoriesAProjectIs() async throws {
+        let box = try await GitSandbox().makeShop()
+        #expect(await box.worker.repositories(at: box.shop).isEmpty)
+        try await box.git("remote", "add", "fork", "https://github.com/sam/corner-shop")
+        try await box.git("remote", "set-url", "origin", "git@github.com:acme/corner-shop.git")
+        #expect(await box.worker.repositories(at: box.shop) == ["acme/corner-shop", "sam/corner-shop"])
+    }
+
     @Test func neverForcesAPush() async throws {
         let box = try await GitSandbox().makeShop()
         let worker = box.worker
@@ -295,6 +364,7 @@ import Testing
     }
 
     @Test func remotesOnDiskHaveNoOwnerToMatch() {
+        #expect(GitHubAddress("git@github.com:acme/web.site.git")?.name == "web.site" && GitHubAddress("https://github.com/acme/web/")?.name == "web")
         #expect(GitHubAddress("nonsense") == nil)
         #expect(GitHubAddress("") == nil)
         #expect(GitHubAddress("/Users/sam/origin.git") == nil)

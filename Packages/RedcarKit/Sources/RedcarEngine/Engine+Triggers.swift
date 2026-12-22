@@ -31,6 +31,10 @@ extension Engine {
         }
         try Self.validate(trigger)
         let old = state.triggers.first { $0.id == trigger.id }
+        // A script runs again and again with nobody asked, and would outlast the device that wrote it.
+        if client.deviceName != nil, trigger.isOn, case .command = trigger.when, old?.trigger.isOn != true || old?.trigger.when != trigger.when {
+            throw HostError("A trigger with a script can only be turned on at \(state.host.name) itself. Save it turned off, then turn it on there.")
+        }
         var status = old ?? TriggerStatus(trigger: trigger)
         status.trigger = trigger
         if old?.trigger.when != trigger.when || !trigger.isOn {
@@ -81,6 +85,7 @@ extension Engine {
         switch trigger.then {
         case .startAgent(let plan):
             guard !plan.prompt.trimmed.isEmpty else { throw HostError("Say what the agent should do before turning this on.") }
+            if case .github = trigger.when, plan.projectPath.isEmpty { break }
             guard !plan.projectPath.isEmpty else { throw HostError("Choose a project before turning this on.") }
             try requireFolder(plan.projectPath)
         case .reply(let text):
@@ -104,20 +109,54 @@ extension Engine {
         switch trigger.then {
         case .startAgent(var plan):
             let id = UUID()
-            record(.fired, event.summary, agent: id, trigger: trigger.id)
+            record(.fired, event.summary, agent: id, trigger: trigger.id, url: event.url)
             plan.prompt = render(trigger, event)
             var title = AgentWords.title(for: event)
             // Two agents with the same name would be hard to tell apart.
             if event.agentID != nil { title = AgentWords.short("\(trigger.name): \(title)", 80) }
-            launch(id: id, title: title, plan, images: [], reason: .trigger(id: trigger.id, name: trigger.name, event: event.summary, url: event.url), event: event, lineage: lineage)
+            let reason = Agent.Reason.trigger(id: trigger.id, name: trigger.name, event: event.summary, url: event.url)
+            guard plan.projectPath.isEmpty, let repository = event.fields["repo"] else {
+                return launch(id: id, title: title, plan, images: [], reason: reason, event: event, lineage: lineage)
+            }
+            Task { [plan, title] in
+                var plan = plan
+                plan.projectPath = await project(for: repository) ?? ""
+                guard !isShuttingDown else { return }
+                launch(id: id, title: title, plan, images: [], reason: reason, event: event, lineage: lineage)
+            }
         case .notify:
-            let activity = record(.fired, render(trigger, event), agent: event.agentID, trigger: trigger.id)
+            let activity = record(.fired, render(trigger, event), agent: event.agentID, trigger: trigger.id, url: event.url)
             onNotify?(activity)
         case .morningSummary:
             record(.fired, event.summary, agent: event.agentID, trigger: trigger.id)
-            writeSummary()
+            writeSummary(waitsForNetwork: true)
         case .reply: break
         }
+    }
+
+    func preview(_ trigger: Trigger) async -> TriggerPreview {
+        var preview = await watcher.preview(trigger)
+        guard case .github = trigger.when, case .startAgent(let plan) = trigger.then, plan.projectPath.isEmpty else { return preview }
+        var known: [String: Bool] = [:]
+        for i in preview.matches.indices {
+            // https://github.com/owner/name/pull/212
+            guard let parts = preview.matches[i].url?.pathComponents, parts.count > 2 else { continue }
+            let repository = "\(parts[1])/\(parts[2])"
+            if known[repository] == nil { known[repository] = await project(for: repository) != nil }
+            if known[repository] == false { preview.matches[i].note = "\(repository) isn’t one of your projects" }
+        }
+        return preview
+    }
+
+    /// The project that is a checkout of this repository, by its origin first and then by its other remotes.
+    func project(for repository: String) async -> String? {
+        var second: String?
+        for project in state.projects where project.isGitRepository {
+            let remotes = await git.repositories(at: project.path).map { $0.lowercased() }
+            if remotes.first == repository.lowercased() { return project.path }
+            if second == nil, remotes.contains(repository.lowercased()) { second = project.path }
+        }
+        return second
     }
 
     private func markFired(_ id: Trigger.ID) {
@@ -129,7 +168,7 @@ extension Engine {
 
     // MARK: - Moments in an agent's life
 
-    func agentAsked(_ session: AgentSession, requestID: String, text: String) {
+    func agentAsked(_ session: AgentSession, requestID: String, text: String) -> Bool {
         respond(to: session, .asks, text: text, requestID: requestID)
     }
 
@@ -137,18 +176,18 @@ extension Engine {
         respond(to: session, moment, text: text, requestID: nil)
     }
 
-    /// Finds the trigger that fits, if any, and does what it says.
-    private func respond(to session: AgentSession, _ moment: Trigger.AgentCondition.Moment, text: String, requestID: String?) {
-        guard !isShuttingDown else { return }
+    /// Finds the trigger that fits, if any, and does what it says. Returns false if there is none to choose from.
+    @discardableResult
+    private func respond(to session: AgentSession, _ moment: Trigger.AgentCondition.Moment, text: String, requestID: String?) -> Bool {
+        guard !isShuttingDown else { return false }
         let candidates = candidates(for: moment, session)
-        guard !candidates.isEmpty else { return }
+        guard !candidates.isEmpty else { return false }
         let agent = session.agent, turn = session.turnNumber
-        if let requestID { session.setBeingChecked(true, requestID: requestID) }
         Task { [weak self] in
             guard let self else { return }
             let match = await self.watcher.match(moment, text: text, agent: agent, among: candidates)
             // Whatever comes of it, the question is the person's again unless it is answered right here.
-            defer { if let requestID { session.setBeingChecked(false, requestID: requestID) } }
+            defer { if let requestID { session.answerWasSought(requestID: requestID) } }
             guard let match, !self.isShuttingDown, self.sessions[agent.id] === session,
                   // Deciding can take seconds. It may have been turned off or changed meanwhile.
                   let trigger = self.state.triggers.first(where: { $0.id == match.id })?.trigger, trigger.isOn, trigger == match
@@ -157,7 +196,7 @@ extension Engine {
             if let requestID, session.agent.request?.id != requestID { return }
 
             if case .reply(let answer) = trigger.then {
-                guard session.turnNumber == turn else { return }
+                guard requestID != nil || session.turnNumber == turn else { return }
                 self.reply(to: session, with: answer, trigger, requestID: requestID)
             } else {
                 let event = TriggerEvent(
@@ -168,6 +207,7 @@ extension Engine {
                 self.act(trigger, event, lineage: session.work.lineage + [trigger.id])
             }
         }
+        return true
     }
 
     private func candidates(for moment: Trigger.AgentCondition.Moment, _ session: AgentSession) -> [Trigger] {
@@ -222,7 +262,7 @@ private extension Agent {
 
 extension Engine {
     /// Writes one now, unless one is being written already.
-    func writeSummary() {
+    func writeSummary(waitsForNetwork: Bool = false) {
         guard summaryTask == nil, !isShuttingDown else { return }
         let date = now()
         var summary = MorningSummary(date: date, since: Self.previousWorkingDay(before: date), state: .writing)
@@ -230,7 +270,7 @@ extension Engine {
         summaryTask = Task { [weak self] in
             guard let self else { return }
             do {
-                var written = try await self.summaryWriter.write(since: summary.since, agents: self.state.agents, recent: self.state.recent)
+                var written = try await self.summaryWriter.write(since: summary.since, agents: self.state.agents, recent: self.state.recent, waitsForNetwork: waitsForNetwork)
                 written.id = summary.id
                 // After time off it may go back further than the last working day.
                 written.since = min(written.since, summary.since)

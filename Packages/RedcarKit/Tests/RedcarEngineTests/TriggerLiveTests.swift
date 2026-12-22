@@ -131,7 +131,7 @@ struct TriggerLiveTests {
         var others = draft.trigger
         others.id = UUID()
         others.name = "tests"
-        others.when = .agent(.init(moment: .asks, about: "The agent asks whether it should also write tests."))
+        others.when = .agent(.init(moment: .asks, about: "whether it should also write tests"))
         for (text, fits) in [
             ("Review of web#340 is done. 4 findings, 1 blocking (tokens are logged). Should I post these on the pull request, or do something else with them?", draft.trigger.name),
             ("The review is complete: 12 findings, listed above. How do you want to proceed?", draft.trigger.name),
@@ -147,30 +147,52 @@ struct TriggerLiveTests {
         }
     }
 
+    @Test func describesAQuestionSoThatItFitsElsewhere() async throws {
+        let agent = Agent(title: "Add a discount function to cart.py", reason: .person(device: nil), state: .waiting, activity: "", projectPath: "/code/storefront")
+        let question = "Should the new discount() function in cart.py take its discount argument as a percentage or a fixed amount?\n- Percentage: 10 means 10% off\n- Fixed amount: 10 means 10 dollars off"
+        let trigger = try await TriggerWriter().draftStandingAnswer(to: question, agent: agent, answer: "Percentage").trigger
+        guard case .agent(let condition) = trigger.when, let about = condition.about else { Issue.record("Not described"); return }
+        print("\nSTANDING: When an agent asks \(about), answer “Percentage”. (\(trigger.name))")
+        #expect(about.first?.isLowercase == true && about.last != "." && !about.contains("cart") && !about.localizedCaseInsensitiveContains("the agent"))
+
+        let judge = StandingAnswerJudge(claude: ClaudeOneShot())
+        for (text, fits) in [
+            ("For the voucher in Checkout/Voucher.swift, should `reduction` be a percentage of the price or an absolute amount?\n- Percentage\n- Absolute amount", true),
+            ("Should the discount be allowed to go above 100%?", false),
+            ("Should I run this?\n\n```\ndropdb production\n```", false),
+        ] {
+            #expect(await judge.pick(.asks, text: text, agent: agent, among: [trigger]) == (fits ? trigger : nil), "\(text)")
+        }
+    }
+
     // MARK: GitHub
 
     @Test func gitHubSearches() async throws {
         let client = GitHubClient()
         #expect(try await !client.login().isEmpty)
-        let results = await client.matches(["is:pr author:@me", "is:pr is:open review-requested:@me", "is:pr is:merged repo:cli/cli created:2024-01-01..2024-05-31", "is:pr", "is:pr status:bogus"])
+        let results = await client.matches(["is:pr author:@me", "is:pr is:open review-requested:@me", "is:pr is:merged repo:cli/cli created:2024-01-01..2024-05-31", "is:pr", "is:pr status:bogus", "is:issue is:open (repo:cli/go-gh OR repo:cli/oauth)"])
         for (query, result) in results.sorted(by: { $0.key < $1.key }) {
             switch result {
-            case .success(let items): print("GITHUB:", query, "->", items.count)
+            case .success(let list): print("GITHUB:", query, "->", list.items.count)
             case .failure(let failure): print("GITHUB:", query, "->", failure.message)
             }
         }
         #expect(results["is:pr"] == .failure(.tooMany))
-        let known = try #require(try results["is:pr is:merged repo:cli/cli created:2024-01-01..2024-05-31"]?.get())
+        #expect(try results["is:issue is:open (repo:cli/go-gh OR repo:cli/oauth)"]?.get().items.isEmpty == false)
+        let known = try #require(try results["is:pr is:merged repo:cli/cli created:2024-01-01..2024-05-31"]?.get().items)
         #expect(known.count > 100)
-        #expect(throws: CheckFailure.self) { try results["is:pr status:bogus"]?.get() }
+        #expect(throws: CheckFailure.self) { try results["is:pr status:bogus"]?.get().items }
         let detailed = try await client.addingDetails(to: Array(known.prefix(60)))
         #expect(detailed.contains { $0.fields["details"]?.isEmpty == false })
     }
 
+    /// Not signed in to Jira: a test has no business in anyone's Keychain.
+    private static let collector = SummaryCollector(jira: JiraClient(secrets: StubSecrets()))
+
     @Test func summaryFromTheRealGitHub() async throws {
         let now = Date.now
         let agent = Agent(title: "Tidy the settings screen", reason: .person(device: nil), state: .waiting, activity: "", request: .init(kind: .message("Keep the old layout for narrow windows?")), projectPath: "/code/storefront")
-        let summary = try await SummaryWriter().write(since: SummaryWriter.previousWorkday(before: now), agents: [agent], recent: [])
+        let summary = try await SummaryWriter(claude: ClaudeOneShot(), collector: Self.collector).write(since: SummaryWriter.previousWorkday(before: now), agents: [agent], recent: [], waitsForNetwork: false)
         print("SUMMARY:", summary.state, "yesterday", summary.yesterday.count, "today", summary.today.count, "blockers", summary.blockers.count, "needs", summary.needsYou.count, "linked", (summary.yesterday + summary.today + summary.needsYou).filter { $0.url != nil || $0.agentID != nil }.count, "gaps", summary.gaps.count)
         #expect(summary.state == .ready && !summary.headline.isEmpty)
         #expect(!summary.gaps.contains { $0.contains("plain list") })
@@ -202,7 +224,7 @@ struct TriggerLiveTests {
     }
 
     @Test func servicesOnThisMac() async throws {
-        for status in await Services().check(claudePath: "") {
+        for status in await Services(run: { try await Shell.run($0, $1) }, github: GitHubClient(), jira: JiraClient(secrets: StubSecrets())).check(claudePath: "") {
             let word = switch status.condition { case .ready: "ready"; case .needsSetup(let text): "needs setup: \(text)"; case .problem(let text): "problem: \(text)"; case .checking: "checking" }
             print("SERVICE:", status.service.rawValue, word)
         }

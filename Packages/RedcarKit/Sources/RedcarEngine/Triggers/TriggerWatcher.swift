@@ -8,6 +8,8 @@ struct TriggerMemory: Codable, Equatable {
     var subject: Trigger.Condition?
     /// The items at the last complete check. Nil until there has been one.
     var seen: Set<String>?
+    /// Whose list that was.
+    var account: String?
     var matchCount: Int?
     /// When a schedule was turned on.
     var since: Date?
@@ -18,6 +20,7 @@ struct TriggerMemory: Codable, Equatable {
     mutating func forget() {
         subject = nil
         seen = nil
+        account = nil
         matchCount = nil
         since = nil
     }
@@ -33,8 +36,15 @@ public final class TriggerWatcher: TriggerWatching {
         var memory: TriggerMemory
         var lastChecked: Date?
         var nextCheck: Date?
+        /// How far ahead `nextCheck` was set. If it is further away than that, the clock was set back.
+        var wait: TimeInterval = 0
         var problem: String?
         var failures = 0
+
+        func isDue(at date: Date) -> Bool {
+            guard let nextCheck else { return true }
+            return nextCheck <= date || nextCheck.timeIntervalSince(date) > wait
+        }
         /// The check under way. An answer that comes back for another one is out of date.
         var check: UUID?
         var sent: (status: TriggerStatus, at: Date)?
@@ -88,9 +98,9 @@ public final class TriggerWatcher: TriggerWatching {
     }
 
     public func preview(_ trigger: Trigger) async -> TriggerPreview {
-        func shown(_ result: Result<[FoundItem], CheckFailure>?) -> TriggerPreview {
+        func shown(_ result: Result<FoundList, CheckFailure>?) -> TriggerPreview {
             switch result {
-            case .success(let items): TriggerPreview(matches: items.map { .init(id: $0.id, title: $0.title, url: $0.url) })
+            case .success(let list): TriggerPreview(matches: list.items.map { .init(id: $0.id, title: $0.title, url: $0.url) })
             case .failure(let failure): TriggerPreview(problem: failure.message)
             case nil: TriggerPreview(problem: "Couldn’t check this.")
             }
@@ -107,7 +117,7 @@ public final class TriggerWatcher: TriggerWatching {
                 return TriggerPreview(problem: "Redcar runs this script only once you turn the trigger on, so read it first.")
             }
             do {
-                return shown(.success(try await scripts.items(script)))
+                return shown(.success(FoundList(items: try await scripts.items(script))))
             } catch {
                 return shown(.failure(CheckFailure(error)))
             }
@@ -115,13 +125,7 @@ public final class TriggerWatcher: TriggerWatching {
     }
 
     public func match(_ moment: Trigger.AgentCondition.Moment, text: String, agent: Agent, among triggers: [Trigger]) async -> Trigger? {
-        guard let trigger = await judge.pick(moment, text: text, agent: agent, among: triggers) else { return nil }
-        if watched[trigger.id] != nil {
-            watched[trigger.id]?.memory.lastFired = now()
-            try? save(trigger.id)
-            sendStatus(trigger.id)
-        }
-        return trigger
+        await judge.pick(moment, text: text, agent: agent, among: triggers)
     }
 
     // MARK: The list
@@ -147,7 +151,10 @@ public final class TriggerWatcher: TriggerWatching {
                 entry.nextCheck = nil
             }
             // Checking more often than before should start now, not after the old wait.
-            if let next = entry.nextCheck, entry.failures == 0 { entry.nextCheck = min(next, now().addingTimeInterval(wait(for: trigger))) }
+            if let next = entry.nextCheck, entry.failures == 0 {
+                entry.wait = wait(for: trigger)
+                entry.nextCheck = min(next, now().addingTimeInterval(entry.wait))
+            }
             watched[trigger.id] = entry
             if entry.memory != before {
                 do { try save(trigger.id) } catch { watched[trigger.id]?.problem = Self.cannotSave }
@@ -189,7 +196,7 @@ public final class TriggerWatcher: TriggerWatching {
     func runDue() async {
         let date = now()
         for id in watched.keys { runSchedule(id, at: date) }
-        let due = watched.values.filter { $0.trigger.when.isChecked && $0.trigger.isOn && $0.check == nil && ($0.nextCheck ?? date) <= date }
+        let due = watched.values.filter { $0.trigger.when.isChecked && $0.trigger.isOn && $0.check == nil && $0.isDue(at: date) }
         guard !due.isEmpty else { return }
         // Bring forward searches that are nearly due, so that they share a request.
         let early = date.addingTimeInterval(interval / 2)
@@ -219,6 +226,7 @@ public final class TriggerWatcher: TriggerWatching {
             case .agent, .schedule: continue
             }
             watched[id]?.check = token
+            watched[id]?.wait = wait(for: trigger)
             watched[id]?.nextCheck = now().addingTimeInterval(wait(for: trigger))
         }
         async let jiraDone: Void = checkAll(jiraQueries, in: jira, token)
@@ -231,7 +239,7 @@ public final class TriggerWatcher: TriggerWatching {
 
     private func run(_ script: String, for id: Trigger.ID, _ token: UUID) async {
         do {
-            try await finish(id, token, with: scripts.items(script), from: nil)
+            try await finish(id, token, with: FoundList(items: scripts.items(script)), from: nil)
         } catch {
             fail(id, token, CheckFailure(error))
         }
@@ -251,18 +259,21 @@ public final class TriggerWatcher: TriggerWatching {
     }
 
     /// Takes in one complete list. Anything not there last time is new.
-    private func finish(_ id: Trigger.ID, _ token: UUID, with items: [FoundItem], from source: (any ItemSource)?) async throws {
+    private func finish(_ id: Trigger.ID, _ token: UUID, with list: FoundList, from source: (any ItemSource)?) async throws {
         guard let entry = watched[id], entry.check == token else { return }
-        let ids = Set(items.map(\.id))
-        // Oldest first, the order in which they would have come up.
-        var new = entry.memory.seen.map { seen in items.reversed().filter { !seen.contains($0.id) } } ?? []
+        // Another account's list is a new beginning, as if the trigger had just been turned on.
+        let isSameAccount = list.account.isEmpty || entry.memory.account == nil || entry.memory.account == list.account
+        let seen = isSameAccount ? entry.memory.seen : nil
+        // Oldest first, the order in which they would have come up. Earlier versions remembered `id`.
+        var new = seen.map { seen in list.items.reversed().filter { !seen.contains($0.lastingID) && !seen.contains($0.id) } } ?? []
         if let source, !new.isEmpty {
             new = try await source.addingDetails(to: new)
             guard watched[id]?.check == token else { return }
         }
         let before = entry.memory
-        watched[id]?.memory.seen = ids
-        watched[id]?.memory.matchCount = items.count
+        watched[id]?.memory.seen = Set(list.items.map(\.lastingID))
+        if !list.account.isEmpty { watched[id]?.memory.account = list.account }
+        watched[id]?.memory.matchCount = list.items.count
         if !new.isEmpty { watched[id]?.memory.lastFired = now() }
         if watched[id]?.memory != before {
             // On disk before anything happens, so a crash can't make it happen twice.
@@ -289,6 +300,7 @@ public final class TriggerWatcher: TriggerWatching {
         watched[id]?.check = nil
         watched[id]?.failures += 1
         watched[id]?.problem = failure.message
+        watched[id]?.wait = max(backoff, failure.retryAfter ?? 0)
         watched[id]?.nextCheck = now().addingTimeInterval(max(backoff, failure.retryAfter ?? 0))
         sendStatus(id)
     }

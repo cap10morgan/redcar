@@ -7,20 +7,8 @@ struct ScriptSource: Sendable {
     typealias Runner = @Sendable (_ script: String) async throws -> Shell.Output
 
     var run: Runner = { script in
-        try await Shell.run("/bin/sh", ["-c", supervisor, "redcar", script], in: NSHomeDirectory(), timeout: .seconds(60))
+        try await Shell.run("/bin/sh", ["-c", script], in: NSHomeDirectory(), timeout: .seconds(60), endsLeftovers: true)
     }
-
-    /// Gives the script a process group of its own and ends whatever is left of it. Otherwise a
-    /// command it started would hold its output open, and the check would never finish.
-    static let supervisor = """
-    set -m
-    /bin/sh -c "$1" & child=$!
-    exec 2>/dev/null
-    trap 'kill -TERM -- -$child; sleep 1; kill -KILL -- -$child; exit 143' TERM
-    wait $child; status=$?
-    kill -TERM -- -$child
-    exit $status
-    """
 
     func items(_ script: String) async throws -> [FoundItem] {
         let output = try await run(script)

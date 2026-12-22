@@ -87,14 +87,17 @@ public struct Activity: Codable, Hashable, Identifiable, Sendable {
     public var text: String
     public var agentID: Agent.ID?
     public var triggerID: Trigger.ID?
+    /// The ticket or pull request this is about. Always https.
+    public var url: URL?
 
-    public init(id: UUID = UUID(), date: Date = .now, kind: Kind, text: String, agentID: Agent.ID? = nil, triggerID: Trigger.ID? = nil) {
+    public init(id: UUID = UUID(), date: Date = .now, kind: Kind, text: String, agentID: Agent.ID? = nil, triggerID: Trigger.ID? = nil, url: URL? = nil) {
         self.id = id
         self.date = date
         self.kind = kind
         self.text = text
         self.agentID = agentID
         self.triggerID = triggerID
+        self.url = url
     }
 }
 

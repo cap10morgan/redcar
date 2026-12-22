@@ -43,11 +43,18 @@ import Testing
                 : .init(body: #"{"issues":[{"key":"AB-2","fields":{"summary":"New","reporter":{"displayName":"Sam"},"status":{"name":"In Progress"}}}],"nextPageToken":"page2","isLast":false}"#)
         }
         let result = await JiraClient(http: http, secrets: try StubSecrets.signedIn()).matches(["q"])
-        let items = try #require(try result["q"]?.get())
+        let items = try #require(try result["q"]?.get().items)
         #expect(items.map(\.id) == ["AB-2", "AB-1"])
         #expect(items[0].summary == "AB-2 is In Progress")
         #expect(items[0].url?.absoluteString == "https://acme.atlassian.net/browse/AB-2")
         #expect(items[0].fields == ["key": "AB-2", "number": "2", "author": "Sam"])
+    }
+
+    @Test func anIssueIsRememberedByItsNumberNotItsKey() async throws {
+        let http = StubHTTP { _ in .init(body: #"{"issues":[{"id":"10017","key":"AB-2","fields":{}}],"isLast":true}"#) }
+        let list = try #require(try await JiraClient(http: http, secrets: try StubSecrets.signedIn()).matches(["q"])["q"]?.get())
+        #expect(list.items.map(\.lastingID) == ["10017"] && list.items.map(\.id) == ["AB-2"])
+        #expect(list.account == "me@example.com at https://acme.atlassian.net")
     }
 
     @Test func aFailedSecondPageFailsTheWholeList() async throws {
@@ -56,7 +63,7 @@ import Testing
                 ? .init(status: 503) : .init(body: #"{"issues":[{"key":"AB-2","fields":{}}],"nextPageToken":"page2"}"#)
         }
         let result = await JiraClient(http: http, secrets: try StubSecrets.signedIn()).matches(["q"])
-        #expect(throws: CheckFailure.self) { try result["q"]?.get() }
+        #expect(throws: CheckFailure.self) { try result["q"]?.get().items }
     }
 
     @Test func aListWithoutEndIsTooMany() async throws {

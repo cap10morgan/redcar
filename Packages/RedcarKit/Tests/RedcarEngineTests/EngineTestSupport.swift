@@ -167,8 +167,15 @@ final class FakeGit: GitWorking {
         var asked = 0
         var made: [String] = []
         var removed: [String] = []
+        var kept: String?
+        /// What was pushed, committed or opened, as the person saw it.
+        var shipped: [ShipPlan] = []
         var pulls: [String: Agent.PullRequest] = [:]
         var pullCalls = 0
+        /// What each folder brings, and what of that is new on its branch.
+        var runnable: (all: [RunnableFile], changed: [RunnableFile]) = ([], [])
+        /// By project path.
+        var repositories: [String: [String]] = [:]
     }
 
     private let state = Mutex(Behaviour())
@@ -186,18 +193,22 @@ final class FakeGit: GitWorking {
         set { $0.made.append(name) }
         return Worktree(path: path, branch: "redcar/\(name)")
     }
-    func removeWorktree(at path: String, project: String) async throws {
+    func removeWorktree(at path: String, project: String) async throws -> String? {
         if let problem = behaviour.removalProblem { throw HostError(problem) }
         set { $0.removed.append(path) }
         try FileManager.default.removeItem(atPath: path)
+        return behaviour.kept
     }
+    func runnableFiles(in folder: String, changedOnly: Bool) async -> [RunnableFile] { changedOnly ? behaviour.runnable.changed : behaviour.runnable.all }
+    func repositories(at path: String) async -> [String] { behaviour.repositories[path] ?? [] }
     func changeCount(at path: String) async -> Agent.ChangeCount? { .init(files: 1, added: 2, removed: 3) }
     func changes(at path: String, scope: Changes.Scope) async throws -> Changes { Changes(base: path) }
     func shipPlan(for agent: Agent) async throws -> ShipPlan { ShipPlan(branch: agent.branch ?? "") }
-    func commit(at path: String, message: String) async throws {}
-    func push(at path: String) async throws {}
-    func openPullRequest(at path: String, title: String, body: String, draft: Bool) async throws -> Agent.PullRequest {
-        .init(number: 7, url: try #require(URL(string: "https://example.com/7")), state: draft ? .draft : .open)
+    func commit(at path: String, message: String, asShown plan: ShipPlan) async throws { set { $0.shipped.append(plan) } }
+    func push(at path: String, asShown plan: ShipPlan) async throws { set { $0.shipped.append(plan) } }
+    func openPullRequest(at path: String, title: String, body: String, draft: Bool, asShown plan: ShipPlan) async throws -> Agent.PullRequest {
+        set { $0.shipped.append(plan) }
+        return .init(number: 7, url: try #require(URL(string: "https://example.com/7")), state: draft ? .draft : .open)
     }
     func pullRequests(project: String, branches: [String]) async -> [String: Agent.PullRequest] {
         set { $0.pullCalls += 1 }
@@ -212,6 +223,8 @@ final class FakeWatcher: TriggerWatching {
     var onFire: ((Trigger, TriggerEvent) -> Void)?
     var onStatus: ((TriggerStatus) -> Void)?
     var watched: [Trigger] = []
+    var watchCalls = 0
+    var shown = TriggerPreview(problem: "previewed")
     var isStopped = false
     var asked: [(moment: Trigger.AgentCondition.Moment, text: String, among: [Trigger])] = []
     /// Matches slowly when set, so that a person can get in first.
@@ -219,10 +232,10 @@ final class FakeWatcher: TriggerWatching {
     /// Whether anything matches at all.
     var answers = true
 
-    func watch(_ triggers: [Trigger], everySeconds: Int) { watched = triggers }
+    func watch(_ triggers: [Trigger], everySeconds: Int) { watched = triggers; watchCalls += 1 }
     func stop() { isStopped = true }
     func checkNow(_ id: Trigger.ID) async {}
-    func preview(_ trigger: Trigger) async -> TriggerPreview { TriggerPreview(problem: "previewed") }
+    func preview(_ trigger: Trigger) async -> TriggerPreview { shown }
     func match(_ moment: Trigger.AgentCondition.Moment, text: String, agent: Agent, among triggers: [Trigger]) async -> Trigger? {
         asked.append((moment, text, triggers))
         try? await Task.sleep(for: delay)
@@ -243,7 +256,7 @@ final class FakeSummaries: SummaryWriting {
     let problem = Mutex<String?>(nil)
     let calls = Mutex(0)
     let since = Mutex<Date?>(nil)
-    func write(since: Date, agents: [Agent], recent: [Activity]) async throws -> MorningSummary {
+    func write(since: Date, agents: [Agent], recent: [Activity], waitsForNetwork: Bool) async throws -> MorningSummary {
         calls.withLock { $0 += 1 }
         try await Task.sleep(for: .milliseconds(50))
         if let problem = problem.withLock({ $0 }) { throw HostError(problem) }

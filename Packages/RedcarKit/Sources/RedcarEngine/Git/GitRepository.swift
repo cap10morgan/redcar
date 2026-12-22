@@ -38,6 +38,27 @@ extension Git {
         try? await text(["remote", "get-url", "--push", "origin"]).firstLine(limit: 2_000)
     }
 
+    /// Everywhere a push to origin would go: it can have several addresses. Nil if there is no `origin`.
+    func shownRemote() async -> String? {
+        try? await text(["remote", "get-url", "--push", "--all", "origin"]).split(separator: "\n").joined(separator: " and ").withoutCredentials
+    }
+
+    /// Finds out whether `branch` is on origin when git doesn't keep track of that by itself, as in a
+    /// shallow or single-branch clone.
+    func learnRemoteBranch(_ branch: String) async {
+        let tracking = "refs/remotes/origin/" + branch
+        let kept = ((try? await text(["config", "--get-all", "remote.origin.fetch"])) ?? "").split(separator: "\n")
+        guard !kept.contains(where: { $0.hasSuffix("refs/heads/*:refs/remotes/origin/*") }), let sha = await remoteHead(of: branch), await commit(sha) != nil else { return }
+        _ = try? await change(["update-ref", tracking, sha], timeout: .seconds(60))
+    }
+
+    /// The commit `branch` is at on origin itself. Nil if it isn't there or origin can't be reached.
+    func remoteHead(of branch: String) async -> String? {
+        guard await remoteURL() != nil else { return nil }
+        let ref = "refs/heads/" + branch
+        return try? await text(["ls-remote", "origin", ref]).split(separator: "\n").first { $0.hasSuffix("\t" + ref) }?.split(separator: "\t").first.map(String.init)
+    }
+
     /// Nil when no branch is checked out. Works before the first commit too.
     func currentBranch() async -> String? {
         try? await text(["symbolic-ref", "--quiet", "--short", "HEAD"])
