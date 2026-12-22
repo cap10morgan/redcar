@@ -228,7 +228,7 @@ import Testing
         try await box.commitAll("Main")
         try await box.git("push", "-q", "origin", "main")
         #expect(try await look(box, tree.path, tree.branch)?.commits == 1)
-        await #expect(throws: HostError.self) { try await box.worker.removeWorktree(at: tree.path, project: box.shop) }
+        await #expect(throws: HostError.self) { try await box.worker.removeWorktree(tree, project: box.shop) }
     }
 
     @Test func repositoriesInsideAreSearched() async throws {

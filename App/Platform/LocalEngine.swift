@@ -14,12 +14,29 @@ enum LocalEngine {
     static func start() -> Engine {
         if let engine { return engine }
         let storage = LaunchOptions.current.dataFolder.map(Storage.init(root:)) ?? .standard
-        let new = Engine.standard(storage: storage, hostName: Host.current().localizedName ?? "This Mac", appVersion: Bundle.main.version)
+        let new: Engine
+        do {
+            new = try Engine.standard(storage: storage, hostName: Host.current().localizedName ?? "This Mac", appVersion: Bundle.main.version)
+        } catch {
+            refuse(error.localizedDescription)
+        }
         engine = new
         new.start()
         // A napping app would check late and miss its schedules. The Mac may still go to sleep.
         activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Watching for triggers and running agents")
         return new
+    }
+
+    /// Another copy has the folder, so there is nothing this one could show.
+    private static func refuse(_ reason: String) -> Never {
+        NSApplication.shared.setActivationPolicy(.regular)
+        let alert = NSAlert()
+        alert.messageText = reason
+        alert.informativeText = "Two copies would undo each other’s changes and both start agents. Quit the other one first."
+        alert.addButton(withTitle: "Quit")
+        NSApplication.shared.activate()
+        alert.runModal()
+        exit(0)
     }
 
     static func shutdown() async {

@@ -29,6 +29,14 @@ import Testing
         await #expect(throws: CheckFailure("The script failed with exit code 3: no luck")) {
             try await ScriptSource().items("echo no luck >&2; exit 3")
         }
+        // However well the last command copes with having nothing to read.
+        await #expect(throws: CheckFailure("The script failed with exit code 4: offline")) {
+            try await ScriptSource().items(#"(echo offline >&2; exit 4) | while read -r id; do echo "{\"id\":\"$id\"}"; done"#)
+        }
+        await #expect(throws: CheckFailure("The script failed with exit code 1: grep fails when it finds nothing. If that is fine, use { grep … || true; }.")) {
+            try await ScriptSource().items("echo a | grep b | cat")
+        }
+        #expect(try await ScriptSource().items("echo a | { grep b || true; } | cat").isEmpty)
     }
 
     /// Something left running would otherwise keep the check open for as long as it lives.

@@ -178,6 +178,7 @@ final class FakeGit: GitWorking {
         var runnable: (all: [RunnableFile], changed: [RunnableFile]) = ([], [])
         /// By project path.
         var repositories: [String: [String]] = [:]
+        var currentRepositories: [String: String] = [:]
     }
 
     private let state = Mutex(Behaviour())
@@ -195,14 +196,15 @@ final class FakeGit: GitWorking {
         set { $0.made.append(name) }
         return Worktree(path: path, branch: "redcar/\(name)")
     }
-    func removeWorktree(at path: String, project: String) async throws -> String? {
+    func removeWorktree(_ worktree: Worktree, project: String) async throws -> String? {
         if let problem = behaviour.removalProblem { throw HostError(problem) }
-        set { $0.removed.append(path) }
-        try FileManager.default.removeItem(atPath: path)
+        set { $0.removed.append(worktree.path) }
+        try FileManager.default.removeItem(atPath: worktree.path)
         return behaviour.kept
     }
     func runnableFiles(in folder: String, changedOnly: Bool) async -> [RunnableFile] { changedOnly ? behaviour.runnable.changed : behaviour.runnable.all }
     func repositories(at path: String) async -> [String] { behaviour.repositories[path] ?? [] }
+    func currentRepository(at path: String) async -> String? { behaviour.currentRepositories[path] }
     func changeCount(at path: String) async -> Agent.ChangeCount? { .init(files: 1, added: 2, removed: 3) }
     func unpushed(_ question: UnpushedQuestion, tell: @escaping @Sendable (UnpushedNews) -> Void) async throws -> Agent.Unpushed? {
         guard let unpushed = behaviour.unpushed else { throw HostError("Another git process seems to be running.") }

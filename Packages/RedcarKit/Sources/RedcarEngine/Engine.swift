@@ -34,6 +34,8 @@ public final class Engine {
     let render: Render
     let now: @Sendable () -> Date
 
+    /// On the folder in `disk`, until everything is written.
+    var lock: FolderLock?
     private let launcher: ClaudeLauncher
     private let timing: AgentSession.Timing
     private let refreshEvery: Duration
@@ -64,6 +66,8 @@ public final class Engine {
     private var openLooks: [Agent.ID: UUID] = [:]
     /// Agents whose pull request is to be asked about after the next look at their folder.
     private var wantsPullRequest: Set<Agent.ID> = []
+    /// What GitHub last called each project's repository, by the project's path.
+    var currentNames: [String: (name: String, at: Date)] = [:]
     /// Being taken away; nothing more may be asked of them.
     var removing: Set<Agent.ID> = []
 
@@ -155,6 +159,7 @@ public final class Engine {
         disk.flush()
         for feed in feeds.values { feed.close() }
         feeds = [:]
+        lock = nil
     }
 
     // MARK: - Files

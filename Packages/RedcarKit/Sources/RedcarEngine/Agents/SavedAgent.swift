@@ -37,6 +37,8 @@ struct PendingWork: Codable, Sendable {
     var outbox: [Outgoing] = []
     /// Replies sent by triggers since a person last spoke.
     var automaticAnswers = 0
+    /// The triggers that sent them. Each has its say once, or it would answer what came of its own answer.
+    var repliers: [Trigger.ID]?
     /// The agent triggers that led to this agent, to stop them setting each other off for ever.
     var lineage: [Trigger.ID] = []
     /// The last thing it asked that a standing answer could cover, kept after it is answered:
@@ -44,6 +46,8 @@ struct PendingWork: Codable, Sendable {
     var lastQuestion: String?
     /// A question it ended a turn with, until someone answers it, even while something else goes on.
     var openQuestion: Agent.Request?
+    /// That question while its answer is queued, in case the answer is taken back.
+    var answeredQuestion: Agent.Request?
     /// Set while it waits for a yes to the folder's own settings.
     var folderRequest: FolderRequest?
     /// Its place in the queue, while queued.

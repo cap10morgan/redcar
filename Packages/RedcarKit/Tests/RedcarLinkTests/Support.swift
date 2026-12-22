@@ -41,8 +41,8 @@ final class TestHost: Sendable {
         server = LinkServer(
             identity: identity ?? self.identity, trust: trust ?? self.trust, info: HostInfo(id: UUID(), name: "Studio", appVersion: "1.0"),
             limits: limits, version: version
-        ) { name in
-            served.add(name)
+        ) { device in
+            served.add(device.name)
             return client
         }
     }

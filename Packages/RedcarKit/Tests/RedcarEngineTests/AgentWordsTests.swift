@@ -14,6 +14,9 @@ import Testing
         ("**Shall I go ahead?**", "**Shall I go ahead?**"),
         ("All set.\n\nPlease let me know which of the two you want.", "Please let me know which of the two you want."),
         ("Is the staging database safe to reset?", "Is the staging database safe to reset?"),
+        ("Would you like me to post these findings as review comments, fix any of them, or do something else?", "Would you like me to post these findings as review comments, fix any of them, or do something else?"),
+        ("Should I post these on the pull request, or is there anything else you'd like me to look at first?", "Should I post these on the pull request, or is there anything else you'd like me to look at first?"),
+        ("I found 2 things.\n\nDo you want me to:\n- write up these findings as review comments\n- apply fixes, or\n- something else?", "Do you want me to:\n\n- write up these findings as review comments\n- apply fixes, or\n- something else?"),
         ("Findings:\n- a\n- b\n\nHow would you like to proceed?\n\n---", "How would you like to proceed?"),
     ])
     func turnsThatEndInAQuestion(text: String, question: String) {
@@ -25,6 +28,10 @@ import Testing
         "Why did it fail? Because the cache was stale. I fixed it.",
         "What changed?\n\n- The total\n- The tests",
         "All done. Is there anything else you'd like me to do?",
+        "All done. Anything else?",
+        "All done. Would you like any changes, or is there anything else I can do?",
+        "All done. Do you need something else or shall we stop here?",
+        "This is what you asked for:\n- The total\n- The tests",
         "Done. Let me know if you want any changes.",
         "Should I have used a lock? No, one thread does all the work.",
         "Here is the regex:\n\n```\n^colou?r?\n```",

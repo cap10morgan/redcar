@@ -11,6 +11,23 @@ protocol SecretStoring: Sendable {
     func delete() throws
 }
 
+/// A file only the user can read. For trying Redcar out in a folder of its own, where it must neither use
+/// nor disturb the real sign-in.
+struct SecretFile: SecretStoring {
+    var url: URL
+
+    func read() throws -> Data? { FileManager.default.fileExists(atPath: url.path) ? try Data(contentsOf: url) : nil }
+
+    func save(_ secret: Data) throws {
+        try delete()
+        guard FileManager.default.createFile(atPath: url.path, contents: secret, attributes: [.posixPermissions: 0o600]) else {
+            throw HostError("Redcar couldn’t write to \(url.path).")
+        }
+    }
+
+    func delete() throws { if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) } }
+}
+
 /// One item in the user's login keychain.
 struct KeychainItem: SecretStoring {
     var service: String

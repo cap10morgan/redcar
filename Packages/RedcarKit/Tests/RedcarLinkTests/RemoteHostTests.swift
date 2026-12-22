@@ -84,7 +84,7 @@ struct RemoteHostTests {
             await eventually("connection \(connection) is up") { await remote.connection == .connected && host.served.all.count == connection }
             proxy.cut()
         }
-        let error = await #expect(throws: HostError.self) { try await answer.value }
+        let error = await #expect(throws: UnconfirmedError.self) { try await answer.value }
         #expect(error?.message.contains("Check whether this went through") == true)
         #expect(await counting.performed.count == 1)
         await counting.open()
@@ -124,12 +124,53 @@ struct RemoteHostTests {
         let running = Task { try await remote.perform(.writeSummaryNow) }
         await eventually("the host is at it") { await counting.performed.count == 1 }
         host.server.stop()
-        let uncertain = await #expect(throws: HostError.self) { try await running.value }
+        let uncertain = await #expect(throws: UnconfirmedError.self) { try await running.value }
         #expect(uncertain?.message.contains("Check whether this went through") == true)
         let unsent = await #expect(throws: HostError.self) { try await remote.perform(.writeSummaryNow) }
         #expect(unsent?.message.contains("Not connected to Studio") == true)
         await remote.stop()
         await #expect(throws: HostError.self) { try await remote.perform(.writeSummaryNow) }
+        await counting.open()
+    }
+
+    @Test func whatBecameOfACommandIsKnownOnceTheMacIsBack() async throws {
+        let counting = CountingHost()
+        let host = try await TestHost(counting).start()
+        let proxy = try Proxy(to: host.endpoint), way = try await proxy.start(), isUp = Mutex(true)
+        var timing = RemoteHost.Timing.fast
+        timing.grace = .milliseconds(300)
+        let remote = RemoteHost(identity: host.newDevice(), key: host.identity.fingerprint, name: "Studio", timing: timing, routes: { isUp.withLock { $0 } ? [way] : [] })
+        await remote.start()
+        await eventually("it connects") { await remote.connection == .connected }
+        let running = Task { try await remote.perform(.writeSummaryNow) }
+        await eventually("the host is at it") { await counting.performed.count == 1 }
+        isUp.withLock { $0 = false }
+        proxy.cut()
+        let error = try #require(await #expect(throws: UnconfirmedError.self) { try await running.value })
+        let outcome = Task { try await error.outcome() }
+        // Longer than a command waits otherwise.
+        try await Task.sleep(for: .seconds(1))
+        await counting.open()
+        isUp.withLock { $0 = true }
+        await remote.nudge()
+        #expect(try await outcome.value == .done)
+        #expect(try await error.outcome() == .done, "asked again")
+        #expect(await counting.performed.count == 1)
+        await remote.stop()
+        proxy.stop()
+    }
+
+    @Test func aDeviceRemovedInTheMiddleDoesNotSayThatNothingWasDone() async throws {
+        let counting = CountingHost()
+        let host = try await TestHost(counting).start(), device = host.newDevice()
+        let remote = await host.remote(device)
+        await eventually("it connects") { await remote.connection == .connected }
+        let running = Task { try await remote.perform(.writeSummaryNow) }
+        await eventually("the host is at it") { await counting.performed.count == 1 }
+        host.server.remove(device.fingerprint.id)
+        let error = await #expect(throws: UnconfirmedError.self) { try await running.value }
+        #expect(error?.message.contains("no longer allows this device") == true && error?.message.contains("Check whether this went through") == true)
+        await remote.stop()
         await counting.open()
     }
 
@@ -171,10 +212,14 @@ struct RemoteHostTests {
         await eventually("the host is at it") { await counting.performed.count == 1 }
         first.server.stop()
         let second = try await TestHost(counting, identity: identity, trust: trust).start(on: port)
-        let error = await #expect(throws: HostError.self) { try await running.value }
+        let error = await #expect(throws: UnconfirmedError.self) { try await running.value }
         #expect(error?.message.contains("Check whether this went through") == true)
         #expect(await counting.performed.count == 1)
+        // It won't ever know, and says so rather than do it again.
+        await #expect(throws: UnconfirmedError.self) { try await error?.outcome() }
+        #expect(await counting.performed.count == 1)
         await remote.stop()
+        await #expect(throws: UnconfirmedError.self) { try await error?.outcome() }
         await counting.open()
         second.server.stop()
     }

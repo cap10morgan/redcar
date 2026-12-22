@@ -12,10 +12,15 @@ public actor DemoHost: HostClient {
         self.transcripts = transcripts
     }
 
-    /// A Mac on its first launch: nothing running, nothing signed in.
+    /// A Mac on its first launch: nothing running, nothing signed in, and so not even the morning summary on.
     public static func empty() -> DemoHost {
         DemoHost(state: HostState(
             host: HostInfo(id: UUID(), name: "Mac Studio", appVersion: "1.0"),
+            triggers: StarterTriggers.make().map { starter in
+                var trigger = starter
+                trigger.isOn = false
+                return TriggerStatus(trigger: trigger)
+            },
             services: [
                 ServiceStatus(service: .claude, condition: .needsSetup("Install Claude Code, then check again.")),
                 ServiceStatus(service: .github, condition: .needsSetup("Run “gh auth login” in Terminal.")),
@@ -77,6 +82,10 @@ public actor DemoHost: HostClient {
         case .markRead(let id): try change(id) { $0.isUnread = false }; return .done
         case .remove(let id, _): send(.agentRemoved(id)); return .done
         case .openTranscript(let id): return .transcript(transcripts[id] ?? [])
+        case .loadTranscriptPart(let id, _, _):
+            let entries = (transcripts[id] ?? []).enumerated().map { TranscriptPart.Entry(place: $0, item: $1) }
+            // It counts anew each time, so whoever asks gets everything.
+            return .transcriptPart(TranscriptPart(entries: entries, mark: .init(run: UUID(), revision: 1), rest: 0))
         case .closeTranscript: return .done
         case .loadChanges: return .changes(Self.sampleChanges)
         case .draftTrigger(let text, let revising):

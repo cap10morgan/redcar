@@ -60,6 +60,13 @@ extension GitWorker {
             .compactMap { GitHubAddress($0.address) }.map { "\($0.owner)/\($0.name)" }
     }
 
+    public func currentRepository(at path: String) async -> String? {
+        guard let address = await git(path).remoteURL().flatMap(GitHubAddress.init) else { return nil }
+        let host = address.enterpriseHost.map { ["--hostname", $0] } ?? []
+        guard let answer = try? await gh(["api", "repos/\(address.owner)/\(address.name)", "--jq", ".full_name"] + host, in: path), answer.succeeded else { return nil }
+        return answer.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     public func pullRequests(project: String, branches: [String]) async -> [String: Agent.PullRequest] {
         await pullRequests(project: project, branches: branches, includingEarlier: false)
     }

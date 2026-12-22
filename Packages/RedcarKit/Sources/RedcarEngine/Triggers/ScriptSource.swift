@@ -7,13 +7,16 @@ struct ScriptSource: Sendable {
     typealias Runner = @Sendable (_ script: String) async throws -> Shell.Output
 
     var run: Runner = { script in
-        try await Shell.run("/bin/sh", ["-c", script], in: NSHomeDirectory(), timeout: .seconds(60), endsLeftovers: true)
+        // Without pipefail, a first command that fails looks like one that found nothing.
+        try await Shell.run("/bin/sh", ["-o", "pipefail", "-c", script], in: NSHomeDirectory(), timeout: .seconds(60), endsLeftovers: true)
     }
 
     func items(_ script: String) async throws -> [FoundItem] {
         let output = try await run(script)
         guard output.succeeded else {
-            let reason = output.errorText.split(whereSeparator: \.isNewline).last.map { ": \(PromptTemplate.oneLine(String($0), limit: 200))" } ?? "."
+            let words = output.errorText.split(whereSeparator: \.isNewline).last.map { PromptTemplate.oneLine(String($0), limit: 200) }
+                ?? (output.status == 1 && script.contains("grep") ? "grep fails when it finds nothing. If that is fine, use { grep … || true; }." : nil)
+            let reason = words.map { ": \($0)" } ?? "."
             throw CheckFailure("The script failed with exit code \(output.status)\(reason)")
         }
         return try Self.parse(output.text)

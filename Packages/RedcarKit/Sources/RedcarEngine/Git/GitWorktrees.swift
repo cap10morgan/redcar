@@ -108,21 +108,19 @@ extension GitWorker {
         }
     }
 
-    public func removeWorktree(at path: String, project: String) async throws -> String? {
+    public func removeWorktree(_ worktree: Worktree, project: String) async throws -> String? {
         let main = try await checkout(project)
-        return try await turns.take(main) { try await removeWorktree(at: path, of: main) }
+        return try await turns.take(main) { try await removeWorktree(at: worktree.path, made: worktree.branch, of: main) }
     }
 
-    private func removeWorktree(at path: String, of main: Git) async throws -> String? {
+    private func removeWorktree(at path: String, made branch: String, of main: Git) async throws -> String? {
         let name = "“\((path as NSString).lastPathComponent)”"
         let wanted = path.realPath
         let worktrees = try await main.worktrees()
         guard let entry = worktrees.dropFirst().first(where: { $0.path.realPath == wanted }) else {
             throw HostError("\(name) isn't a worktree of “\((main.folder as NSString).lastPathComponent)”, so Redcar won't remove it.")
         }
-        guard let branch = entry.branch, branch.hasPrefix(Self.branchPrefix) else {
-            throw HostError("\(name) isn't on a branch Redcar made, so Redcar won't remove it.")
-        }
+        guard branch.hasPrefix(Self.branchPrefix) else { throw HostError("Redcar didn't make \(name), so it won't remove it.") }
         if let reason = entry.lockReason {
             throw HostError("\(name) is locked\(reason.isEmpty ? "" : " (\(reason))"), so Redcar won't remove it.")
         }
@@ -138,17 +136,27 @@ extension GitWorker {
             hasSubmodules = try await checkRepositories(inside: checkout, worktrees, name)
         }
         let base = await main.base()
-        await main.learnRemoteBranch(branch)
-        let ref = "refs/heads/" + branch, isMerged = await isMerged(ref, into: base, in: main)
-        // How many commits would be lost with this branch: neither on origin nor merged.
-        let unsaved = isMerged ? 0 : try await main.countCommits(on: ref, notOn: ["--remotes=origin"] + (base.map { [$0.ref] } ?? []))
-        guard unsaved == 0 else {
-            let commits = unsaved == 1 ? "1 commit that isn't" : "\(unsaved) commits that aren't"
+        func refuse(toLose commits: Int) async throws {
+            guard commits > 0 else { return }
+            let words = commits == 1 ? "1 commit that isn't" : "\(commits) commits that aren't"
             guard await main.remoteURL() != nil else {
-                throw HostError("\(name) has \(commits) in \(base?.name ?? "another branch") yet. Merge \(unsaved == 1 ? "it" : "them") first.")
+                throw HostError("\(name) has \(words) in \(base?.name ?? "another branch") yet. Merge \(commits == 1 ? "it" : "them") first.")
             }
-            throw HostError("\(name) has \(commits) pushed. Push \(unsaved == 1 ? "it" : "them") first.")
+            throw HostError("\(name) has \(words) pushed. Push \(commits == 1 ? "it" : "them") first.")
         }
+        if entry.branch != branch {
+            // A review has the pull request checked out here. Its branch, if it has one, stays: it isn't Redcar's.
+            if FileManager.default.fileExists(atPath: entry.path) {
+                try await refuse(toLose: try await unpushed(.init(path: entry.path, project: main.folder, branch: nil, since: .distantFuture)) { _ in }?.commits ?? 0)
+            } else if entry.branch == nil, let head = entry.head {
+                try await refuse(toLose: try await main.countCommits(on: head, notOn: ["--branches", "--remotes"]))
+            }
+        }
+        await main.learnRemoteBranch(branch)
+        let ref = "refs/heads/" + branch, isThere = await !main.existing([ref]).isEmpty
+        let isMerged = isThere ? await isMerged(ref, into: base, in: main) : true
+        // How many commits would be lost with this branch: neither on origin nor merged.
+        try await refuse(toLose: isMerged ? 0 : try await main.countCommits(on: ref, notOn: ["--remotes=origin"] + (base.map { [$0.ref] } ?? [])))
         // What git remembers of origin may be out of date: a branch deleted there lives only here, and only
         // until the next `git fetch --prune`.
         var isBranchSaved = isMerged
@@ -212,10 +220,11 @@ extension GitWorker {
         guard let log = try? await checkout.text(["log", "--walk-reflogs", "--format=%H %gs", "HEAD"]) else { return [] }
         let entries = log.split(separator: "\n").map { $0.split(separator: " ", maxSplits: 1) }
         var left: [String] = []
+        let saved = ["--all"] + (await memory.pushed(in: checkout.sharedFolder(), checkout))
         // Newest first, so what a checkout left is in the entry after it.
         for (entry, before) in zip(entries, entries.dropFirst()) where entry.count == 2 && entry[1].hasPrefix("checkout: moving from ") {
             let sha = String(before[0])
-            guard try await checkout.countCommits(on: sha, notOn: ["--all"]) > 0 else { continue }
+            guard try await checkout.countCommits(on: sha, notOn: saved) > 0 else { continue }
             let branch = "\(Self.branchPrefix)kept-\(sha.prefix(8))"
             let made = try await checkout.change(["branch", "--no-track", branch, sha], timeout: .seconds(60))
             guard made.succeeded else { throw HostError("Commit \(sha.prefix(8)) is on no branch, and Git couldn't make one for it.\(made.output.asDetail)") }

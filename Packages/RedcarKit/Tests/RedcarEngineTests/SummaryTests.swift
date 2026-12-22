@@ -190,10 +190,12 @@ import Testing
         #expect(facts.gaps == [GitHubClient.signedOut, JiraClient.signedOut])
     }
 
-    @Test func previousWorkdaySkipsTheWeekend() throws {
-        #expect(SummaryWriter.previousWorkday(before: try moment("2026-12-21 08:30"), calendar: losAngeles) == (try moment("2026-12-18 00:00")))
-        #expect(SummaryWriter.previousWorkday(before: try moment("2026-12-22 08:30"), calendar: losAngeles) == (try moment("2026-12-21 00:00")))
-        #expect(SummaryWriter.previousWorkday(before: try moment("2026-03-09 08:30"), workdays: Set(1...7), calendar: losAngeles) == (try moment("2026-03-08 00:00")))
+    @Test func theSummaryLooksBackPastTheWeekend() throws {
+        #expect(Engine.previousWorkingDay(before: try moment("2026-12-21 08:30"), calendar: losAngeles) == (try moment("2026-12-18 00:00")))
+        #expect(Engine.previousWorkingDay(before: try moment("2026-12-20 08:30"), calendar: losAngeles) == (try moment("2026-12-18 00:00")))
+        #expect(Engine.previousWorkingDay(before: try moment("2026-12-22 08:30"), calendar: losAngeles) == (try moment("2026-12-21 00:00")))
+        // The clocks changed on that Sunday.
+        #expect(Engine.previousWorkingDay(before: try moment("2026-03-09 08:30"), calendar: losAngeles) == (try moment("2026-03-06 00:00")))
     }
 
     // MARK: Writing

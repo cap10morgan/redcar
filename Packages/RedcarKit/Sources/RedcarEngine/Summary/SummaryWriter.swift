@@ -13,23 +13,12 @@ public struct SummaryWriter: SummaryWriting {
 
     /// `reviewSearch` is the GitHub search for pull requests waiting for the user's review, for
     /// teams that don't use review requests. Nil means `review-requested:@me`.
-    public init(claude: any ClaudeAnswering = ClaudeOneShot(), reviewSearch: @escaping @Sendable () async -> String? = { nil }) {
-        self.init(claude: claude, collector: SummaryCollector(), reviewSearch: reviewSearch)
-    }
-
     init(claude: any ClaudeAnswering, collector: SummaryCollector, reviewSearch: @escaping @Sendable () async -> String? = { nil }, calendar: Calendar = .autoupdatingCurrent, now: @escaping @Sendable () -> Date = { .now }) {
         self.claude = claude
         self.collector = collector
         self.reviewSearch = reviewSearch
         self.calendar = calendar
         self.now = now
-    }
-
-    /// The start of the previous working day: Friday, on a Monday.
-    public static func previousWorkday(before date: Date, workdays: Set<Int> = Trigger.Schedule.workdays, calendar: Calendar = .autoupdatingCurrent) -> Date {
-        let today = calendar.startOfDay(for: date)
-        let earlier = (1...7).compactMap { calendar.date(byAdding: .day, value: -$0, to: today) }
-        return earlier.first { workdays.contains(calendar.component(.weekday, from: $0)) } ?? earlier.first ?? today
     }
 
     public func write(since: Date, agents: [Agent], recent: [Activity], waitsForNetwork: Bool) async throws -> MorningSummary {

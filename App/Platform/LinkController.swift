@@ -3,6 +3,7 @@ import Network
 import Observation
 import RedcarLink
 import RedcarModel
+import Synchronization
 #if os(macOS)
 import AppKit
 import RedcarEngine
@@ -105,9 +106,10 @@ final class LinkController {
         for mac in trust.macs { connect(to: mac) }
         updateLooking()
         if let localClient {
+            let clients = DeviceClients(make: localClient)
             server = LinkServer(identity: identity, trust: trust, info: info, onEvent: { [weak self] event in
                 Task { @MainActor in self?.happened(event) }
-            }, client: { name in localClient(name) })
+            }, client: { clients[$0] })
             followSettings()
         }
         network.pathUpdateHandler = { [weak self] _ in
@@ -542,4 +544,22 @@ private struct Places: Sendable {
         return MacAddress(name)?.host
     }
     #endif
+}
+
+/// One client for each device, however often it connects: what it was shown before the connection broke is
+/// still what its owner looked at when they press Push.
+private final class DeviceClients: Sendable {
+    private struct Key: Hashable { var id: UUID, name: String }
+    private let make: @Sendable (String?) -> any HostClient
+    private let known = Mutex<[Key: any HostClient]>([:])
+
+    init(make: @escaping @Sendable (String?) -> any HostClient) { self.make = make }
+
+    subscript(device: TrustStore.Device) -> any HostClient {
+        known.withLock { known in
+            let key = Key(id: device.id, name: device.name), client = known[key] ?? make(device.name)
+            known[key] = client
+            return client
+        }
+    }
 }

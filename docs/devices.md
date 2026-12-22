@@ -77,12 +77,18 @@ An iPhone or iPad is connected only while Redcar is open. It reconnects when you
 
 ### Keys instead of passwords
 
-Each device makes one P-256 key pair and keeps the private key in its Keychain, on that device only:
-not in iCloud, and not usable from a backup restored onto another device. Pairing gives each side
-the other's public key. No password or shared secret exists, so none can leak.
+Each device makes one P-256 key pair and keeps the private key in its Keychain, never in iCloud.
+Pairing gives each side the other's public key. No password or shared secret exists, so none can leak.
 
-A Mac app built from source without a developer team can't use the newer, stricter Keychain. Redcar
-then uses the Mac's login Keychain, and macOS may ask for permission again after each new build.
+On an iPhone or iPad, and in a Mac app signed by a developer team, the key stays on that device: it
+can't be used from a backup restored onto another one.
+
+**A Mac app built without a developer team, as the README describes, is different.** It can only use
+the Mac's login Keychain. That is a file: it is part of the Mac's backups, still locked with your login
+password, and moves to a new Mac with your account. The key then works on both Macs. If a backup gets
+into the wrong hands, or you give the old Mac away without erasing it, delete "Redcar device key" in
+Keychain Access and open Redcar again. Then remove this Mac from your other devices and pair them anew.
+macOS may also ask for permission again after each new build.
 
 Every connection uses TLS 1.3, and both sides have to prove that they hold their key. Redcar accepts
 exactly the keys it was paired with. Certificate authorities, names and addresses play no part: they
@@ -114,6 +120,8 @@ side to say yes.
 - If the connection doesn't come back within a few seconds, the command fails and says whether it
   may have gone through.
 - A device that can't keep up gets the current state once it has caught up, not everything it missed.
+- Long conversations arrive in parts, the newest first. Answers and news go in between, and a part that
+  has arrived isn't sent again.
 - Devices can't change a Mac's settings, including whether devices may connect, and can't sign it in
   to or out of Jira. Only the Mac itself can.
 - What a device does is done under the name it was paired with.

@@ -16,11 +16,13 @@ public protocol GitWorking: Sendable {
     func project(at path: String) async throws -> Project
     /// The GitHub repositories this is a checkout of, as `owner/name`, origin's first.
     func repositories(at path: String) async -> [String]
+    /// What GitHub calls origin's repository now. Git goes on using an old name after a rename. Nil if GitHub can't say.
+    func currentRepository(at path: String) async -> String?
     /// A peer folder `<repo>-<name>` on a new branch `redcar/<name>` from the freshly fetched default branch.
     func makeWorktree(for project: Project, name: String) async throws -> Worktree
-    /// Throws, and removes nothing, if there is uncommitted or unpushed work. Returns what a person
-    /// should know about what was kept, if anything was.
-    func removeWorktree(at path: String, project: String) async throws -> String?
+    /// Removes one that `makeWorktree` made, whatever is checked out there by now. Throws, and removes nothing,
+    /// if there is uncommitted or unpushed work. Returns what a person should know about what was kept, if anything was.
+    func removeWorktree(_ worktree: Worktree, project: String) async throws -> String?
     /// What the folder itself has Claude Code run without asking. With `changedOnly`, just what its branch
     /// adds to or changes from the default branch.
     func runnableFiles(in folder: String, changedOnly: Bool) async -> [RunnableFile]

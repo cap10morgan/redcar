@@ -1,6 +1,3 @@
-#if os(macOS)
-import RedcarModel
-
 /// What a new Redcar comes with. Everything is off except the morning summary.
 public enum StarterTriggers {
     public static func make() -> [Trigger] {
@@ -10,7 +7,7 @@ public enum StarterTriggers {
             then: .startAgent(AgentPlan(prompt: """
             Review pull request {{url}} by {{author}}: {{title}}
 
-            Check out its branch with “gh pr checkout {{number}}” and read the whole change in context. Look for bugs, missing cases and anything that will be hard to maintain. If the pull request names a ticket, check that it does what the ticket asks.
+            Check it out with “gh pr checkout {{number}} --detach” and read the whole change in context. Look for bugs, missing cases and anything that will be hard to maintain. If the pull request names a ticket, check that it does what the ticket asks.
 
             List your findings with the most important first, each with the file and line. Don’t post anything on GitHub. When you’re done, ask me what to do next.
 
@@ -46,4 +43,3 @@ public enum StarterTriggers {
         ]
     }
 }
-#endif

@@ -45,6 +45,9 @@ public enum HostCommand: Codable, Hashable, Sendable {
     case remove(Agent.ID, deletingWorktree: Bool)
     /// Returns `.transcript` and starts `.transcript` updates for this viewer.
     case openTranscript(Agent.ID)
+    /// The same in pieces, for viewers that are far away: `.transcriptPart` with the newest entries that changed
+    /// after `since`, as many as go in one. Ask again with `before` for the rest.
+    case loadTranscriptPart(Agent.ID, since: TranscriptMark?, before: Int?)
     case closeTranscript(Agent.ID)
     case loadChanges(Agent.ID, Changes.Scope)
     /// Reads only. Each step below changes something, and only when the user presses its button. It is
@@ -92,6 +95,7 @@ public enum HostResult: Codable, Hashable, Sendable {
     case done
     case agent(Agent.ID)
     case transcript([TranscriptItem])
+    case transcriptPart(TranscriptPart)
     case changes(Changes)
     case shipPlan(ShipPlan)
     case files([String])
@@ -100,6 +104,23 @@ public enum HostResult: Codable, Hashable, Sendable {
     case message(String, images: [Data])
     case draft(TriggerDraft)
     case preview(TriggerPreview)
+}
+
+/// The connection went after a command was sent and before its answer came. It may have been carried out, so
+/// never say that it wasn't.
+public struct UnconfirmedError: LocalizedError, Sendable {
+    public var message: String
+    /// Asks the host what became of the command, as soon as it is back, and returns or throws that. However long
+    /// it takes; the command is carried out once. Throws this kind of error again if nobody will ever know,
+    /// for example because the host has restarted.
+    public let outcome: @Sendable () async throws -> HostResult
+
+    public init(_ message: String, outcome: @escaping @Sendable () async throws -> HostResult) {
+        self.message = message
+        self.outcome = outcome
+    }
+
+    public var errorDescription: String? { message }
 }
 
 /// An error whose message is ready to show to a person.

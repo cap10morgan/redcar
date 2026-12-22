@@ -71,7 +71,66 @@ import Testing
         }
     }
 
+    @Test(arguments: ["permit ls", "plan Do it"])
+    func aMessageForLaterLeavesTheRequestOpen(_ prompt: String) async throws {
+        try await withHost(TestHost()) { host in
+            let id = try await host.start(prompt)
+            try await host.wait(id, .waiting)
+            let request = try #require(host.agent(id).request)
+            try await host.say(id, "say By the way")
+            #expect(host.agent(id).state == .waiting && host.agent(id).request == request)
+            #expect(host.agent(id).queuedMessages == ["say By the way"])
+            try await host.reply(id, .allow)
+            try await host.wait(id, .finished)
+            #expect(host.agent(id).outcome == "By the way" && host.decisions.count == 1)
+        }
+    }
+
+    @Test func anAnswerTakenBackLeavesTheQuestionOpen() async throws {
+        try await withHost(TestHost()) { host in
+            let id = try await host.start("aside works Which database should I use?")
+            try await host.wait(id, .waiting)
+            try await host.wait("the other work") { (try? host.session(id).turnNumber) == 2 }
+            let request = try #require(host.agent(id).request)
+            try await host.reply(id, .text("say Postgres"))
+            try await host.say(id, "say Or MySQL")
+            _ = try await host.client.perform(.unqueueMessage(id, "say Postgres"))
+            // Something is still said to it.
+            #expect(host.agent(id).state == .working)
+            _ = try await host.client.perform(.unqueueMessage(id, "say Or MySQL"))
+            #expect(host.agent(id).state == .waiting && host.agent(id).request?.id == request.id)
+            try await host.reply(id, .text("say SQLite"))
+            #expect(host.agent(id).state == .working && host.agent(id).queuedMessages == ["say SQLite"])
+        }
+    }
+
     // MARK: Whose turn it is to answer
+
+    @Test func aTriggerDoesNotAnswerWhatCameOfItsOwnAnswer() async throws {
+        try await withHost(TestHost()) { host in
+            try await host.add(Trigger(name: "Post them", isOn: true, when: asking("what next"), then: .reply(text: "aside permits Posted. What should I do next?")))
+            let id = try await host.start("say What should I do next?")
+            try await host.wait("the permission") { if case .permission? = host.agent(id).request?.kind { true } else { false } }
+            // A yes says nothing new.
+            try await host.reply(id, .allow)
+            try await host.wait("the question") { host.agent(id).request?.summary == "Posted. What should I do next?" }
+            #expect(host.said.count == 2)
+            #expect(try host.session(id).work.repliers?.count == 1)
+
+            try await host.say(id, "say And now what should I do?")
+            try await host.wait("the reply to that") { host.said.count == 4 }
+        }
+    }
+
+    @Test func aTriggerRepliesOnceWhenAnAgentFinishes() async throws {
+        try await withHost(TestHost()) { host in
+            try await host.add(Trigger(name: "Test it", isOn: true, when: .agent(.init(moment: .finishes)), then: .reply(text: "say The tests pass")))
+            let id = try await host.start("say Done")
+            try await host.wait("the reply") { host.said.contains("say The tests pass") && host.agent(id).state == .finished }
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(host.said.count { $0 == "say The tests pass" } == 1)
+        }
+    }
 
     @Test func recentSaysAnAgentWaitsOnlyWhenItReallyDoes() async throws {
         try await withHost(TestHost()) { host in
@@ -111,6 +170,34 @@ import Testing
         }
     }
 
+    /// Whether Claude has to be ended because it doesn't listen, or because only its subagents are at work.
+    @Test(arguments: ["deaf", "delegate"])
+    func whatIsSaidAfterStopIsSentToANewProcess(_ prompt: String) async throws {
+        try await withHost(TestHost(stopPatience: .milliseconds(300))) { host in
+            let id = try await host.start(prompt)
+            try await host.wait("the work") { host.agent(id).activity == (prompt == "deaf" ? "Waiting a long time" : "Waiting for a subagent: Take for ever") }
+            _ = try await host.client.perform(.interrupt(id))
+            try await host.say(id, "say Do this instead")
+            try await host.wait(id, .finished)
+            #expect(host.agent(id).outcome == "Do this instead" && host.launches.count == 2)
+            #expect(try await host.transcript(id).contains { $0.kind == .note("Stopped by you") })
+        }
+    }
+
+    @Test func stopTakesBackAYesGivenAfterARestart() async throws {
+        let before = try TestHost()
+        let id = try await before.start("permit again")
+        try await before.wait(id, .waiting)
+        try await withHost(before.restarted()) { host in
+            try await host.reply(id, .allow)
+            _ = try await host.client.perform(.stop(id))
+            #expect(host.agent(id).state == .stopped)
+            try await host.say(id, "permit again")
+            try await host.wait(id, .waiting)
+            #expect(host.decisions.isEmpty)
+        }
+    }
+
     @Test func stopHoldsForAnAgentQueuedAgainAfterALimit() async throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let clock = TestClock(now)
@@ -143,6 +230,27 @@ import Testing
             #expect(try host.session(id).isLive)
             try await host.say(id, #"schedule {"tool":"CronDelete","id":"7d9d51e6","says":"Cancelled job 7d9d51e6."}"#)
             try await host.wait("the process to end") { (try? host.session(id).isLive) == false }
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func stopEndsWhatIsScheduled(whileWorking: Bool) async throws {
+        try await withHost(TestHost()) { host in
+            let id = try await host.start(#"schedule {"tool":"CronCreate","cron":"*/5 * * * *","prompt":"x","recurring":true,"says":"Scheduled recurring job 7d9d51e6 (Every 5 minutes)."}"#)
+            try await host.wait(id, .finished)
+            #expect(host.agent(id).isScheduled == true)
+            if whileWorking {
+                try await host.say(id, "slow")
+                try await host.wait("the tool") { host.agent(id).activity == "Running the tests" }
+                _ = try await host.client.perform(.interrupt(id))
+                try await host.wait(id, .stopped)
+            } else {
+                _ = try await host.client.perform(.stop(id))
+                #expect(host.agent(id).state == .finished)
+                #expect(try await host.transcript(id).last?.kind == .note("Stopped by you. It won’t come back to this by itself."))
+            }
+            try await host.wait("the process to end") { (try? host.session(id).isLive) == false }
+            #expect(host.agent(id).isScheduled == nil)
         }
     }
 

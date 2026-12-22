@@ -40,10 +40,6 @@ struct Git: Sendable {
         try await data(arguments, input: input).split(separator: 0).map { String(decoding: $0, as: UTF8.self) }
     }
 
-    func succeeds(_ arguments: [String]) async -> Bool {
-        (try? await run(arguments))?.succeeded ?? false
-    }
-
     /// Runs a command that changes something, reaches the network or starts the user's hooks.
     func change(_ arguments: [String], input: Data? = nil, timeout: Duration) async throws -> LoggedCommand.Result {
         try checkFolder()

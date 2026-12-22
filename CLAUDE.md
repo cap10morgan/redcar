@@ -28,6 +28,8 @@ Claude Code agents.
 | `Packages/RedcarKit/Sources/RedcarModel` | Value types and the host protocol. All platforms. |
 | `Packages/RedcarKit/Sources/RedcarLink` | Finding, pairing with and talking to devices. All platforms. |
 | `Packages/RedcarKit/Sources/RedcarEngine` | Triggers, agents, git, the morning summary. macOS only. |
+| `Packages/RedcarKit/Tests` | Tests of the three above. |
+| `Tests/AppTests` | Tests of the app's models and views. They run inside the Mac app. |
 
 `Redcar.xcodeproj` is generated from `project.yml`. Run `xcodegen` after changing `project.yml`; adding
 Swift files needs nothing, because `App/` is a synced folder.
@@ -35,13 +37,21 @@ Swift files needs nothing, because `App/` is a synced folder.
 ## Commands
 
 ```sh
-cd Packages/RedcarKit && swift test
+swift test --package-path Packages/RedcarKit
+xcodebuild -scheme Redcar -destination 'platform=macOS' test
 xcodebuild -scheme Redcar -destination 'platform=macOS' build
 xcodebuild -scheme Redcar -destination 'generic/platform=iOS Simulator' build
 ```
 
-Run the app with `--demo` for made-up work, `--demo-empty` for a first launch, and
-`--screen overview|agents|triggers|morning|devices` to open on a screen.
+Without arguments the app uses your own triggers, agents and Keychain, also when Xcode starts it. While
+you work on Redcar, run it with one of these (in Xcode under Product > Scheme > Edit Scheme):
+
+- `--demo` for made-up work, `--demo-empty` for a first launch before Claude Code is found
+- `--data <folder>` for the real thing with its files, device key and Jira sign-in in a folder of its own.
+  It uses your real Claude Code, `git` and `gh`
+
+Add `--screen overview|agents|triggers|morning|devices` to open on a screen. Only one copy of Redcar can use
+a folder at a time.
 
 ## Conventions
 

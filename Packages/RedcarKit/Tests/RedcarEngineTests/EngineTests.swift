@@ -198,7 +198,7 @@ import Testing
 
     @Test func noMoreThanThreeAutomaticAnswersInARow() async throws {
         try await withHost(TestHost()) { host in
-            try await host.add(Trigger(name: "Again", isOn: true, when: asking("anything"), then: .reply(text: "then ask Again?")))
+            for name in 1...4 { try await host.add(Trigger(name: "Again \(name)", isOn: true, when: asking("anything"), then: .reply(text: "then ask Again?"))) }
             let id = try await host.start("ask Again?")
             try await host.wait("the limit") { host.agent(id).state == .waiting && host.decisions.count == 3 && host.agent(id).request?.summary == "Again?" }
             try await Task.sleep(for: .milliseconds(200))
@@ -375,6 +375,17 @@ import Testing
             try await host.wait("the agent") { host.engine.state.agents.first?.state == .finished }
             #expect(host.engine.state.agents.first?.projectPath == website)
             #expect(host.engine.state.recent.first { $0.kind == .fired }?.url?.absoluteString == "https://github.com/acme/website/pull/212")
+        }
+    }
+
+    @Test func aRepositoryRenamedSinceItWasClonedIsFound() async throws {
+        try await withHost(TestHost()) { host in
+            _ = try await host.client.perform(.addProject(path: host.project))
+            host.git.set { $0.repositories = [host.project: ["sam/old-shop"]]; $0.currentRepositories = [host.project: "Acme/Shop"] }
+            let trigger = try await host.add(Trigger(name: "Review", isOn: true, when: .github(query: "x"), then: .startAgent(AgentPlan(prompt: "say Reviewed", projectPath: "", usesWorktree: false))))
+            host.watcher.onFire?(trigger, pull("acme/shop"))
+            try await host.wait("the agent") { host.engine.state.agents.first?.state == .finished }
+            #expect(host.engine.state.agents.first?.projectPath == host.project)
         }
     }
 

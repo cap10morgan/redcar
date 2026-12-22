@@ -161,8 +161,8 @@ import Testing
         return (box, try await box.worker.makeWorktree(for: box.project, name: "x"))
     }
 
-    private func refusal(_ box: GitSandbox, _ path: String) async -> String? {
-        let text = await message { _ = try await box.worker.removeWorktree(at: path, project: box.shop) }
+    private func refusal(_ box: GitSandbox, _ path: String, made branch: String = "redcar/x") async -> String? {
+        let text = await message { _ = try await box.worker.removeWorktree(Worktree(path: path, branch: branch), project: box.shop) }
         #expect(box.exists(path) == (text != nil))
         return text
     }
@@ -241,18 +241,56 @@ import Testing
         try await box.git("worktree", "add", "-q", "-b", "mine", box.root + "/mine")
         try await box.git("clone", "-q", box.root + "/origin.git", box.root + "/clone", in: box.root)
         try await box.git("switch", "-q", "-c", "redcar/y", in: box.root + "/clone")
-        #expect(await refusal(box, box.root + "/mine")?.contains("isn't on a branch Redcar made") == true)
+        #expect(await refusal(box, box.root + "/mine", made: "mine")?.contains("didn't make “mine”") == true)
         #expect(await refusal(box, box.root + "/clone")?.contains("isn't a worktree of “corner-shop”") == true)
         #expect(await refusal(box, box.root)?.contains("isn't a worktree") == true)
         // Not even the main checkout, whatever it is on, nor a folder inside a worktree.
         try await box.git("switch", "-q", "-c", "redcar/z")
         #expect(await refusal(box, box.shop)?.contains("isn't a worktree") == true)
         try box.write("ignored", to: ".git/x", in: box.root + "/clone")
-        try await box.git("switch", "-q", "--detach", in: worktree.path)
-        #expect(await refusal(box, worktree.path)?.contains("isn't on a branch") == true)
-        try await box.git("switch", "-q", "redcar/x", in: worktree.path)
         try await box.git("worktree", "lock", "--reason", "on a trip", worktree.path)
         #expect(await refusal(box, worktree.path)?.contains("locked (on a trip)") == true)
+    }
+
+    /// What `gh pr checkout` leaves: the pull request's branch, or with `--detach` just its commit. `fork` is one git keeps no record of.
+    @Test(arguments: [(false, false), (true, false), (true, true)]) func removesTheWorktreeOfAReview(detached: Bool, fork: Bool) async throws {
+        let (box, worktree) = try await withWorktree()
+        let other = box.root + "/other", ref = fork ? "refs/pull/7/head" : "refs/heads/coupons", worker = GitWorker(environment: box.environment, pause: .zero)
+        try await box.git("clone", "-q", box.root + "/origin.git", other, in: box.root)
+        try box.write("theirs", to: "theirs", in: other)
+        try await box.commitAll("Theirs", in: other)
+        try await box.git("push", "-q", "origin", "HEAD:" + ref, in: other)
+        try await box.git("fetch", "-q", "origin", ref, in: worktree.path)
+        try await box.git("checkout", "-q", detached ? "--detach" : "-bcoupons", "FETCH_HEAD", in: worktree.path)
+        for _ in 0..<200 where fork {
+            // The engine looks after each turn, and learns what the remote has.
+            if try await worker.unpushed(.init(path: worktree.path, project: box.shop, branch: worktree.branch, since: .distantPast), tell: { _ in })?.isEmpty == true { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+
+        try box.write("ours", to: "ours", in: worktree.path)
+        #expect(await message { _ = try await worker.removeWorktree(worktree, project: box.shop) }?.contains("1 file that isn't committed") == true)
+        try await box.commitAll("Ours", in: worktree.path)
+        #expect(await message { _ = try await worker.removeWorktree(worktree, project: box.shop) }?.contains("1 commit that isn't pushed") == true)
+        try await box.git("reset", "-q", "--hard", "HEAD~", in: worktree.path)
+        #expect(try await worker.removeWorktree(worktree, project: box.shop) == nil)
+        #expect(!box.exists(worktree.path))
+        #expect(try await box.git("branch", "--format=%(refname:short)") == (detached ? "main" : "coupons\nmain"))
+    }
+
+    @Test func workLeftOnTheAgentsOwnBranchStopsARemoval() async throws {
+        let (box, worktree) = try await withWorktree()
+        try box.write("new", to: "new.txt", in: worktree.path)
+        try await box.commitAll("New", in: worktree.path)
+        try await box.git("checkout", "-q", "--detach", "origin/main", in: worktree.path)
+        #expect(await refusal(box, worktree.path) == "“corner-shop-x” has 1 commit that isn't pushed. Push it first.")
+        // And commits on no branch at all, also when the folder is gone.
+        try await box.git("branch", "-q", "-D", "redcar/x")
+        try box.write("mine", to: "mine.txt", in: worktree.path)
+        try await box.commitAll("Mine", in: worktree.path)
+        #expect(await refusal(box, worktree.path)?.contains("1 commit") == true)
+        try FileManager.default.removeItem(atPath: worktree.path)
+        #expect(await message { _ = try await box.worker.removeWorktree(worktree, project: box.shop) }?.contains("1 commit") == true)
     }
 
     /// `git cherry` takes these for the same change.
@@ -337,7 +375,7 @@ import Testing
         try await box.commitAll("A", in: worktree.path)
         try await box.git("commit", "-q", "--amend", "-m", "Better", in: worktree.path)
         try await box.worker.push(at: worktree.path)
-        let kept = try await box.worker.removeWorktree(at: worktree.path, project: box.shop)
+        let kept = try await box.worker.removeWorktree(worktree, project: box.shop)
         #expect(kept == "“corner-shop-x” was removed. Redcar kept commits that were on no branch, now on redcar/kept-\(idea.prefix(8)).")
         #expect(try await box.git("branch", "--format=%(refname:short)", "--list", "redcar/*") == "redcar/kept-\(idea.prefix(8))")
     }
@@ -348,7 +386,7 @@ import Testing
         try await box.commitAll("New", in: worktree.path)
         try await box.worker.push(at: worktree.path)
         try await box.git("branch", "-q", "-D", "redcar/x", in: box.root + "/origin.git")
-        let kept = try await box.worker.removeWorktree(at: worktree.path, project: box.shop)
+        let kept = try await box.worker.removeWorktree(worktree, project: box.shop)
         #expect(kept?.contains("Redcar kept its branch redcar/x, because origin doesn’t have it any more") == true)
         #expect(!box.exists(worktree.path))
         #expect(try await box.git("log", "-1", "--format=%s", "redcar/x") == "New")
@@ -359,9 +397,9 @@ import Testing
         try box.write("new", to: "new.txt", in: worktree.path)
         try await box.commitAll("New", in: worktree.path)
         try FileManager.default.removeItem(atPath: worktree.path)
-        #expect(await message { _ = try await box.worker.removeWorktree(at: worktree.path, project: box.shop) }?.contains("1 commit") == true)
+        #expect(await message { _ = try await box.worker.removeWorktree(worktree, project: box.shop) }?.contains("1 commit") == true)
         try await box.git("push", "-q", "origin", "redcar/x")
-        #expect(try await box.worker.removeWorktree(at: worktree.path, project: box.shop) == nil)
+        #expect(try await box.worker.removeWorktree(worktree, project: box.shop) == nil)
         #expect(try await box.worker.git(box.shop).worktrees().count == 1)
     }
 }
