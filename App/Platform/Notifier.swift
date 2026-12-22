@@ -160,7 +160,7 @@ final class SystemNotices: NSObject, NoticePosting, UNUserNotificationCenterDele
         content.threadIdentifier = notice.id
         if notice.makesSound { content.sound = .default }
         if let link = try? JSONEncoder().encode(notice.link) { content.userInfo = [Self.linkKey: link] }
-        if let category = category(for: notice) {
+        if let category = Self.category(for: notice) {
             categories[notice.id] = category
             center.setNotificationCategories(Set(categories.values))
             content.categoryIdentifier = category.identifier
@@ -168,10 +168,13 @@ final class SystemNotices: NSObject, NoticePosting, UNUserNotificationCenterDele
         center.add(UNNotificationRequest(identifier: notice.id, content: content, trigger: nil))
     }
 
-    private func category(for notice: Notice) -> UNNotificationCategory? {
-        var actions: [UNNotificationAction] = notice.link.options.enumerated().map { UNNotificationAction(identifier: "\(Self.optionPrefix)\($0.offset)", title: $0.element) }
+    /// Steering an agent takes someone who can unlock the device.
+    static func category(for notice: Notice) -> UNNotificationCategory? {
+        var actions: [UNNotificationAction] = notice.link.options.enumerated().map {
+            UNNotificationAction(identifier: "\(optionPrefix)\($0.offset)", title: $0.element, options: .authenticationRequired)
+        }
         if notice.takesReply {
-            actions.append(UNTextInputNotificationAction(identifier: Self.replyAction, title: "Reply", textInputButtonTitle: "Send", textInputPlaceholder: "Your answer"))
+            actions.append(UNTextInputNotificationAction(identifier: replyAction, title: "Reply", options: .authenticationRequired, textInputButtonTitle: "Send", textInputPlaceholder: "Your answer"))
         }
         return actions.isEmpty ? nil : UNNotificationCategory(identifier: notice.id, actions: actions, intentIdentifiers: [])
     }

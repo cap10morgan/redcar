@@ -140,6 +140,14 @@ private actor FakeHost: HostClient {
 }
 
 @Suite @MainActor struct NotifierTests {
+    @Test func answeringFromANotificationTakesUnlocking() throws {
+        let asking = agent(.waiting, request: .init(id: "q", kind: .questions([question])))
+        let notice = try #require(NoticePlanner.notice(for: asking, host: hostID, hostLabel: nil))
+        let actions = try #require(SystemNotices.category(for: notice)).actions
+        #expect(actions.map(\.title) == ["Red", "Blue", "Reply"])
+        #expect(actions.allSatisfy { $0.options.contains(.authenticationRequired) })
+    }
+
     @Test func watchesHostsAndRespectsWhatIsOnScreen() async {
         var a = agent(.working), b = agent(.working)
         let client = FakeHost(state([a, b])), center = FakeCenter(), model = AppModel()
