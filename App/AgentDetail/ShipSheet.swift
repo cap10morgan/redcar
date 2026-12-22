@@ -1,0 +1,246 @@
+import RedcarModel
+import SwiftUI
+
+/// Commit, push and open a pull request: three separate steps, each saying what it does before it does it.
+struct ShipSheet: View {
+    let host: HostModel
+    let agent: Agent
+
+    enum Step { case commit, push, pullRequest }
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var plan: ShipPlan?
+    @State private var loadProblem: String?
+    @State private var message = ""
+    @State private var title = ""
+    @State private var details = ""
+    @State private var isDraft = true
+    @State private var running: Step?
+    @State private var problem: (step: Step, text: String)?
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let plan {
+                    if let problem = plan.problem {
+                        ContentUnavailableView("Can’t commit or push", systemImage: "arrow.triangle.branch", description: Text(problem))
+                    } else {
+                        Form {
+                            commitSection(plan)
+                            pushSection(plan)
+                            pullRequestSection(plan)
+                        }
+                        .formStyle(.grouped)
+                    }
+                } else if let loadProblem {
+                    ContentUnavailableView {
+                        Label("Couldn’t look at the project", systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text(loadProblem)
+                    } actions: {
+                        Button("Try Again") { Task { await load() } }
+                    }
+                } else {
+                    ProgressView("Looking at the project…").frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .navigationTitle("Commit and Push")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.disabled(running != nil) }
+            }
+        }
+        #if os(macOS)
+        .frame(width: 580, height: 640)
+        #endif
+        .interactiveDismissDisabled(running != nil)
+        .task { await load() }
+    }
+
+    // MARK: Steps
+
+    private func commitSection(_ plan: ShipPlan) -> some View {
+        Section {
+            if plan.uncommittedFiles.isEmpty {
+                Done("Everything is committed")
+            } else {
+                Text("Saves \(files(plan.uncommittedFiles.count)) to \(name(plan.branch)) on \(host.state.host.name). Nothing leaves that Mac yet.")
+                DisclosureGroup(files(plan.uncommittedFiles.count)) {
+                    ForEach(plan.uncommittedFiles, id: \.self) { file in
+                        Text(file).font(.callout.monospaced()).lineLimit(1).truncationMode(.head).help(file)
+                    }
+                }
+                Field("Message", text: $message, lines: 2...8)
+                StepButton("Commit \(files(plan.uncommittedFiles.count))", running: "Committing…", step: .commit, current: running, isReady: !message.isBlank) {
+                    perform(.commit, .commit(agent.id, message: message))
+                }
+            }
+            failure(of: .commit)
+        } header: {
+            Text("Commit")
+        }
+    }
+
+    private func pushSection(_ plan: ShipPlan) -> some View {
+        Section {
+            if let remote = plan.remote {
+                if plan.unpushedCommits.isEmpty {
+                    Done(plan.uncommittedFiles.isEmpty ? "Everything is pushed" : "Nothing to push until you commit")
+                } else {
+                    Text("Sends \(commits(plan.unpushedCommits.count)) to \(name(plan.branch)) at \(name(remote)).")
+                    ForEach(Array(plan.unpushedCommits.enumerated()), id: \.offset) { _, subject in
+                        Label(subject, systemImage: "smallcircle.filled.circle").font(.callout).foregroundStyle(.secondary)
+                    }
+                    if !plan.uncommittedFiles.isEmpty {
+                        Text("Changes you haven’t committed stay behind.").font(.callout).foregroundStyle(.secondary)
+                    }
+                    StepButton("Push \(commits(plan.unpushedCommits.count))", running: "Pushing…", step: .push, current: running) {
+                        perform(.push, .push(agent.id))
+                    }
+                }
+            } else {
+                Text("This project has nowhere to push to. Add a remote called origin first.").foregroundStyle(.secondary)
+            }
+            failure(of: .push)
+        } header: {
+            Text("Push")
+        }
+    }
+
+    @ViewBuilder private func pullRequestSection(_ plan: ShipPlan) -> some View {
+        Section {
+            if let pull = agent.pullRequest ?? plan.pullRequest {
+                Link(destination: pull.url) { PullRequestLabel(pull: pull) }
+                Text("Anything you push to \(name(plan.branch)) is added to it.").font(.callout).foregroundStyle(.secondary)
+            } else if plan.remote == nil {
+                Text("Needs somewhere to push to.").foregroundStyle(.secondary)
+            } else if plan.branch == plan.base {
+                Text("This agent works on \(name(plan.base)) itself, so there is nothing to compare.").foregroundStyle(.secondary)
+            } else {
+                Text("Asks to merge \(name(plan.branch)) into \(name(plan.base)). Everyone who can see the project can see it.")
+                Field("Title", text: $title, lines: 1...3)
+                Field("Description", text: $details, lines: 4...14)
+                Toggle("Draft", isOn: $isDraft)
+                if !plan.unpushedCommits.isEmpty {
+                    Text("Push first, so the pull request has your commits.").font(.callout).foregroundStyle(.secondary)
+                }
+                StepButton(isDraft ? "Create Draft Pull Request" : "Create Pull Request", running: "Creating…", step: .pullRequest, current: running, isReady: !title.isBlank && plan.unpushedCommits.isEmpty) {
+                    perform(.pullRequest, .openPullRequest(agent.id, title: title, body: details, draft: isDraft))
+                }
+            }
+            failure(of: .pullRequest)
+        } header: {
+            Text("Pull request")
+        }
+    }
+
+    @ViewBuilder private func failure(of step: Step) -> some View {
+        if let problem, problem.step == step {
+            Label(problem.text, systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(.red)
+                .textSelection(.enabled)
+        }
+    }
+
+    // MARK: Work
+
+    private func load() async {
+        loadProblem = nil
+        do {
+            guard case .shipPlan(let new) = try await host.perform(.loadShipPlan(agent.id)) else { return }
+            // Keep anything the person has written.
+            if message == plan?.suggestedMessage ?? "" { message = new.suggestedMessage }
+            if title == plan?.suggestedTitle ?? "" { title = new.suggestedTitle }
+            if details == plan?.suggestedBody ?? "" { details = new.suggestedBody }
+            plan = new
+        } catch is CancellationError {
+        } catch {
+            if plan == nil { loadProblem = error.localizedDescription }
+        }
+    }
+
+    private func perform(_ step: Step, _ command: HostCommand) {
+        guard running == nil else { return }
+        running = step
+        problem = nil
+        Task {
+            do {
+                _ = try await host.perform(command)
+                await load()
+            } catch {
+                problem = (step, error.localizedDescription)
+            }
+            running = nil
+        }
+    }
+
+    // MARK: Words
+
+    private func files(_ count: Int) -> String { count == 1 ? "1 file" : "\(count) files" }
+    private func commits(_ count: Int) -> String { count == 1 ? "1 commit" : "\(count) commits" }
+    private func name(_ text: String) -> Text { Text(text).fontWeight(.medium) }
+}
+
+private struct Done: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Label { Text(text) } icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.signalGreen) }
+    }
+}
+
+private struct Field: View {
+    let title: String
+    @Binding var text: String
+    let lines: ClosedRange<Int>
+
+    init(_ title: String, text: Binding<String>, lines: ClosedRange<Int>) {
+        self.title = title
+        _text = text
+        self.lines = lines
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            TextField(title, text: $text, axis: .vertical)
+                .labelsHidden()
+                .textFieldStyle(.plain)
+                .lineLimit(lines)
+        }
+    }
+}
+
+private struct StepButton: View {
+    let title: String
+    let runningTitle: String
+    let step: ShipSheet.Step
+    let current: ShipSheet.Step?
+    var isReady = true
+    let action: () -> Void
+
+    init(_ title: String, running: String, step: ShipSheet.Step, current: ShipSheet.Step?, isReady: Bool = true, action: @escaping () -> Void) {
+        self.title = title
+        runningTitle = running
+        self.step = step
+        self.current = current
+        self.isReady = isReady
+        self.action = action
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button(current == step ? runningTitle : title, action: action)
+                .buttonStyle(.borderedProminent)
+                .disabled(!isReady || current != nil)
+            if current == step { ProgressView().controlSize(.small) }
+        }
+    }
+}
+
+private extension String {
+    var isBlank: Bool { allSatisfy(\.isWhitespace) }
+}

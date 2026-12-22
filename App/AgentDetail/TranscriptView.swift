@@ -1,0 +1,149 @@
+import RedcarModel
+import SwiftUI
+
+/// The conversation, following its end until the person scrolls away.
+struct TranscriptView: View {
+    let host: HostModel
+    let agent: Agent
+    let model: TranscriptModel
+    /// Puts a queued message back in the composer.
+    var takeBack: (String) -> Void
+
+    @State private var position = ScrollPosition(edge: .bottom)
+    @State private var follower = BottomFollower()
+    @State private var showsJump = false
+
+    var body: some View {
+        if let rows = model.rows {
+            if rows.isEmpty && agent.queuedMessages.isEmpty {
+                empty
+            } else {
+                conversation(rows)
+            }
+        } else {
+            ProgressView("Loading the conversation…")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func conversation(_ rows: [TranscriptRow]) -> some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(rows) { row in
+                    TranscriptRowView(row: row, isFirst: row.id == rows.first?.id, model: model) { follower.hold() }
+                }
+                // A running tool says what is going on by itself.
+                if agent.state == .working, rows.last?.isRunning != true { WorkingLine(activity: agent.activity) }
+                ForEach(Array(agent.queuedMessages.enumerated()), id: \.offset) { _, text in
+                    QueuedMessage(text: text) {
+                        host.run(.unqueueMessage(agent.id, text))
+                        takeBack(text)
+                    }
+                }
+            }
+            .scrollTargetLayout()
+            .readingColumn()
+            .padding(.vertical, 12)
+        }
+        .scrollPosition($position)
+        .defaultScrollAnchor(.bottom, for: .initialOffset)
+        .defaultScrollAnchor(.top, for: .alignment)
+        .onScrollGeometryChange(for: BottomFollower.Position.self) { geometry in
+            let end = geometry.contentSize.height + geometry.contentInsets.bottom
+            return .init(offset: geometry.visibleRect.minY, distanceToEnd: max(0, end - geometry.visibleRect.maxY))
+        } action: { _, new in
+            if follower.moved(to: new) { position.scrollTo(edge: .bottom) }
+            let jump = !follower.isFollowing
+            if jump != showsJump { showsJump = jump }
+        }
+        .onChange(of: model.target) { _, target in
+            guard let target else { return }
+            follower.hold()
+            position.scrollTo(id: target, anchor: .center)
+            model.target = nil
+        }
+        .overlay(alignment: .bottom) {
+            if showsJump {
+                Button("Jump to Latest", systemImage: "arrow.down") {
+                    follower.resume()
+                    showsJump = false
+                    withAnimation { position.scrollTo(edge: .bottom) }
+                }
+                .buttonStyle(.glass)
+                .controlSize(.small)
+                .padding(.bottom, 10)
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: showsJump)
+        .environment(\.highlightedText, model.query)
+        .accessibilityLabel("Conversation")
+    }
+
+    @ViewBuilder private var empty: some View {
+        switch agent.state {
+        case .queued:
+            ContentUnavailableView("In the queue", systemImage: Agent.State.queued.symbol, description: Text("This agent starts when another one finishes."))
+        case .waiting:
+            ContentUnavailableView("Not started yet", systemImage: Agent.State.waiting.symbol, description: Text("It starts when you say so."))
+        case .working:
+            ProgressView("Starting Claude Code…")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        default:
+            ContentUnavailableView("Nothing here", systemImage: "text.bubble", description: Text("This agent has no saved conversation."))
+        }
+    }
+}
+
+extension View {
+    /// Keeps lines short enough to read, centred in wide windows.
+    func readingColumn() -> some View {
+        frame(maxWidth: 760, alignment: .leading)
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity)
+    }
+}
+
+private struct WorkingLine: View {
+    let activity: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ProgressView().controlSize(.small)
+            Text(activity)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+        }
+        .font(.callout)
+        .padding(.vertical, 8)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Working. \(activity)")
+    }
+}
+
+private struct QueuedMessage: View {
+    let text: String
+    let takeBack: () -> Void
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 4) {
+            HStack(spacing: 6) {
+                Label("Queued", systemImage: Agent.State.queued.symbol)
+                Button("Take Back", action: takeBack)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.primary)
+                    .fontWeight(.medium)
+                    .help("Remove this message from the queue and edit it")
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            Text(text)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.separator, style: .init(lineWidth: 1, dash: [4, 3])))
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.leading, 48)
+        .padding(.vertical, 8)
+    }
+}

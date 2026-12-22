@@ -1,0 +1,273 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Keys the composer may want before the text view uses them.
+enum ComposerKey { case send, complete, up, down, escape }
+
+/// A growing text view. SwiftUI's own can't take pasted images or say where the cursor is on both platforms.
+/// On the Mac, Return sends and Shift- or Option-Return starts a line. On iPhone and iPad, Return
+/// starts a line and Command-Return sends.
+struct ComposerTextView {
+    @Binding var text: String
+    /// In UTF-16 units.
+    @Binding var cursor: Int
+    @Binding var isFocused: Bool
+    var label: String
+    /// Suggestions are open, so arrows and Tab choose among them.
+    var isCompleting: Bool
+    /// Returns whether it used the key.
+    var onKey: (ComposerKey) -> Bool
+    var onPasteImages: ([Data]) -> Void
+
+    static let mostLines: CGFloat = 9
+
+    @MainActor final class Coordinator: NSObject {
+        var parent: ComposerTextView
+        /// Set while SwiftUI's value is being copied into the view, so it doesn't echo back.
+        var isUpdating = false
+
+        init(_ parent: ComposerTextView) { self.parent = parent }
+
+        func changed(text: String, cursor: Int) {
+            guard !isUpdating else { return }
+            if parent.text != text { parent.text = text }
+            if parent.cursor != cursor { parent.cursor = cursor }
+        }
+
+        /// What the view was last told, so an update that comes between a tap and its report doesn't undo it.
+        var knownFocus = false
+
+        func focused(_ isFocused: Bool) {
+            knownFocus = isFocused
+            // Focus moves during view updates, when state can't change.
+            Task { if parent.isFocused != isFocused { parent.isFocused = isFocused } }
+        }
+    }
+
+    @MainActor func makeCoordinator() -> Coordinator { Coordinator(self) }
+}
+
+#if os(macOS)
+extension ComposerTextView: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSScrollView {
+        let view = TextView(usingTextLayoutManager: false)
+        view.coordinator = context.coordinator
+        view.delegate = context.coordinator
+        view.isRichText = false
+        view.importsGraphics = false
+        view.allowsUndo = true
+        view.drawsBackground = false
+        view.font = .preferredFont(forTextStyle: .body)
+        view.textColor = .labelColor
+        view.isAutomaticQuoteSubstitutionEnabled = false
+        view.isAutomaticDashSubstitutionEnabled = false
+        view.textContainerInset = .zero
+        view.textContainer?.lineFragmentPadding = 0
+        view.textContainer?.widthTracksTextView = true
+        view.isVerticallyResizable = true
+        view.autoresizingMask = .width
+        view.setAccessibilityLabel(label)
+        let scroll = NSScrollView()
+        scroll.documentView = view
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        guard let view = scroll.documentView as? TextView else { return }
+        let coordinator = context.coordinator
+        coordinator.parent = self
+        coordinator.isUpdating = true
+        if view.string != text {
+            view.string = text
+            view.setSelectedRange(NSRange(location: min(cursor, text.utf16.count), length: 0))
+        }
+        view.setAccessibilityLabel(label)
+        coordinator.isUpdating = false
+        if isFocused != coordinator.knownFocus, let window = view.window {
+            coordinator.knownFocus = isFocused
+            if isFocused { window.makeFirstResponder(view) }
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
+        guard let view = nsView.documentView as? NSTextView, let layout = view.layoutManager, let container = view.textContainer else { return nil }
+        let width = proposal.width ?? 300
+        guard width.isFinite, width > 0 else { return nil }
+        if view.frame.width != width { view.setFrameSize(NSSize(width: width, height: view.frame.height)) }
+        layout.ensureLayout(for: container)
+        let line = layout.defaultLineHeight(for: view.font ?? .preferredFont(forTextStyle: .body))
+        return CGSize(width: width, height: min(max(layout.usedRect(for: container).height, line), line * Self.mostLines))
+    }
+
+    final class TextView: NSTextView {
+        weak var coordinator: Coordinator?
+
+        override func becomeFirstResponder() -> Bool {
+            let became = super.becomeFirstResponder()
+            if became { coordinator?.focused(true) }
+            return became
+        }
+
+        override func resignFirstResponder() -> Bool {
+            let resigned = super.resignFirstResponder()
+            if resigned { coordinator?.focused(false) }
+            return resigned
+        }
+
+        // Dropped files belong to the composer, not in the text as paths.
+        override var acceptableDragTypes: [NSPasteboard.PasteboardType] { [.string] }
+
+        override func performKeyEquivalent(with event: NSEvent) -> Bool {
+            if window?.firstResponder === self, event.charactersIgnoringModifiers == "\r", event.modifierFlags.contains(.command),
+               coordinator?.parent.onKey(.send) == true { return true }
+            return super.performKeyEquivalent(with: event)
+        }
+
+        override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+            if item.action == #selector(paste(_:)), Self.pasteboardHasImage { return true }
+            return super.validateUserInterfaceItem(item)
+        }
+
+        override func paste(_ sender: Any?) {
+            let images = Self.pasteboardImages()
+            if images.isEmpty { pasteAsPlainText(sender) } else { coordinator?.parent.onPasteImages(images) }
+        }
+
+        private static var pasteboardHasImage: Bool {
+            NSPasteboard.general.canReadItem(withDataConformingToTypes: [UTType.image.identifier])
+                || NSPasteboard.general.canReadObject(forClasses: [NSURL.self], options: imageFiles)
+        }
+
+        private static let imageFiles: [NSPasteboard.ReadingOptionKey: Any] = [
+            .urlReadingFileURLsOnly: true,
+            .urlReadingContentsConformToTypes: [UTType.image.identifier],
+        ]
+
+        /// Copied text can carry a picture of itself, so text wins.
+        private static func pasteboardImages() -> [Data] {
+            let board = NSPasteboard.general
+            let files = board.readObjects(forClasses: [NSURL.self], options: imageFiles) as? [URL] ?? []
+            if !files.isEmpty { return files.compactMap { try? Data(contentsOf: $0) } }
+            guard board.string(forType: .string) == nil else { return [] }
+            return (board.pasteboardItems ?? []).compactMap { item in
+                item.types.first { UTType($0.rawValue)?.conforms(to: .image) == true }.flatMap(item.data)
+            }
+        }
+    }
+}
+
+extension ComposerTextView.Coordinator: NSTextViewDelegate {
+    func textDidChange(_ notification: Notification) { report(notification) }
+    func textViewDidChangeSelection(_ notification: Notification) { report(notification) }
+
+    private func report(_ notification: Notification) {
+        guard let view = notification.object as? NSTextView else { return }
+        changed(text: view.string, cursor: view.selectedRange().upperBound)
+    }
+
+    func textView(_ view: NSTextView, doCommandBy selector: Selector) -> Bool {
+        switch selector {
+        case #selector(NSResponder.insertNewline(_:)):
+            if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
+                view.insertNewlineIgnoringFieldEditor(nil)
+                return true
+            }
+            return parent.onKey(.complete) || parent.onKey(.send)
+        case #selector(NSResponder.insertTab(_:)): return parent.onKey(.complete)
+        case #selector(NSResponder.moveUp(_:)): return parent.onKey(.up)
+        case #selector(NSResponder.moveDown(_:)): return parent.onKey(.down)
+        case #selector(NSResponder.cancelOperation(_:)): return parent.onKey(.escape)
+        default: return false
+        }
+    }
+}
+#else
+extension ComposerTextView: UIViewRepresentable {
+    func makeUIView(context: Context) -> TextView {
+        let view = TextView()
+        view.coordinator = context.coordinator
+        view.delegate = context.coordinator
+        view.font = .preferredFont(forTextStyle: .body)
+        view.adjustsFontForContentSizeCategory = true
+        view.backgroundColor = .clear
+        view.textContainerInset = .zero
+        view.textContainer.lineFragmentPadding = 0
+        view.smartQuotesType = .no
+        view.smartDashesType = .no
+        view.accessibilityLabel = label
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return view
+    }
+
+    func updateUIView(_ view: TextView, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.parent = self
+        coordinator.isUpdating = true
+        // Replacing the text while a word is being composed would lose it.
+        if view.text != text, view.markedTextRange == nil {
+            view.text = text
+            view.selectedRange = NSRange(location: min(cursor, text.utf16.count), length: 0)
+        }
+        view.accessibilityLabel = label
+        coordinator.isUpdating = false
+        if isFocused != coordinator.knownFocus, view.window != nil {
+            coordinator.knownFocus = isFocused
+            if isFocused { view.becomeFirstResponder() } else { view.resignFirstResponder() }
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: TextView, context: Context) -> CGSize? {
+        let width = proposal.width ?? 300
+        guard width.isFinite, width > 0 else { return nil }
+        let line = uiView.font?.lineHeight ?? 20
+        let height = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        return CGSize(width: width, height: min(max(height, line), line * Self.mostLines))
+    }
+
+    final class TextView: UITextView {
+        weak var coordinator: Coordinator?
+
+        override var keyCommands: [UIKeyCommand]? {
+            var commands = [UIKeyCommand(title: "Send", action: #selector(send), input: "\r", modifierFlags: .command)]
+            if coordinator?.parent.isCompleting == true {
+                commands += [
+                    UIKeyCommand(input: "\t", modifierFlags: [], action: #selector(complete)),
+                    UIKeyCommand(input: UIKeyCommand.inputUpArrow, modifierFlags: [], action: #selector(up)),
+                    UIKeyCommand(input: UIKeyCommand.inputDownArrow, modifierFlags: [], action: #selector(down)),
+                ]
+            }
+            commands.append(UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(escape)))
+            commands.forEach { $0.wantsPriorityOverSystemBehavior = true }
+            return commands
+        }
+
+        @objc private func send() { _ = coordinator?.parent.onKey(.send) }
+        @objc private func complete() { _ = coordinator?.parent.onKey(.complete) }
+        @objc private func up() { _ = coordinator?.parent.onKey(.up) }
+        @objc private func down() { _ = coordinator?.parent.onKey(.down) }
+        @objc private func escape() { _ = coordinator?.parent.onKey(.escape) }
+
+        override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+            if action == #selector(paste(_:)), UIPasteboard.general.hasImages { return true }
+            return super.canPerformAction(action, withSender: sender)
+        }
+
+        override func paste(_ sender: Any?) {
+            let board = UIPasteboard.general
+            guard board.hasImages, !board.hasStrings else { return super.paste(sender) }
+            let images = (board.images ?? []).compactMap { $0.pngData() }
+            coordinator?.parent.onPasteImages(images)
+        }
+    }
+}
+
+extension ComposerTextView.Coordinator: UITextViewDelegate {
+    func textViewDidChange(_ view: UITextView) { changed(text: view.text, cursor: view.selectedRange.upperBound) }
+    func textViewDidChangeSelection(_ view: UITextView) { changed(text: view.text, cursor: view.selectedRange.upperBound) }
+    func textViewDidBeginEditing(_ view: UITextView) { focused(true) }
+    func textViewDidEndEditing(_ view: UITextView) { focused(false) }
+}
+#endif
