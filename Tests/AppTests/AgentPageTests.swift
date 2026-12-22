@@ -267,6 +267,23 @@ import Testing
         window.close()
     }
 
+    /// SwiftUI asks how high the text would be at widths that the box then doesn't get.
+    @Test(arguments: [900.0, 1400.0]) func theMessageBoxUsesAllItsWidthAndGrows(width: Double) async throws {
+        let agent = testAgent(.waiting, .permission(.init(tool: "Bash", detail: "ls"))), client = ScriptedHost([agent])
+        let window = TestWindow(client, size: .init(width: width, height: 700)) { AgentDetail(host: $0, agentID: agent.id) }
+        defer { window.close() }
+        let box = try #require(await window.waitFor(NSTextView.self) { $0.isEditable && $0.enclosingScrollView != nil }), scroll = try #require(box.enclosingScrollView)
+        for text in ["After that, also add the line “Closed on Sundays” to hours.txt.", String(repeating: " And then look at every other file in the project, too.", count: 6)] {
+            box.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+            await window.settle(0.4)
+            #expect(box.frame.width == scroll.contentSize.width && scroll.contentSize.width > 500)
+            let layout = try #require(box.layoutManager), container = try #require(box.textContainer)
+            layout.ensureLayout(for: container)
+            #expect(scroll.contentSize.height >= layout.usedRect(for: container).height - 1, "part of it can't be seen")
+        }
+        #expect(scroll.contentSize.height > 20)
+    }
+
     /// A row that moved to another group used to be left with the height of an empty row.
     @Test(arguments: [1, 8]) func rowsAreAsHighAsTheirContentAfterAgentsMove(count: Int) async throws {
         var agents = (0..<count).map { testAgent(.queued, title: "Agent \($0): add a discount function to the cart and test it") }

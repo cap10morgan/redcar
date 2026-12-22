@@ -89,9 +89,8 @@ extension ComposerTextView: NSViewRepresentable {
         view.textContainer?.lineFragmentPadding = 0
         view.textContainer?.widthTracksTextView = true
         view.isVerticallyResizable = true
-        view.autoresizingMask = .width
         view.setAccessibilityLabel(label)
-        let scroll = NSScrollView()
+        let scroll = ScrollView()
         scroll.documentView = view
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
@@ -118,13 +117,29 @@ extension ComposerTextView: NSViewRepresentable {
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
-        guard let view = nsView.documentView as? NSTextView, let layout = view.layoutManager, let container = view.textContainer else { return nil }
+        guard let view = nsView.documentView as? NSTextView, let words = view.textStorage else { return nil }
         let width = proposal.width ?? 300
         guard width.isFinite, width > 0 else { return nil }
-        if view.frame.width != width { view.setFrameSize(NSSize(width: width, height: view.frame.height)) }
+        // Never by the view itself: SwiftUI asks about widths that the view then doesn't get.
+        let layout = NSLayoutManager(), container = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        layout.addTextContainer(container)
+        let line = layout.defaultLineHeight(for: view.font ?? .preferredFont(forTextStyle: .body)), most = line * Self.mostLines
+        // Something this long was pasted, and takes a while to measure.
+        guard words.length < 20_000 else { return CGSize(width: width, height: most) }
+        let copy = NSTextStorage(attributedString: words)
+        copy.addLayoutManager(layout)
         layout.ensureLayout(for: container)
-        let line = layout.defaultLineHeight(for: view.font ?? .preferredFont(forTextStyle: .body))
-        return CGSize(width: width, height: min(max(layout.usedRect(for: container).height, line), line * Self.mostLines))
+        return CGSize(width: width, height: min(max(layout.usedRect(for: container).height, line), most))
+    }
+
+    /// Keeps its text as wide as itself.
+    final class ScrollView: NSScrollView {
+        override func tile() {
+            super.tile()
+            guard let documentView, documentView.frame.width != contentSize.width else { return }
+            documentView.setFrameSize(NSSize(width: contentSize.width, height: documentView.frame.height))
+        }
     }
 
     final class TextView: NSTextView {
