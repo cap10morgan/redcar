@@ -59,6 +59,8 @@ struct RedcarApp: App {
         // One window: where the user is in the app is shared, so a second would only mirror it.
         Window("Redcar", id: ShellModel.windowID) { root }
             .defaultSize(width: 1180, height: 780)
+            // Someone who opens Redcar wants to see it, even if it was closed when it last quit.
+            .defaultLaunchBehavior(.presented)
         #else
         WindowGroup(id: ShellModel.windowID) { root }
         #endif
