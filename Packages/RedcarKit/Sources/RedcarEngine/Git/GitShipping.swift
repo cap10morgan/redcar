@@ -57,7 +57,7 @@ extension GitWorker {
     }
 
     static func body(for agent: Agent, subjects: [String], template: String?) -> String {
-        var summary = agent.outcome?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        var summary = withoutTalkOfShipping(agent.outcome ?? "")
         if summary.isEmpty { summary = subjects.reversed().map { "- \($0)" }.joined(separator: "\n") }
         if case .trigger(_, _, _, let url?) = agent.reason, !summary.contains(url.absoluteString) {
             summary += (summary.isEmpty ? "" : "\n\n") + "For \(url.absoluteString)"
@@ -70,6 +70,30 @@ extension GitWorker {
         }
         lines.insert(contentsOf: ["", summary], at: heading + 1)
         return lines.joined(separator: "\n")
+    }
+
+    /// The report without what it tells the user about committing, pushing and pull requests: "I did not push
+    /// or open a PR." is no longer true once anyone else reads it.
+    static func withoutTalkOfShipping(_ report: String) -> String {
+        let shipping = [
+            /(?:\b(?:not|nothing|never|without)|n['’]t)\b.{0,30}\b(?:pushed|pushing|push(?= or\b| it\b| them\b| this\b| anything\b| the branch\b| yet\b| to\b|[.,;)]|$)|(?:open|opened|opening|create|created|creating)\b.{0,12}\b(?:pull request|PR))\b/,
+            /\bno (?:pull request|PR)\b/,
+            /\bcommitted\b.{0,20}\b(?:as|on|to|in) (?:`|redcar\/|the branch\b|one commit\b|[0-9a-f]{7,40}\b)/,
+            /\b(?:work|changes?|everything|it|all)\b.{0,12}\b(?:is|are|was|were|been|['’]s) committed\b/,
+            /\bI(?:['’]ve| have)? committed\b/,
+            /\b(?:ready|want me|should I|shall I|you can|let me know|whenever you|when you)\b.{0,60}\b(?:push|pull request|PR)\b/,
+        ].map { $0.ignoresCase() }
+        var isCode = false
+        let lines = report.components(separatedBy: "\n").compactMap { line -> String? in
+            if line.trimmingCharacters(in: .whitespaces).hasPrefix("```") { isCode.toggle(); return line }
+            guard !isCode, shipping.contains(where: line.contains) else { return line }
+            var kept = ""
+            line.enumerateSubstrings(in: line.startIndex..., options: [.bySentences, .localized]) { sentence, _, _, _ in
+                if let sentence, !shipping.contains(where: sentence.contains) { kept += sentence }
+            }
+            return kept.contains(/\w/) ? kept.replacing(/\s+$/, with: "") : nil
+        }
+        return lines.joined(separator: "\n").replacing(/\n{3,}/, with: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// Where GitHub looks for a template, in its order. Letter case doesn't matter there.
