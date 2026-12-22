@@ -77,6 +77,10 @@ struct PairingSheet: View {
                 ProgressView()
                 Text("Now choose Allow on \(name)").font(.headline)
                 Text("Redcar on that Mac is asking whether to let this device connect.").foregroundStyle(.secondary)
+            case .alreadyConnected(let name):
+                Image(systemName: "checkmark.circle").font(.largeTitle).foregroundStyle(Color.signalGreen)
+                Text("\(name) is already connected").font(.headline)
+                Text("You don’t need to pair with it again.").foregroundStyle(.secondary)
             case .failed(let reason):
                 Image(systemName: "exclamationmark.triangle").font(.largeTitle).foregroundStyle(.red)
                 Text("Pairing didn’t work").font(.headline)
@@ -85,15 +89,16 @@ struct PairingSheet: View {
                 EmptyView()
             }
             HStack(spacing: 12) {
-                if case .compare = devices.pairing {
+                switch devices.pairing {
+                case .compare:
                     Button("Cancel", role: .cancel) { devices.cancelPairing() }.buttonStyle(.bordered).tint(.primary)
                     Button("They Match") { devices.confirmCode() }
                         .buttonStyle(.borderedProminent)
                         .tint(.carRed)
                         .keyboardShortcut(.defaultAction)
-                } else if case .failed = devices.pairing {
+                case .failed, .alreadyConnected:
                     Button("Close") { close() }.buttonStyle(.bordered).tint(.primary).keyboardShortcut(.defaultAction)
-                } else {
+                default:
                     Button("Cancel", role: .cancel) { devices.cancelPairing() }.buttonStyle(.bordered).tint(.primary)
                 }
             }

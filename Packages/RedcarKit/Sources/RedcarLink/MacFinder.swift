@@ -43,13 +43,19 @@ public final class MacFinder: Sendable {
     }
 
     private let own: UUID?
+    private let types: [String]
     private let onChange: @Sendable (Findings) -> Void
     private let queue = DispatchQueue(label: "redcar.link.finder")
     private let state = Mutex(State())
 
     /// `own` is left out of the findings: a Mac sees itself on the network too.
-    public init(own: Fingerprint?, onChange: @escaping @Sendable (Findings) -> Void) {
+    public convenience init(own: Fingerprint?, onChange: @escaping @Sendable (Findings) -> Void) {
+        self.init(own: own, types: [Self.linkService, Self.pairingService], onChange: onChange)
+    }
+
+    init(own: Fingerprint?, types: [String], onChange: @escaping @Sendable (Findings) -> Void) {
         self.own = own?.id
+        self.types = types
         self.onChange = onChange
     }
 
@@ -59,7 +65,7 @@ public final class MacFinder: Sendable {
     public func start() {
         stop()
         let generation = state.withLock { $0.generation }
-        for type in [Self.linkService, Self.pairingService] { browse(type, generation) }
+        for type in types { browse(type, generation) }
     }
 
     public func stop() {
@@ -92,13 +98,15 @@ public final class MacFinder: Sendable {
             return true
         }
         guard isCurrent else { return }
-        browser.stateUpdateHandler = { [weak self] new in
+        browser.stateUpdateHandler = { [weak self, weak browser] new in
+            guard let self, let browser else { return }
             switch new {
-            case .ready: self?.report(nil, type, generation)
-            case .waiting(.dns(LinkError.dnsPolicyDenied)), .failed(.dns(LinkError.dnsPolicyDenied)):
-                self?.report(LinkError.localNetworkWords, type, generation)
-            case .failed:
-                self?.browseLater(type, generation)
+            // A browser that isn't allowed to look says so only after it was ready.
+            case .ready: queue.asyncAfter(deadline: .now() + 2) { [weak self, weak browser] in
+                if let browser { self?.works(browser, type) }
+            }
+            // It doesn't recover by itself once the person allows it.
+            case .waiting(let error), .failed(let error): replace(browser, type, generation, after: LinkError(error))
             default: break
             }
         }
@@ -113,13 +121,23 @@ public final class MacFinder: Sendable {
         browser.start(queue: queue)
     }
 
-    private func browseLater(_ type: String, _ generation: Int) {
-        queue.asyncAfter(deadline: .now() + 2) { [weak self] in self?.browse(type, generation) }
+    private func works(_ browser: NWBrowser, _ type: String) {
+        state.withLock { if $0.browsers[type] === browser { $0.problems[type] = nil } }
+        tell()
     }
 
-    private func report(_ problem: String?, _ type: String, _ generation: Int) {
-        state.withLock { if $0.generation == generation { $0.problems[type] = problem } }
+    private func replace(_ browser: NWBrowser, _ type: String, _ generation: Int, after error: LinkError) {
+        let isCurrent = state.withLock { state in
+            guard state.browsers[type] === browser else { return false }
+            state.browsers[type] = nil
+            state.services[type] = nil
+            state.problems[type] = error == .localNetworkDenied ? LinkError.localNetworkWords : "Redcar can’t look for Macs right now. It keeps trying."
+            return true
+        }
+        guard isCurrent else { return }
+        browser.cancel()
         tell()
+        queue.asyncAfter(deadline: .now() + 5) { [weak self] in self?.browse(type, generation) }
     }
 
     private func found(_ services: [Service], _ type: String, _ generation: Int) {

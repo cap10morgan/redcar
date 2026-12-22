@@ -26,6 +26,16 @@ struct PairingTests {
         return false
     }
 
+    @Test func aConnectedMacIsNotPairedWithAgain() async throws {
+        let asked = Log<String>()
+        let (host, endpoint) = try await host { code, _ in asked.add(code); return true }
+        defer { host.stop() }
+        let client = PairingClient(identity: phone, name: "Phone", connected: [mac.fingerprint.id])
+        let error = await failure { try await client.pair(with: endpoint) { code, _ in asked.add(code); return true } }
+        #expect(error == .alreadyConnected(mac.fingerprint.id))
+        #expect(asked.all.isEmpty && trust.devices.isEmpty)
+    }
+
     @Test func bothEndsShowTheSameCodeAndPinEachOther() async throws {
         let hostSaw = Log<[String]>(), phoneSaw = Log<[String]>()
         let (host, endpoint) = try await host { hostSaw.add([$0, $1]); return true }
@@ -69,7 +79,7 @@ struct PairingTests {
     /// A host made by hand, to break the rules with.
     func rogueHost(_ behave: @escaping @Sendable (LinkChannel, DeviceIdentity) async throws -> Void) async throws -> (Listening, NWEndpoint) {
         let rogue = DeviceIdentity(), queue = DispatchQueue(label: "test.rogue")
-        let listening = try await Listening.start(ports: [], service: nil, loopbackOnly: true, queue: queue, parameters: { try LinkTLS.parameters(identity: rogue, queue: queue) { _ in true } }, accept: { connection in
+        let listening = try await Listening.start(ports: [], announcement: nil, loopbackOnly: true, queue: queue, parameters: { try LinkTLS.parameters(identity: rogue, queue: queue) { _ in true } }, accept: { connection in
             Task {
                 guard let channel = try? await LinkChannel.open(connection, on: DispatchQueue(label: "test.rogue.connection"), timeout: .seconds(10)) else { return }
                 try? await behave(channel, rogue)

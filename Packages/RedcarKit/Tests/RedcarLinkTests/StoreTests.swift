@@ -49,6 +49,12 @@ struct StoreTests {
         #expect(try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int == 0o600)
     }
 
+    @Test func aMacIsKnownByEveryAddressItHas() {
+        let mac = TrustStore.Mac(key: DeviceIdentity().fingerprint, name: "Studio", address: "192.168.1.20", knownAddresses: ["studio.example.ts.net", "100.64.0.1"])
+        #expect(mac.isAt("192.168.1.20") && mac.isAt("Studio.example.ts.net") && mac.isAt("100.64.0.1"))
+        #expect(!mac.isAt("studio") && !mac.isAt("100.64.0.10"))
+    }
+
     @Test func aDamagedFileTrustsNobodyAndIsKept() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "redcar-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }

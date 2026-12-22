@@ -8,6 +8,8 @@ public final class LinkServer: Sendable {
     public enum Event: Sendable {
         /// A device came or went, or was removed.
         case devicesChanged
+        /// See `isHidden`.
+        case visibilityChanged
         /// The listener stopped working, or works again (nil).
         case problem(String?)
     }
@@ -32,6 +34,7 @@ public final class LinkServer: Sendable {
         /// Changes with every start and stop, so that whatever was under way can tell.
         var generation = 0
         var isRunning = false
+        var isHidden = false
         /// Not authenticated yet, oldest first.
         var pending: [(id: UUID, connection: NWConnection)] = []
         var sessions: [UUID: Session] = [:]
@@ -89,13 +92,14 @@ public final class LinkServer: Sendable {
         let generation = reset(running: true)
         let listening = try await Listening.start(
             ports: ports,
-            service: advertised ? (MacFinder.linkService, info.name, identity.fingerprint) : nil,
+            announcement: advertised ? Announcement(type: MacFinder.linkService, name: info.name, key: identity.fingerprint) : nil,
             loopbackOnly: loopbackOnly,
             queue: queue,
             parameters: { try LinkTLS.parameters(identity: identity, queue: queue) { [trust] in trust.device($0) != nil } },
             accept: { [weak self] in self?.accept($0) },
-            failed: { [weak self] error in
-                self?.restart(generation, ports: ports, advertised: advertised, loopbackOnly: loopbackOnly, after: error)
+            announced: { [weak self] in self?.announced($0, generation) },
+            failed: { [weak self] _ in
+                self?.restart(generation, ports: ports, advertised: advertised, loopbackOnly: loopbackOnly)
             }
         )
         let isCurrent = state.withLock { state in
@@ -110,10 +114,19 @@ public final class LinkServer: Sendable {
         return listening.port
     }
 
+    private func announced(_ isAnnounced: Bool, _ generation: Int) {
+        let isNews = state.withLock { state in
+            guard state.generation == generation, state.isHidden == isAnnounced else { return false }
+            state.isHidden = !isAnnounced
+            return true
+        }
+        if isNews { onEvent(.visibilityChanged) }
+    }
+
     /// The system can take a listener away, for example when networking restarts.
-    private func restart(_ generation: Int, ports: [UInt16], advertised: Bool, loopbackOnly: Bool, after error: LinkError) {
+    private func restart(_ generation: Int, ports: [UInt16], advertised: Bool, loopbackOnly: Bool) {
         guard state.withLock({ $0.generation == generation }) else { return }
-        onEvent(.problem(error == .localNetworkDenied ? LinkError.localNetworkWords : "Redcar can’t accept connections right now. It keeps trying."))
+        onEvent(.problem("Redcar can’t accept connections right now. It keeps trying."))
         Task { [weak self] in
             var current = generation
             while true {
@@ -138,6 +151,7 @@ public final class LinkServer: Sendable {
         let (generation, listening, connections, channels) = state.withLock { state in
             state.generation += 1
             state.isRunning = running
+            state.isHidden = false
             defer {
                 state.listening = nil
                 state.pending = []
@@ -151,6 +165,10 @@ public final class LinkServer: Sendable {
     }
 
     public var port: UInt16? { state.withLock { $0.listening?.port } }
+
+    /// Whether this Mac listens but can't tell the network, because the system doesn't allow it or
+    /// hasn't been answered yet. Devices that know an address can still connect.
+    public var isHidden: Bool { state.withLock(\.isHidden) }
 
     /// Names and addresses that work from other networks. Devices learn them when they connect.
     public func setAddresses(_ addresses: [String]) { state.withLock { $0.addresses = addresses } }

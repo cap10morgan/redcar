@@ -54,8 +54,11 @@ Both listen on IPv4 only. If macOS asks whether Redcar may accept incoming conne
 
 ## When it doesn't connect
 
-- **"Redcar isn't allowed to use your local network"**: turn on Local Network for Redcar in the
-  system's Privacy & Security settings.
+- **"Redcar isn't allowed to use your local network"** or **"Redcar can't be found by other devices
+  yet"**: turn on Local Network for Redcar in the system's Privacy & Security settings. Redcar keeps
+  trying and notices within a few seconds. Until then, connecting by address still works.
+- **"Redcar couldn't get this device's key from the Keychain"**: macOS asked whether Redcar may use
+  its key, and the answer was no. Choose Try Again and allow it. Redcar doesn't ask again by itself.
 - **"no longer allows this device"**: it was removed on the Mac. Pair again.
 - **"Couldn't find …"**: the Mac is asleep, Redcar isn't open on it, or the two are on different
   networks. A sleeping Mac can't be reached, and Redcar doesn't keep a Mac awake.

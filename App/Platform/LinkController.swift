@@ -74,14 +74,23 @@ final class LinkController {
         devices.forgetMac = { [weak self] in self?.forget($0) }
         devices.answerIncoming = { [weak self] in self?.answerIncoming($0) }
         devices.removeDevice = { [weak self] in self?.remove($0) }
+        getIdentity(localClient)
+    }
+
+    /// The Keychain may ask the person first. That must not freeze the app, and if they say no,
+    /// it happens again only when they choose to.
+    private func getIdentity(_ localClient: (@Sendable (String?) -> any HostClient)?) {
+        serverProblem = nil
+        devices?.tryAgain = nil
         refresh()
+        let tryAgain = { [weak self] in _ = self?.getIdentity(localClient) }
         Task {
             do {
-                // The Keychain may ask the person first; that must not freeze the app.
                 let store = identityStore
                 identity = try await Task.detached { try store.identity() }.value
             } catch {
-                serverProblem = (error as? LinkError)?.words(for: info.name) ?? error.localizedDescription
+                serverProblem = (error as? LinkError)?.words(for: info?.name ?? "") ?? error.localizedDescription
+                devices?.tryAgain = tryAgain
                 return refresh()
             }
             begin(localClient)
@@ -121,7 +130,8 @@ final class LinkController {
         let port = pairingPort.flatMap { $0 == LinkPort.pairing ? nil : $0 }
         devices.addresses = places.all.map { MacAddress(host: $0, port: port).description }
         devices.isAcceptingDevices = isAcceptingDevices
-        devices.problem = serverProblem ?? trust.problem ?? findings.problem
+        let hidden = server?.isHidden == true ? "Redcar can’t be found by other devices yet. Allow it under System Settings › Privacy & Security › Local Network, or connect by address." : nil
+        devices.problem = serverProblem ?? trust.problem ?? hidden ?? findings.problem
     }
 
     // MARK: Other Macs
@@ -212,7 +222,16 @@ final class LinkController {
             devices?.pairing = .failed("That isn’t a name or address Redcar can use. Try the Mac’s name, or an address like 100.64.0.1.")
             return
         }
+        // A port may lead to another person's Redcar on the same Mac.
+        if address.port == nil, let mac = connectedMacs.first(where: { $0.isAt(address.host) }) { return alreadyConnected(to: mac.id) }
         startPairing(with: address.host) { try await $0.pair(with: address, confirm: $1) }
+    }
+
+    private var connectedMacs: [TrustStore.Mac] { trust.macs.filter { app?.host($0.id)?.connection == .connected } }
+
+    private func alreadyConnected(to id: UUID) {
+        devices?.address = ""
+        devices?.pairing = .alreadyConnected(name: trust.mac(id)?.name ?? "That Mac")
     }
 
     private func startPairing(with name: String, _ work: @escaping @Sendable (PairingClient, @escaping ConfirmCode) async throws -> TrustStore.Mac) {
@@ -227,9 +246,10 @@ final class LinkController {
             await self?.show(code, from: macName, for: id)
             return await decision.value()
         }
+        let client = PairingClient(identity: identity, name: info.name, connected: Set(connectedMacs.map(\.id)))
         let task = Task { [weak self] in
             do {
-                let mac = try await work(PairingClient(identity: identity, name: info.name), confirm)
+                let mac = try await work(client, confirm)
                 self?.paired(with: mac, id)
             } catch { self?.pairingFailed(error, with: name, id) }
         }
@@ -264,11 +284,13 @@ final class LinkController {
         guard pairing?.id == id else { return }
         pairing = nil
         devices?.pairing = nil
+        if mac.address != nil { devices?.address = "" }
     }
 
     private func pairingFailed(_ error: any Error, with name: String, _ id: UUID) {
         guard let current = pairing, current.id == id else { return }
         pairing = nil
+        if case .alreadyConnected(let mac) = error as? LinkError { return alreadyConnected(to: mac) }
         devices?.pairing = .failed((error as? LinkError ?? .closed).pairingWords(for: current.name))
     }
 
@@ -303,7 +325,7 @@ final class LinkController {
                 self?.nowAccepting(host, on: port)
                 _ = try await host.outcome()
             } catch let error as LinkError {
-                problem = error == .localNetworkDenied || error == .tooManyAttempts ? error.words(for: info.name) : "This Mac couldn’t start pairing. Try again."
+                problem = error == .tooManyAttempts ? error.words(for: info.name) : "This Mac couldn’t start pairing. Try again."
             } catch is CancellationError {
             } catch { problem = "This Mac couldn’t start pairing: \(error.localizedDescription)" }
             self?.doneAccepting(host, problem)
@@ -393,7 +415,7 @@ final class LinkController {
                     return
                 } catch {
                     guard !Task.isCancelled else { return }
-                    self?.serverProblem = (error as? LinkError) == .localNetworkDenied ? LinkError.localNetworkDenied.words(for: "") : "Redcar can’t accept connections right now. It keeps trying."
+                    self?.serverProblem = "Redcar can’t accept connections right now. It keeps trying."
                     self?.refresh()
                     try? await Task.sleep(for: .seconds(5))
                 }

@@ -5,18 +5,20 @@ import Network
 struct Listening: Sendable {
     let listener: NWListener
     let port: UInt16
+    private let announcing: Task<Void, Never>?
 
-    /// Tries `ports` in order, then any free one. `failed` is called if it stops working later.
+    /// Tries `ports` in order, then any free one. `announced` hears whether other devices can see
+    /// it, again and again. `failed` is called if it stops working later.
     static func start(
         ports: [UInt16],
-        service: (type: String, name: String, key: Fingerprint)?,
+        announcement: Announcement?,
         loopbackOnly: Bool,
         queue: DispatchQueue,
         parameters: () throws -> NWParameters,
         accept: @escaping @Sendable (NWConnection) -> Void,
+        announced: @escaping @Sendable (Bool) -> Void = { _ in },
         failed: @escaping @Sendable (LinkError) -> Void
     ) async throws -> Listening {
-        var service = service
         var candidates = ports.compactMap(NWEndpoint.Port.init(rawValue:)) + [.any]
         while let port = candidates.first {
             let parameters = try parameters()
@@ -29,9 +31,6 @@ struct Listening: Sendable {
                 continue
             }
             let listener = try NWListener(using: parameters, on: port)
-            if let service {
-                listener.service = .init(name: serviceName(service.name), type: service.type, txtRecord: NWTXTRecord([MacFinder.keyHint: MacFinder.hint(for: service.key)]))
-            }
             listener.newConnectionHandler = accept
             let started = Promise<UInt16>()
             listener.stateUpdateHandler = { [weak listener] state in
@@ -47,15 +46,14 @@ struct Listening: Sendable {
             }
             listener.start(queue: queue)
             do {
-                return Listening(listener: listener, port: try await started.value())
+                let port = try await started.value()
+                let announcing = announcement.map { announcement in
+                    Announcement.keepTrying({ announcement.register(port: port, loopbackOnly: loopbackOnly) }, report: announced)
+                }
+                return Listening(listener: listener, port: port, announcing: announcing)
             } catch {
                 listener.cancel()
                 if error is CancellationError { throw error }
-                if case .dns? = error as? NWError, service != nil {
-                    // Not allowed to announce itself. Devices can still come in by address.
-                    service = nil
-                    continue
-                }
                 if port == .any { throw LinkError(error) }
                 candidates.removeFirst()
             }
@@ -63,14 +61,8 @@ struct Listening: Sendable {
         throw LinkError.closed
     }
 
-    /// Bonjour names have room for 63 bytes.
-    private static func serviceName(_ name: String) -> String {
-        var short = Pairing.displayName(name)
-        while short.utf8.count > 63 { short.removeLast() }
-        return short
-    }
-
     func stop() {
+        announcing?.cancel()
         listener.stateUpdateHandler = nil
         listener.newConnectionHandler = nil
         listener.cancel()

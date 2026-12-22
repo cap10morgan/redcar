@@ -25,6 +25,7 @@ extension DevicesModel {
                 try? await Task.sleep(for: .seconds(2))
                 guard self.pairing == .waitingForMac(name: name) else { return }
                 self.pairing = nil
+                self.address = ""
                 self.macs.append(PairedMac(id: UUID(), name: name, address: nil))
                 self.found = self.found.map { $0.name == name ? FoundMac(id: $0.id, name: name, isPaired: true) : $0 }
             }

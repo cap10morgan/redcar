@@ -34,6 +34,8 @@ public enum LinkError: Error, Equatable, Sendable {
     /// The other side broke the pairing rules, which an honest Redcar never does.
     case cheated
     case thisIsMe
+    /// Pairing would only start over with a Mac that this device is using.
+    case alreadyConnected(UUID)
 
     init(_ error: any Error) {
         switch error {
@@ -99,6 +101,7 @@ public enum LinkError: Error, Equatable, Sendable {
         case .tooManyAttempts: "Too many devices tried to pair, so pairing was turned off. Turn it on again if you still want to add one."
         case .cheated: "\(mac) didn’t follow the pairing steps, so nothing was paired. Someone may be interfering with this network."
         case .thisIsMe: "That is this Mac."
+        case .alreadyConnected: "\(mac) is already connected."
         }
     }
 
@@ -115,9 +118,9 @@ public enum LinkError: Error, Equatable, Sendable {
 
     static var localNetworkWords: String {
         #if os(macOS)
-        "Redcar isn’t allowed to use your local network. Turn it on in System Settings > Privacy & Security > Local Network."
+        "Redcar isn’t allowed to use your local network. Turn it on in System Settings › Privacy & Security › Local Network."
         #else
-        "Redcar isn’t allowed to use your local network. Turn it on in Settings > Privacy & Security > Local Network."
+        "Redcar isn’t allowed to use your local network. Turn it on in Settings › Privacy & Security › Local Network."
         #endif
     }
 }

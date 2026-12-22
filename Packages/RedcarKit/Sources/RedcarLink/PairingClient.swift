@@ -6,13 +6,16 @@ import Synchronization
 public struct PairingClient: Sendable {
     private let identity: DeviceIdentity
     private let name: String
+    private let connected: Set<UUID>
     private let timing: Pairing.Timing
 
-    /// `name` is what the Mac will call this device.
-    public init(identity: DeviceIdentity, name: String) { self.init(identity: identity, name: name, timing: .init()) }
+    /// `name` is what the Mac will call this device. The Macs in `connected` aren't paired with
+    /// again, whatever address leads to them.
+    public init(identity: DeviceIdentity, name: String, connected: Set<UUID>) { self.init(identity: identity, name: name, connected: connected, timing: .init()) }
 
-    init(identity: DeviceIdentity, name: String, timing: Pairing.Timing) {
+    init(identity: DeviceIdentity, name: String, connected: Set<UUID> = [], timing: Pairing.Timing = .init()) {
         self.identity = identity
+        self.connected = connected
         self.name = Pairing.displayName(name)
         self.timing = timing
     }
@@ -51,6 +54,7 @@ public struct PairingClient: Sendable {
     private func run(over channel: LinkChannel, confirm: @escaping ConfirmCode) async throws -> TrustStore.Mac {
         let me = identity.fingerprint
         guard channel.peer != me else { throw LinkError.thisIsMe }
+        guard !connected.contains(channel.peer.id) else { throw LinkError.alreadyConnected(channel.peer.id) }
         let (code, hostName) = try await withDeadline(timing.greeting) { [name] in
             try await channel.send(.hello(version: Pairing.version, name: name))
             guard case .offer(let hostName, let commitment) = try await channel.receivePairing() else { throw LinkError.badMessage }
