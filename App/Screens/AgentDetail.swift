@@ -217,7 +217,7 @@ private struct AgentPage: View {
             }
             if showsCard {
                 FittingScrollView(maxHeight: max(180, height * 0.55)) {
-                    RequestCard(host: host, agent: agent).padding(14)
+                    RequestCard(host: host, agent: agent, onLeftover: takeBack).padding(14)
                 }
                 .background(.background, in: .rect(cornerRadius: 18))
                 .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Color.brass.opacity(0.55)))

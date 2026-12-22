@@ -86,10 +86,7 @@ extension ComposerTextView: NSViewRepresentable {
         }
         view.setAccessibilityLabel(label)
         coordinator.isUpdating = false
-        if isFocused != coordinator.knownFocus, let window = view.window {
-            coordinator.knownFocus = isFocused
-            if isFocused { window.makeFirstResponder(view) }
-        }
+        view.takeFocusIfWanted()
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
@@ -104,6 +101,18 @@ extension ComposerTextView: NSViewRepresentable {
 
     final class TextView: NSTextView {
         weak var coordinator: Coordinator?
+
+        /// Also called on joining a window, since focus is often asked for before there is one.
+        func takeFocusIfWanted() {
+            guard let window, let coordinator, coordinator.parent.isFocused != coordinator.knownFocus else { return }
+            coordinator.knownFocus = coordinator.parent.isFocused
+            if coordinator.parent.isFocused { window.makeFirstResponder(self) }
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            takeFocusIfWanted()
+        }
 
         override func becomeFirstResponder() -> Bool {
             let became = super.becomeFirstResponder()

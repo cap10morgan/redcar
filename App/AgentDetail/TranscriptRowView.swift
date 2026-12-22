@@ -15,7 +15,7 @@ struct TranscriptRowView: View {
         VStack(alignment: .leading, spacing: 0) { content }
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
-                if model.currentMatch == row.item, !isGroup {
+                if model.currentMatch == row.item, isMarkedWhenFound {
                     RoundedRectangle(cornerRadius: 8).fill(.quietFill).padding(.horizontal, -8)
                 }
             }
@@ -55,7 +55,13 @@ struct TranscriptRowView: View {
         }
     }
 
-    private var isGroup: Bool { if case .toolGroup = row.content { true } else { false } }
+    /// A message marks the words themselves, and a group isn't what was found.
+    private var isMarkedWhenFound: Bool {
+        switch row.content {
+        case .assistant, .toolGroup: false
+        default: true
+        }
+    }
 
     private func toggle() {
         willToggle()
