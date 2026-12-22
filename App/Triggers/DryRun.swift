@@ -5,6 +5,7 @@ import SwiftUI
 struct DryRun: View {
     let host: HostModel
     let trigger: Trigger
+    let title: String
     @State private var result: Result<TriggerPreview, any Error>?
     @State private var isChecking = false
     @State private var runs = 0
@@ -17,7 +18,7 @@ struct DryRun: View {
     }
 
     var body: some View {
-        Section("If you turn it on now") {
+        Section(title) {
             content
         }
         .task(id: Key(when: trigger.when, runs: runs)) { await check() }

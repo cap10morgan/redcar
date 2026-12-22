@@ -42,6 +42,8 @@ private struct AddProject: ViewModifier {
     @Binding var isPresented: Bool
     let done: (String) -> Void
     @State private var typed = ""
+    /// Shown here because this may be inside a sheet, which would cover the window's own alert.
+    @State private var problem: String?
 
     private var canBrowse: Bool {
         #if os(macOS)
@@ -56,7 +58,7 @@ private struct AddProject: ViewModifier {
             .fileImporter(isPresented: Binding { isPresented && canBrowse } set: { isPresented = $0 }, allowedContentTypes: [.folder]) { result in
                 switch result {
                 case .success(let url): add(url.path(percentEncoded: false))
-                case .failure(let error): host.problem = error.localizedDescription
+                case .failure(let error): problem = error.localizedDescription
                 }
             }
             .alert("Add a project", isPresented: Binding { isPresented && !canBrowse } set: { isPresented = $0 }) {
@@ -73,15 +75,24 @@ private struct AddProject: ViewModifier {
             } message: {
                 Text("Type the full path of a folder on \(host.state.host.name).")
             }
+            .alert("That folder wasn’t added", isPresented: Binding { problem != nil } set: { if !$0 { problem = nil } }) {
+                Button("OK") {}
+            } message: {
+                Text(problem ?? "")
+            }
     }
 
     private func add(_ path: String) {
         let path = path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
         let before = Set(host.state.projects.map(\.path))
         Task {
-            guard await host.attempt(.addProject(path: path)) != nil else { return }
-            // The host may settle on another folder, such as the top of the repository.
-            done(host.state.projects.first { !before.contains($0.path) }?.path ?? path)
+            do {
+                _ = try await host.perform(.addProject(path: path))
+                // The host may settle on another folder, such as the top of the repository.
+                done(host.state.projects.first { !before.contains($0.path) }?.path ?? path)
+            } catch {
+                problem = error.localizedDescription
+            }
         }
     }
 }

@@ -17,11 +17,16 @@ struct JiraForm: View {
         if case .ready = host.condition(of: .jira) { true } else { false }
     }
 
+    /// Signed in, even if Jira can't be reached just now.
+    private var hasSignIn: Bool {
+        if case .problem = host.condition(of: .jira) { true } else { isSignedIn }
+    }
+
     var body: some View {
         Form {
             Section {
-                ServiceRow(host: host, service: .jira)
-                if isSignedIn { Button("Sign Out…") { isSigningOut = true }.disabled(isBusy) }
+                ServiceStatusRow(host: host, service: .jira)
+                if hasSignIn { Button("Sign Out…") { isSigningOut = true }.disabled(isBusy) }
             }
             if !isSignedIn {
                 Section {

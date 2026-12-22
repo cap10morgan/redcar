@@ -21,11 +21,7 @@ struct MacSettings: View {
                 Tab("Devices", systemImage: "laptopcomputer.and.iphone", value: "devices") { DevicesForm() }
             }
             .frame(width: 560, height: 480)
-            .alert("That didn’t work", isPresented: Binding { host.problem != nil } set: { if !$0 { host.problem = nil } }) {
-                Button("OK") {}
-            } message: {
-                Text(host.problem ?? "")
-            }
+            .showsProblem(of: host)
         } else {
             ProgressView("Starting Redcar…").frame(width: 560, height: 480)
         }
@@ -119,7 +115,7 @@ private struct ClaudeForm: View {
     var body: some View {
         Form {
             Section {
-                ServiceRow(host: host, service: .claude)
+                ServiceStatusRow(host: host, service: .claude)
                 LabeledContent {
                     if !host.state.settings.claudePath.isEmpty { Button("Find It Automatically") { save("") } }
                     Button("Choose…") { isChoosing = true }
@@ -174,7 +170,7 @@ private struct GitHubForm: View {
     var body: some View {
         Form {
             Section {
-                ServiceRow(host: host, service: .github)
+                ServiceStatusRow(host: host, service: .github)
             } footer: {
                 Text("Redcar uses the account that the GitHub CLI, gh, is signed in to. It keeps no GitHub password or token of its own.")
                     .frame(maxWidth: .infinity, alignment: .leading)

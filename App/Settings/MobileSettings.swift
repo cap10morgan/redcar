@@ -21,9 +21,9 @@ struct MobileSettings: View {
                 }
                 ForEach(model.hosts) { host in
                     Section {
-                        ServiceRow(host: host, service: .claude, showsName: true)
-                        ServiceRow(host: host, service: .github, showsName: true)
-                        ServiceRow(host: host, service: .jira, showsName: true)
+                        ServiceStatusRow(host: host, service: .claude, showsName: true)
+                        ServiceStatusRow(host: host, service: .github, showsName: true)
+                        ServiceStatusRow(host: host, service: .jira, showsName: true)
                         NavigationLink {
                             ProjectsForm(host: host)
                                 .navigationTitle("Projects")
@@ -47,6 +47,7 @@ struct MobileSettings: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
         }
+        .showsProblem(of: model.hosts.first { $0.problem != nil })
     }
 
     private func open(_ address: String) {

@@ -44,7 +44,7 @@ struct TriggerEditor: View {
         NavigationStack {
             Form {
                 overview
-                DryRun(host: host, trigger: trigger)
+                DryRun(host: host, trigger: trigger, title: isOnAlready ? "Once you save" : "If you turn it on now")
                 ConditionEditor(host: host, triggerID: original.id, parts: $when)
                 ActionEditor(host: host, condition: when.kind, parts: $then, hidesProject: needsProject)
                 Section {
@@ -97,7 +97,7 @@ struct TriggerEditor: View {
             ForEach(notes, id: \.self) { note in
                 Label(note, systemImage: "text.bubble").foregroundStyle(.secondary)
             }
-            if needsProject {
+            if needsProject, then.kind == .startAgent {
                 VStack(alignment: .leading, spacing: 4) {
                     ProjectPicker(host: host, path: $then.plan.projectPath)
                     if then.plan.projectPath.isEmpty {

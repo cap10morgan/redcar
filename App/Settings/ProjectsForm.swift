@@ -53,7 +53,7 @@ private struct ProjectRow: View {
                     .help(project.path)
             }
         }
-        .onAppear { script = project.setupScript }
+        .onChange(of: project.setupScript, initial: true) { script = project.setupScript }
         .confirmationDialog("Remove \(project.name) from Redcar?", isPresented: $isRemoving) {
             Button("Remove", role: .destructive) { host.run(.removeProject(path: project.path)) }
         } message: {

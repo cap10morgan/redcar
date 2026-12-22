@@ -23,10 +23,18 @@ private struct TriggerList: View {
             } header: {
                 if triggers.isEmpty { introduction }
             } footer: {
-                if let trouble = host.trouble(with: .claude) {
-                    Text("Claude Code isn’t ready, so describing a trigger won’t work. \(trouble)")
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 8) {
+                    if let trouble = host.trouble(with: .claude) {
+                        Text("Claude Code isn’t ready, so describing a trigger won’t work. \(trouble)")
+                    }
+                    Button("Fill One In Yourself…") {
+                        let blank = Trigger(name: "", when: .jira(query: ""), then: .notify(text: ""))
+                        editing = TriggerEditing(draft: TriggerDraft(trigger: blank), isNew: true)
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.callout)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             ForEach(Trigger.Group.allCases) { group in
                 let members = triggers.filter { $0.trigger.group == group }
@@ -44,15 +52,6 @@ private struct TriggerList: View {
             }
         }
         .formStyle(.grouped)
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button("New Trigger by Hand", systemImage: "plus") {
-                    let blank = Trigger(name: "", when: .jira(query: ""), then: .notify(text: ""))
-                    editing = TriggerEditing(draft: TriggerDraft(trigger: blank), isNew: true)
-                }
-                .help("Fill in a trigger yourself")
-            }
-        }
         .sheet(item: $editing) { TriggerEditor($0, host: host) }
     }
 

@@ -38,7 +38,7 @@ struct TriggerRow: View {
             Toggle("On", isOn: isOn)
                 .labelsHidden()
                 .toggleStyle(.switch)
-                .accessibilityLabel("\(trigger.name), on")
+                .accessibilityLabel(trigger.name)
             Menu {
                 actions
             } label: {

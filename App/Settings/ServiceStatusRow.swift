@@ -2,7 +2,7 @@ import RedcarModel
 import SwiftUI
 
 /// Whether a service works, as an icon, a word and what to do about it.
-struct ServiceRow: View {
+struct ServiceStatusRow: View {
     let host: HostModel
     let service: ServiceStatus.Service
     /// Shows the service's name, for lists of several.

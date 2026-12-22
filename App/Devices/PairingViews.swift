@@ -92,7 +92,7 @@ struct PairingSheet: View {
         .fixedSize(horizontal: false, vertical: true)
         .padding(28)
         .frame(maxWidth: 400)
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
         .interactiveDismissDisabled()
     }
 
