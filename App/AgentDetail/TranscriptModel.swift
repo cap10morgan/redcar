@@ -35,7 +35,8 @@ final class TranscriptModel {
         rebuild()
     }
 
-    /// One build at a time; whatever changed meanwhile goes into the next.
+    /// One build at a time; whatever changed meanwhile goes into the next. A streaming answer changes
+    /// many times a second, so builds also keep a little distance.
     private func rebuild() {
         version += 1
         guard building == nil else { return }
@@ -47,6 +48,7 @@ final class TranscriptModel {
                 let (rows, isComplete) = await builder.rows(for: items, expanded: expanded, budget: .milliseconds(rows == nil ? 40 : 250))
                 self.rows = rows
                 if !isComplete { built = -1 }
+                if built != version { try? await Task.sleep(for: .milliseconds(80)) }
             }
             building = nil
         }
@@ -88,7 +90,7 @@ final class TranscriptModel {
         rebuild()
         Task {
             await building?.value
-            target = id
+            target = TranscriptSearch.row(showing: query, of: id, in: rows ?? [])
         }
     }
 }

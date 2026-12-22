@@ -5,8 +5,10 @@ import RedcarModel
 struct TranscriptRow: Hashable, Identifiable, Sendable {
     enum Content: Hashable, Sendable {
         case user(text: String, answeredBy: String?, imageCount: Int)
-        /// `blocks` is nil until the text has been read; the plain text stands in.
-        case assistant(text: String, blocks: [MarkdownBlock]?)
+        /// One block of a message, so long messages are drawn a piece at a time. `message` is all of it.
+        case assistant(MarkdownBlock, message: String, isFirst: Bool, isLast: Bool)
+        /// A message whose Markdown hasn't been read yet.
+        case unread(String)
         /// Several tool uses in a row, folded into one line.
         case toolGroup(ToolGroup)
         case tool(TranscriptItem.ToolUse, isInGroup: Bool)
@@ -15,6 +17,8 @@ struct TranscriptRow: Hashable, Identifiable, Sendable {
     }
 
     var id: String
+    /// The transcript entry this row is all or part of.
+    var item: TranscriptItem.ID
     var date: Date
     var content: Content
     var isExpanded = false
@@ -50,7 +54,7 @@ actor TranscriptRowBuilder {
         while index < items.endIndex {
             let item = items[index]
             guard case .tool(let tool) = item.kind else {
-                rows.append(row(for: item))
+                appendRows(for: item, to: &rows)
                 index += 1
                 continue
             }
@@ -61,11 +65,11 @@ actor TranscriptRowBuilder {
             if tools.count > 1 {
                 let id = Self.groupID(startingWith: item.id)
                 let isExpanded = expanded.contains(id)
-                rows.append(TranscriptRow(id: id, date: item.date, content: .toolGroup(ToolGroup(tools)), isExpanded: isExpanded))
+                rows.append(TranscriptRow(id: id, item: item.id, date: item.date, content: .toolGroup(ToolGroup(tools)), isExpanded: isExpanded))
                 guard isExpanded else { continue }
             }
             for (item, tool) in zip(run, tools) {
-                rows.append(TranscriptRow(id: item.id, date: item.date, content: .tool(tool, isInGroup: tools.count > 1), isExpanded: expanded.contains(item.id)))
+                rows.append(TranscriptRow(id: item.id, item: item.id, date: item.date, content: .tool(tool, isInGroup: tools.count > 1), isExpanded: expanded.contains(item.id)))
             }
         }
         return (rows, isComplete)
@@ -93,15 +97,29 @@ actor TranscriptRowBuilder {
         return true
     }
 
-    private func row(for item: TranscriptItem) -> TranscriptRow {
-        let content: TranscriptRow.Content = switch item.kind {
-        case .user(let text, let answeredBy, let imageCount): .user(text: text, answeredBy: answeredBy, imageCount: imageCount)
-        case .assistant(let text): .assistant(text: text, blocks: read[item.id].flatMap { $0.text == text ? $0.blocks : nil })
-        case .tool(let tool): .tool(tool, isInGroup: false)
-        case .note(let text): .note(text)
-        case .problem(let text): .problem(text)
+    private func appendRows(for item: TranscriptItem, to rows: inout [TranscriptRow]) {
+        let content: TranscriptRow.Content
+        switch item.kind {
+        case .user(let text, let answeredBy, let imageCount): content = .user(text: text, answeredBy: answeredBy, imageCount: imageCount)
+        case .assistant(let text):
+            guard let known = read[item.id], known.text == text else {
+                content = .unread(text)
+                break
+            }
+            for (index, block) in known.blocks.enumerated() {
+                rows.append(TranscriptRow(
+                    id: index == 0 ? item.id : "\(item.id)-block-\(index)",
+                    item: item.id,
+                    date: item.date,
+                    content: .assistant(block, message: text, isFirst: index == 0, isLast: index == known.blocks.count - 1)
+                ))
+            }
+            return
+        case .tool(let tool): content = .tool(tool, isInGroup: false)
+        case .note(let text): content = .note(text)
+        case .problem(let text): content = .problem(text)
         }
-        return TranscriptRow(id: item.id, date: item.date, content: content)
+        rows.append(TranscriptRow(id: item.id, item: item.id, date: item.date, content: content))
     }
 }
 
@@ -201,6 +219,14 @@ extension ToolGroup {
 
 /// Finds text in a conversation.
 enum TranscriptSearch {
+    /// The row that shows `query`, out of those that make up one entry.
+    static func row(showing query: String, of item: TranscriptItem.ID, in rows: [TranscriptRow]) -> TranscriptRow.ID? {
+        let candidates = rows.filter { $0.item == item }
+        return candidates.first {
+            if case .assistant(let block, _, _, _) = $0.content { block.contains(query) } else { false }
+        }?.id ?? candidates.last?.id
+    }
+
     /// The entries that contain `query`, oldest first. Ignores case and accents.
     static func matches(for query: String, in items: [TranscriptItem]) -> [TranscriptItem.ID] {
         guard !query.isEmpty else { return [] }

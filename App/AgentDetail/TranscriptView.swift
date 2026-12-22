@@ -53,8 +53,10 @@ struct TranscriptView: View {
             return .init(offset: geometry.visibleRect.minY, distanceToEnd: max(0, end - geometry.visibleRect.maxY))
         } action: { _, new in
             if follower.moved(to: new) { position.scrollTo(edge: .bottom) }
-            let jump = !follower.isFollowing
-            if jump != showsJump { showsJump = jump }
+            guard showsJump == follower.isFollowing else { return }
+            showsJump = !follower.isFollowing
+            // Otherwise the position still says "end", and the next message pulls the person back down.
+            if showsJump { position = ScrollPosition(idType: String.self) }
         }
         .onChange(of: model.target) { _, target in
             guard let target else { return }

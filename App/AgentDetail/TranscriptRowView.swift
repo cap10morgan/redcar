@@ -11,10 +11,11 @@ struct TranscriptRowView: View {
     @State private var selecting: SelectableText?
 
     var body: some View {
-        content
+        // The stack makes every row exactly one view. Without it a lazy stack builds all rows just to count them.
+        VStack(alignment: .leading, spacing: 0) { content }
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
-                if model.currentMatch == row.id {
+                if model.currentMatch == row.item, !isGroup {
                     RoundedRectangle(cornerRadius: 8).fill(.quinary).padding(.horizontal, -8)
                 }
             }
@@ -26,12 +27,14 @@ struct TranscriptRowView: View {
         case .user(let text, let answeredBy, let imageCount):
             UserMessage(text: text, answeredBy: answeredBy, imageCount: imageCount, startedAgent: isFirst, date: row.date, willToggle: willToggle)
                 .contextMenu { copyButtons(text) }
-        case .assistant(let text, let blocks):
-            Group {
-                if let blocks { MarkdownView(blocks: blocks) } else { MarkdownText(verbatim: text) }
-            }
-            .padding(.vertical, 8)
-            .contextMenu { copyButtons(text) }
+        case .assistant(let block, let message, let isFirst, let isLast):
+            MarkdownBlockView(block: block, isFirst: isFirst)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, isFirst ? 8 : 5)
+                .padding(.bottom, isLast ? 8 : 5)
+                .contextMenu { copyButtons(message) }
+        case .unread(let text):
+            MarkdownText(verbatim: text).padding(.vertical, 8)
         case .toolGroup(let group):
             ToolGroupLine(group: group, isExpanded: row.isExpanded, toggle: toggle)
         case .tool(let tool, let isInGroup):
@@ -51,6 +54,8 @@ struct TranscriptRowView: View {
             .accessibilityLabel("Problem: \(text)")
         }
     }
+
+    private var isGroup: Bool { if case .toolGroup = row.content { true } else { false } }
 
     private func toggle() {
         willToggle()

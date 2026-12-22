@@ -32,6 +32,18 @@ enum MarkdownBlock: Hashable, Sendable {
 }
 
 extension MarkdownBlock {
+    func contains(_ query: String) -> Bool {
+        func has(_ text: AttributedString) -> Bool { String(text.characters).localizedStandardContains(query) }
+        return switch self {
+        case .paragraph(let text), .heading(_, let text): has(text)
+        case .code(_, let code): code.localizedStandardContains(query)
+        case .list(let items): items.contains { $0.blocks.contains { $0.contains(query) } }
+        case .quote(let blocks): blocks.contains { $0.contains(query) }
+        case .table(let table): (table.header + table.rows.joined()).contains(where: has)
+        case .rule: false
+        }
+    }
+
     /// Deeper than anyone writes, shallow enough to draw.
     private static let deepestNesting = 24
 

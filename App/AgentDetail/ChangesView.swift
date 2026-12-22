@@ -191,19 +191,15 @@ struct ChangesView: View {
         if let lines = file.lines, !lines.isEmpty {
             let digits = String(lines.reduce(0) { max($0, $1.newNumber ?? 0, $1.oldNumber ?? 0) }).count
             ForEach(lines) { line in
-                DiffLineView(line: line, digits: digits, showsBothNumbers: isWide) { editing = CommentTarget(path: file.id, line: line) }
-                    .equatable()
-                if let number = line.number {
-                    ForEach(draft.comments.filter { $0.path == file.id && $0.line == number && $0.isRemoved == (line.kind == .removed) }) { comment in
+                // One view per line, so the lazy stack can count them without building them.
+                VStack(alignment: .leading, spacing: 0) {
+                    DiffLineView(line: line, digits: digits, showsBothNumbers: isWide) { editing = CommentTarget(path: file.id, line: line) }
+                        .equatable()
+                    ForEach(comments(on: line, in: file.id)) { comment in
                         CommentView(comment: comment) { draft.comments.removeAll { $0.id == comment.id } }
                     }
-                }
-                if editing == CommentTarget(path: file.id, line: line) {
-                    CommentEditor { text in
-                        if let text, let number = line.number {
-                            draft.comments.append(.init(path: file.id, line: number, isRemoved: line.kind == .removed, code: line.text, text: text))
-                        }
-                        editing = nil
+                    if editing == CommentTarget(path: file.id, line: line) {
+                        CommentEditor { finishComment($0, on: line, in: file.id) }
                     }
                 }
             }
@@ -213,6 +209,18 @@ struct ChangesView: View {
                 .foregroundStyle(.secondary)
                 .padding(16)
         }
+    }
+
+    private func comments(on line: DiffLine, in path: String) -> [AgentDraft.Comment] {
+        guard !draft.comments.isEmpty, let number = line.number else { return [] }
+        return draft.comments.filter { $0.path == path && $0.line == number && $0.isRemoved == (line.kind == .removed) }
+    }
+
+    private func finishComment(_ text: String?, on line: DiffLine, in path: String) {
+        if let text, let number = line.number {
+            draft.comments.append(.init(path: path, line: number, isRemoved: line.kind == .removed, code: line.text, text: text))
+        }
+        editing = nil
     }
 
     private func jump(to file: String) {

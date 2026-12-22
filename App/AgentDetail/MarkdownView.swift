@@ -15,8 +15,9 @@ struct MarkdownView: View {
     }
 }
 
-private struct MarkdownBlockView: View {
+struct MarkdownBlockView: View {
     let block: MarkdownBlock
+    /// Nothing above it to keep a heading away from.
     let isFirst: Bool
 
     var body: some View {

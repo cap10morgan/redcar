@@ -95,20 +95,12 @@ private struct AgentPage: View {
         }
         .background { shortcuts }
         .environment(\.openURL, OpenURLAction(handler: openLink))
-        .task {
-            await host.openTranscript(agent.id)
-            // Nil only if it couldn't be loaded, and then an alert says so.
-            if host.transcripts[agent.id] == nil { transcript.show([]) }
-        }
-        .onChange(of: host.transcripts[agent.id], initial: true) { _, items in
-            if let items { transcript.show(items) }
-        }
+        .background { TranscriptFeed(host: host, agentID: agent.id, model: transcript) }
         .onChange(of: agent.isUnread, initial: true) { _, isUnread in
             if isUnread { host.run(.markRead(agent.id)) }
         }
         .onAppear(perform: loadDraft)
         .onDisappear {
-            host.closeTranscript(agent.id)
             saveDraft()
         }
         .onChange(of: scenePhase) { _, phase in if phase != .active { saveDraft() } }
@@ -389,6 +381,26 @@ private struct AgentPage: View {
         }
         #endif
         return .discarded
+    }
+}
+
+/// Passes the conversation on to its model. A view of its own, so that streaming doesn't redraw the page.
+private struct TranscriptFeed: View {
+    let host: HostModel
+    let agentID: Agent.ID
+    let model: TranscriptModel
+
+    var body: some View {
+        Color.clear
+            .task {
+                await host.openTranscript(agentID)
+                // Nil only if it couldn't be loaded, and then an alert says so.
+                if host.transcripts[agentID] == nil { model.show([]) }
+            }
+            .onChange(of: host.transcripts[agentID], initial: true) { _, items in
+                if let items { model.show(items) }
+            }
+            .onDisappear { host.closeTranscript(agentID) }
     }
 }
 
