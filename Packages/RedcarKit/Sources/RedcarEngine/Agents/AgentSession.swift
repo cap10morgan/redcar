@@ -202,7 +202,11 @@ final class AgentSession {
     /// The project for `work.start?.repository`, now that there is one.
     func setProject(_ path: String) {
         work.start?.repository = nil
-        update(touching: false) { $0.projectPath = path; $0.workingPath = path }
+        update(touching: false) {
+            $0.projectPath = path
+            $0.workingPath = path
+            if let request = $0.request { $0.activity = AgentWords.asking(request) }
+        }
         save()
     }
     func markRead() { update(touching: false) { $0.isUnread = false } }

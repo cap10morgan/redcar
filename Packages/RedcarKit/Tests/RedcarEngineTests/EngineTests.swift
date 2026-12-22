@@ -408,6 +408,9 @@ import Testing
             try FileManager.default.createDirectory(atPath: tools, withIntermediateDirectories: true)
             host.git.set { $0.repositories[tools] = ["acme/tools"] }
             _ = try await host.client.perform(.addProject(path: tools))
+            // The row and the card no longer ask for what is there.
+            try await host.wait("the project") { host.agent(id).activity == "Wants to start" }
+            #expect(host.agent(id).missingRepository == nil && host.agent(id).projectPath == tools && host.launches.isEmpty)
             try await host.reply(id, .allow)
             try await host.wait(id, .finished)
             #expect(host.agent(id).projectPath == tools && host.agent(id).workingPath.hasPrefix(tools))

@@ -316,8 +316,19 @@ extension Engine {
 
     private func setProjects(_ projects: [Project]) {
         guard projects != state.projects else { return }
+        let hasMore = projects.count > state.projects.count
         publish(.projects(projects))
         disk.save(projects, "projects.json")
+        if hasMore { Task { await findMissingProjects() } }
+    }
+
+    /// The new project may be the one that agents are waiting for.
+    private func findMissingProjects() async {
+        for session in Array(sessions.values) {
+            guard let repository = session.work.start?.repository, let path = await project(for: repository), !isShuttingDown,
+                  session.work.start?.repository == repository else { continue }
+            session.setProject(path)
+        }
     }
 
     /// Completion is for projects and agents' folders, not for looking around the whole disk.
