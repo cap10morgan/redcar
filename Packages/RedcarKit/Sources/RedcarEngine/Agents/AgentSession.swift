@@ -206,6 +206,9 @@ final class AgentSession {
     }
     func markRead() { update(touching: false) { $0.isUnread = false } }
     func setChanges(_ changes: Agent.ChangeCount?) { update(touching: false) { $0.changes = changes } }
+    func setUnpushed(_ unpushed: Agent.Unpushed?) { update(touching: false) { $0.unpushed = unpushed } }
+    /// Whether `agent.workingPath` is where it works: not before it has started, and has its worktree.
+    var isInItsFolder: Bool { work.start.map { !$0.needsWorktree && agent.state == .working } ?? true }
     func setPullRequest(_ pull: Agent.PullRequest?) { update(touching: false) { $0.pullRequest = pull } }
 
     /// No standing answer came of it, so the question is the person's.

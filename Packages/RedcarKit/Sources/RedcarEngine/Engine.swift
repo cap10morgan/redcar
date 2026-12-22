@@ -48,7 +48,12 @@ public final class Engine {
     /// Starters to turn on once Claude Code is known to work.
     var heldStarters: Set<Trigger.ID> = []
     var trust = Trust()
-    private var refreshing: Set<Agent.ID> = []
+    private let folderWatcher = FolderWatcher()
+    private var folderChecks: FolderChecks<Agent.ID>!
+    /// The folders watched for each agent, and the one it worked in when they were looked up.
+    private var watchedFolders: [Agent.ID: (path: String, folders: [String])] = [:]
+    /// Agents whose pull request is to be asked about after the next look at their folder.
+    private var wantsPullRequest: Set<Agent.ID> = []
     /// Being taken away; nothing more may be asked of them.
     var removing: Set<Agent.ID> = []
 
@@ -83,6 +88,8 @@ public final class Engine {
         self.timing = timing
         self.refreshEvery = refreshEvery
         state = HostState(host: HostInfo(id: UUID(), name: hostName, appVersion: appVersion))
+        folderChecks = FolderChecks { [weak self] in await self?.lookAtFolder(of: $0) }
+        folderWatcher.onChange = { [weak self] in self?.foldersChanged($0) }
         load(starters: starters)
     }
 
@@ -103,18 +110,14 @@ public final class Engine {
                 try? await Task.sleep(for: refreshEvery)
                 guard !Task.isCancelled else { return }
                 self?.resumeAfterLimits()
+                // Folders on another machine don't say when they change.
+                self?.state.agents.forEach { self?.folderChecks.ask($0.id) }
                 await self?.refreshPullRequests()
             }
         })
-        // What changed while Redcar wasn't running. One folder at a time: there may be many.
-        background.append(Task { [weak self] in
-            for agent in self?.state.agents ?? [] where agent.branch != nil {
-                guard let self, !Task.isCancelled else { return }
-                let count = await self.git.changeCount(at: agent.workingPath)
-                self.sessions[agent.id]?.setChanges(count)
-            }
-            await self?.refreshPullRequests()
-        })
+        // What changed while Redcar wasn't running.
+        state.agents.forEach { folderChecks.ask($0.id) }
+        background.append(Task { [weak self] in await self?.refreshPullRequests() })
     }
 
     /// Ends every Claude process, saves, and lets viewers know this host is gone.
@@ -123,6 +126,8 @@ public final class Engine {
         isShuttingDown = true
         for task in background + [saveRecent, summaryTask, serviceCheck].compactMap(\.self) { task.cancel() }
         watcher.stop()
+        folderWatcher.stop()
+        folderChecks.stop()
         await withTaskGroup(of: Void.self) { group in
             for session in sessions.values { group.addTask { await session.quit() } }
         }
@@ -239,15 +244,44 @@ public final class Engine {
 
     /// After a turn: what did it change, and is there a pull request now?
     func refresh(_ id: Agent.ID) {
-        guard !isShuttingDown, let session = sessions[id], refreshing.insert(id).inserted else { return }
-        let path = session.agent.workingPath
-        Task { [weak self] in
-            guard let self else { return }
-            let count = await self.git.changeCount(at: path)
-            self.sessions[id]?.setChanges(count)
-            self.refreshing.remove(id)
-            await self.refreshPullRequests(only: id)
+        guard !isShuttingDown, sessions[id] != nil else { return }
+        wantsPullRequest.insert(id)
+        folderChecks.ask(id, atOnce: true)
+    }
+
+    private func lookAtFolder(of id: Agent.ID) async {
+        guard let session = sessions[id], session.isInItsFolder else { return }
+        let agent = session.agent, path = agent.workingPath
+        // Before looking, so that no change falls in between.
+        if watchedFolders[id]?.path != path {
+            watchedFolders[id] = (path, await git.foldersToWatch(for: path))
+            watchFolders()
         }
+        let count = await git.changeCount(at: path)
+        do {
+            let unpushed = try await git.unpushed(at: path, branch: agent.branch)
+            guard session.agent.workingPath == path else { return folderChecks.ask(id) }
+            session.setUnpushed(unpushed)
+        } catch {
+            // What was known last stands. An agent may be in the middle of something, so this isn't worth a word.
+        }
+        session.setChanges(count)
+        if wantsPullRequest.remove(id) != nil { Task { await refreshPullRequests(only: id) } }
+    }
+
+    private func foldersChanged(_ folders: Set<String>) {
+        for (id, watched) in watchedFolders where !folders.isDisjoint(with: watched.folders) { folderChecks.ask(id) }
+    }
+
+    private func watchFolders() {
+        watchedFolders = watchedFolders.filter { sessions[$0.key] != nil }
+        guard !isShuttingDown else { return }
+        folderWatcher.watch(Set(watchedFolders.values.flatMap(\.folders)))
+    }
+
+    func forgetFolder(of id: Agent.ID) {
+        watchedFolders[id] = nil
+        watchFolders()
     }
 
     /// Asks about agents that have a branch of their own and whose pull request, if any, isn't over.
@@ -276,7 +310,10 @@ public final class Engine {
 extension Engine: AgentSessionOwner {
     var claudePath: String { state.settings.claudePath }
 
-    func agentChanged(_ agent: Agent) { publish(.agent(agent)) }
+    func agentChanged(_ agent: Agent) {
+        publish(.agent(agent))
+        if watchedFolders[agent.id]?.path != agent.workingPath, sessions[agent.id]?.isInItsFolder == true { folderChecks.ask(agent.id) }
+    }
 
     func transcriptChanged(_ id: Agent.ID, _ items: [TranscriptItem]) {
         for feed in feeds.values where feed.viewer.openTranscripts.contains(id) { feed.push(.transcript(id, items)) }

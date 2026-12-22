@@ -25,6 +25,10 @@ public protocol GitWorking: Sendable {
     /// adds to or changes from the default branch.
     func runnableFiles(in folder: String, changedOnly: Bool) async -> [RunnableFile]
     func changeCount(at path: String) async -> Agent.ChangeCount?
+    /// What exists only here, on what is checked out and on `branch`. Nil if this isn't a git repository.
+    func unpushed(at path: String, branch: String?) async throws -> Agent.Unpushed?
+    /// The folders in which something changes when `unpushed` does, as real paths.
+    func foldersToWatch(for path: String) async -> [String]
     func changes(at path: String, scope: Changes.Scope) async throws -> Changes
     func shipPlan(for agent: Agent) async throws -> ShipPlan
     /// These do what the person saw in `plan`. They throw if anything about it has changed.

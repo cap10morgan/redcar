@@ -8,6 +8,8 @@ doing and what they need from you.
   your own words. Claude writes the trigger, you check it and turn it on. Triggers can watch Jira,
   GitHub, your agents, the clock, or a script of your own.
 - **One overview.** What Redcar is watching, what is being worked on, and what is waiting for you.
+- **Nothing forgotten on your Mac.** While an agent's folder has work that isn't pushed, its whole
+  conversation turns blue and says what is missing. Edits and pushes you make elsewhere count too.
 - **Standing answers.** When an agent asks something you always answer the same way, let Redcar
   answer it from then on.
 - **Morning summary.** Yesterday, today and blockers, ready before standup.

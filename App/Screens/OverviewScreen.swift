@@ -17,7 +17,11 @@ struct OverviewScreen: View {
             } else {
                 NeedsYou(headline: OverviewWords.headline(loaded.map(\.state)), waiting: waiting)
                 WorkingNow(working: working)
-                NewResults(agents: (model.agents(in: .failed) + model.agents(in: .finished)).filter(\.agent.isUnread))
+                let ended = model.agents(in: .failed) + model.agents(in: .finished) + model.agents(in: .stopped)
+                let new = ended.filter { $0.agent.isUnread && $0.agent.state != .stopped }
+                AgentSection(title: "New results", agents: new)
+                // Agents above say it in their own rows.
+                AgentSection(title: "Not pushed", agents: ended.filter { ended in ended.agent.hasUnpushedWork && !new.contains { $0.agent.id == ended.agent.id } })
             }
             ServicesToSetUp(hosts: loaded.filter { !$0.needsGettingStarted })
             Watching(hosts: loaded)
@@ -84,15 +88,16 @@ private struct WorkingNow: View {
     }
 }
 
-/// What ended while nobody was looking, failures first. An agent leaves when it is opened.
-private struct NewResults: View {
+/// Agents that are over but not done with: those nobody has looked at yet, and those with work that is on no remote.
+private struct AgentSection: View {
+    let title: LocalizedStringKey
     let agents: [(host: HostModel, agent: Agent)]
     @State private var showsAll = false
     private static let limit = 6
 
     var body: some View {
         if !agents.isEmpty {
-            Section("New results") {
+            Section(title) {
                 ForEach(showsAll ? agents[...] : agents.prefix(Self.limit), id: \.agent.id) { host, agent in AgentLink(host: host, agent: agent) }
                 if agents.count > Self.limit {
                     Button(showsAll ? "Show Fewer" : "Show All \(agents.count)") { withAnimation { showsAll.toggle() } }

@@ -1,0 +1,28 @@
+@testable import Redcar
+import Foundation
+import RedcarModel
+import Testing
+
+@Suite struct UnpushedWordsTests {
+    private func agent(_ unpushed: Agent.Unpushed?, ownWorktree: Bool = true) -> Agent {
+        Agent(title: "Fix the cart", reason: .person(device: nil), state: .finished, activity: "Done", projectPath: "/tmp/shop", workingPath: ownWorktree ? "/tmp/shop-x" : nil, unpushed: unpushed)
+    }
+
+    @Test func saysExactlyWhatIsMissing() {
+        #expect(UnpushedWords.what(.init(files: 1, commits: 0)) == "1 file not committed")
+        #expect(UnpushedWords.what(.init(files: 3, commits: 2)) == "3 files not committed, 2 commits")
+        #expect(UnpushedWords.what(.init(files: 0, commits: 1)) == "1 commit")
+    }
+
+    @Test func isQuietOnlyWhenThereIsNothingOrNobodyKnows() {
+        #expect(UnpushedWords.what(.init(files: 0, commits: 0)) == nil && !agent(.init(files: 0, commits: 0)).hasUnpushedWork)
+        #expect(UnpushedWords.what(nil) == nil && !agent(nil).hasUnpushedWork)
+        #expect(agent(.init(files: 0, commits: 1)).hasUnpushedWork && agent(.init(files: 1, commits: 0, hasRemote: false)).hasUnpushedWork)
+    }
+
+    @Test func aSharedFolderAndAMissingRemoteAreNamed() {
+        #expect(UnpushedWords.onPage(agent(.init(files: 2, commits: 0))) == "2 files not committed")
+        #expect(UnpushedWords.onPage(agent(.init(files: 2, commits: 0), ownWorktree: false)) == "2 files not committed in shop")
+        #expect(UnpushedWords.onPage(agent(.init(files: 0, commits: 1, hasRemote: false))) == "1 commit. This project has no remote to push to.")
+    }
+}
