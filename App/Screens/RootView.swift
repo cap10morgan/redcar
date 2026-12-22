@@ -28,7 +28,7 @@ struct RootView: View {
                 if incoming != nil { model.screen = .devices }
             }
             #if os(macOS)
-            .frame(minWidth: 820, minHeight: 480)
+            .frame(minWidth: 860, minHeight: 480)
             .fileImporter(isPresented: $shell.isAddingProject, allowedContentTypes: [.folder]) { result in
                 guard case .success(let folder) = result, let host = model.localHost else { return }
                 host.run(.addProject(path: folder.path(percentEncoded: false)))
@@ -67,43 +67,49 @@ struct RootView: View {
 
 private struct SidebarFrame: View {
     @Environment(AppModel.self) private var model
-    @State private var columns = NavigationSplitViewVisibility.automatic
-    @State private var width: CGFloat = 0
 
     var body: some View {
-        NavigationSplitView(columnVisibility: $columns) {
-            List(selection: Binding<AppModel.Screen?> { model.screen } set: { if let screen = $0 { model.screen = screen } }) {
-                ForEach([AppModel.Screen.overview, .agents, .triggers, .morning]) { link($0) }
-                Section { link(.devices) }
+        #if os(iOS)
+        if model.screen == .agents, !model.hosts.isEmpty, !model.hasHeardNothing {
+            NavigationSplitView {
+                sidebar
+            } content: {
+                AgentsList(opensInPlace: false)
+                    .navigationTitle("Agents")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { NewAgentButton() }
+                    .connectionBanner()
+                    .navigationSplitViewColumnWidth(min: 300, ideal: 340, max: 420)
+            } detail: {
+                NavigationStack { SelectedAgentView().navigationBarTitleDisplayMode(.inline) }
             }
-            .navigationTitle("Redcar")
-            .navigationSplitViewColumnWidth(min: 170, ideal: 200, max: 280)
-        } detail: {
-            detail
-                // A pushed page belongs to the screen it came from.
-                .id(model.screen)
+        } else {
+            twoColumns
         }
-        .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
-        #if os(iOS)
-        // The list, the conversation and the sidebar don't all fit on an upright iPad.
-        .onChange(of: model.screen == .agents && width > 0 && width < 1000, initial: true) { _, isTight in
-            if isTight { columns = .detailOnly }
-        }
-        #endif
-    }
-
-    @ViewBuilder private var detail: some View {
-        #if os(iOS)
-        if model.screen == .agents, !model.hosts.isEmpty, !model.isStillConnecting { AgentsScreen().connectionBanner() } else { stack }
         #else
-        stack
+        twoColumns
         #endif
     }
 
-    private var stack: some View {
-        NavigationStack {
-            ScreenView(screen: model.screen).toolbar { NewAgentButton() }
+    private var twoColumns: some View {
+        NavigationSplitView {
+            sidebar
+        } detail: {
+            NavigationStack {
+                ScreenView(screen: model.screen).toolbar { NewAgentButton() }
+            }
+            // A pushed page belongs to the screen it came from.
+            .id(model.screen)
         }
+    }
+
+    private var sidebar: some View {
+        List(selection: Binding<AppModel.Screen?> { model.screen } set: { if let screen = $0 { model.screen = screen } }) {
+            ForEach([AppModel.Screen.overview, .agents, .triggers, .morning]) { link($0) }
+            Section { link(.devices) }
+        }
+        .navigationTitle("Redcar")
+        .navigationSplitViewColumnWidth(min: 170, ideal: 200, max: 280)
     }
 
     private func link(_ screen: AppModel.Screen) -> some View {
@@ -133,7 +139,10 @@ private struct TabFrame: View {
             NavigationStack(path: Binding { model.selectedAgent.map { [$0] } ?? [] } set: { model.selectedAgent = $0.last }) {
                 ScreenView(screen: screen)
                     .toolbar { NewAgentButton() }
-                    .navigationDestination(for: AppModel.AgentRef.self) { OpenAgentView(ref: $0).connectionBanner() }
+                    .navigationDestination(for: AppModel.AgentRef.self) { 
+                        // The composer sits at the bottom, where the tabs would be.
+                        OpenAgentView(ref: $0).connectionBanner().toolbarVisibility(.hidden, for: .tabBar)
+                    }
             }
         } else {
             NavigationStack {
@@ -146,14 +155,20 @@ private struct TabFrame: View {
 
 private struct ScreenView: View {
     @Environment(AppModel.self) private var model
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var widthClass
+    private var bannerEdge: VerticalEdge { widthClass == .compact ? .bottom : .top }
+    #else
+    private let bannerEdge = VerticalEdge.top
+    #endif
     let screen: AppModel.Screen
 
     var body: some View {
         Group {
             if model.hosts.isEmpty, screen != .devices {
                 NoMacsView()
-            } else if model.isStillConnecting, screen != .devices {
-                ConnectingView()
+            } else if model.hasHeardNothing, screen != .devices {
+                NotConnectedView()
             } else {
                 switch screen {
                 case .overview: OverviewScreen()
@@ -165,7 +180,7 @@ private struct ScreenView: View {
             }
         }
         .navigationTitle(screen.title)
-        .connectionBanner()
+        .connectionBanner(edge: bannerEdge)
     }
 }
 

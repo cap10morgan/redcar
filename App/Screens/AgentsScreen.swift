@@ -1,40 +1,25 @@
 import RedcarModel
 import SwiftUI
 
-/// Every agent, grouped by state. Where there is room, the chosen one is open beside the list.
+/// Every agent, grouped by state. On a Mac the chosen one is open beside the list; on an iPhone
+/// it is pushed. On an iPad `RootView` gives the list and the conversation a column each.
 struct AgentsScreen: View {
-    @Environment(AppModel.self) private var model
-    #if os(iOS)
-    @Environment(\.horizontalSizeClass) private var widthClass
-    #endif
-
     var body: some View {
         #if os(macOS)
         HSplitView {
-            AgentsList(opensInPlace: false).frame(minWidth: 260, idealWidth: 330, maxWidth: 460)
-            detail.frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity).layoutPriority(1)
+            AgentsList(opensInPlace: false).frame(minWidth: 300, idealWidth: 330, maxWidth: 460)
+            SelectedAgentView().frame(minWidth: 340, maxWidth: .infinity, maxHeight: .infinity).layoutPriority(1)
         }
         #else
-        if widthClass == .compact {
-            AgentsList(opensInPlace: true)
-        } else {
-            // Two bars side by side, so the conversation has room for its own title and buttons.
-            HStack(spacing: 0) {
-                NavigationStack {
-                    AgentsList(opensInPlace: false)
-                        .navigationTitle("Agents")
-                        .navigationBarTitleDisplayMode(.inline)
-                        .toolbar { NewAgentButton() }
-                }
-                .frame(width: 320)
-                Divider().ignoresSafeArea()
-                NavigationStack { detail.navigationBarTitleDisplayMode(.inline) }
-            }
-        }
+        AgentsList(opensInPlace: true)
         #endif
     }
+}
 
-    @ViewBuilder private var detail: some View {
+struct SelectedAgentView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
         if let ref = model.selectedAgent {
             OpenAgentView(ref: ref).id(ref)
         } else {
@@ -66,7 +51,7 @@ struct OpenAgentView: View {
     }
 }
 
-private struct AgentsList: View {
+struct AgentsList: View {
     @Environment(AppModel.self) private var model
     /// Push the conversation instead of selecting it, on iPhone.
     let opensInPlace: Bool
@@ -128,7 +113,7 @@ private struct AgentsList: View {
                 .padding(.vertical, 8)
         }
         #else
-        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search agents")
+        .searchable(text: $search, placement: .navigationBarDrawer, prompt: "Search agents")
         #endif
     }
 

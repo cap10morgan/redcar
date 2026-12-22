@@ -136,7 +136,7 @@ private struct Step<Actions: View>: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.headline)
                 Text(detail).font(.callout).foregroundStyle(.secondary)
-                HStack { actions }.controlSize(.regular).padding(.top, 4)
+                HStack { actions.padding(.top, 4) }
             }
         } icon: {
             Image(systemName: isDone ? "checkmark.circle.fill" : "\(number).circle")

@@ -8,7 +8,7 @@ struct OverviewScreen: View {
     var body: some View {
         let waiting = model.agents(in: .waiting)
         let working = model.agents(in: .working) + model.agents(in: .queued)
-        let loaded = model.hosts.filter { $0.connection != .connecting }
+        let loaded = model.hosts.filter(\.hasSaidSomething)
         let starting = loaded.filter(\.needsGettingStarted)
 
         Form {
@@ -108,16 +108,23 @@ private struct ServicesToSetUp: View {
     @AppStorage("ignoredServices") private var ignored = ""
 
     var body: some View {
-        let rows = hosts.flatMap { host in host.state.services.map { (host: host, service: $0) } }.filter { host, status in
-            OverviewWords.problem(status) != nil && (host.needs(status.service) || !isIgnored(status.service))
+        let rows = hosts.flatMap { host in host.state.services.map { Row(host: host, status: $0) } }.filter { row in
+            OverviewWords.problem(row.status) != nil && (row.isNeeded || !isIgnored(row.status.service))
         }
         if !rows.isEmpty {
             Section("Needs setup") {
-                ForEach(rows, id: \.service.id) { host, status in
-                    ServiceRow(host: host, status: status, onIgnore: host.needs(status.service) ? nil : { ignore(status.service) })
+                ForEach(rows) { row in
+                    ServiceRow(host: row.host, status: row.status, onIgnore: row.isNeeded ? nil : { ignore(row.status.service) })
                 }
             }
         }
+    }
+
+    private struct Row: Identifiable {
+        let host: HostModel
+        let status: ServiceStatus
+        var id: String { "\(host.id) \(status.service)" }
+        @MainActor var isNeeded: Bool { host.needs(status.service) }
     }
 
     private func isIgnored(_ service: ServiceStatus.Service) -> Bool { ignored.split(separator: ",").contains(Substring(service.rawValue)) }
@@ -188,6 +195,7 @@ private struct Watching: View {
                 }
                 if on.count > Self.limit {
                     Button(showsAll ? "Show Fewer" : "Show All \(on.count)") { withAnimation { showsAll.toggle() } }
+                        .buttonStyle(.borderless)
                 }
             } header: {
                 Text("Watching")
@@ -274,6 +282,7 @@ private struct Recent: View {
                 ForEach(all.prefix(limit), id: \.activity.id) { host, activity in ActivityRow(host: host, activity: activity) }
                 if all.count > limit {
                     Button("Show More") { withAnimation { limit += 20 } }
+                        .buttonStyle(.borderless)
                 }
             }
         }

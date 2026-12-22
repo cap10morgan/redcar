@@ -130,9 +130,11 @@ struct NewAgentSheet: View {
                     if !paste() { problem = "There’s no image on the clipboard." }
                 }
             }
+            #if os(macOS)
             .menuStyle(.button)
             .buttonStyle(.borderless)
             .fixedSize()
+            #endif
         } header: {
             #if os(macOS)
             Text("New Agent")

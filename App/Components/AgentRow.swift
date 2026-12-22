@@ -4,6 +4,8 @@ import SwiftUI
 /// One agent in a list: what it's doing, why it exists and where.
 struct AgentRow: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.backgroundProminence) private var prominence
     let host: HostModel
     let agent: Agent
     /// Off where the agent's question is shown right below.
@@ -15,24 +17,24 @@ struct AgentRow: View {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(agent.title)
                         .fontWeight(agent.isUnread || agent.state == .waiting ? .semibold : .medium)
-                        .lineLimit(2)
+                        .lineLimit(lineLimit)
                         .layoutPriority(1)
                     Spacer(minLength: 4)
                     if agent.isUnread { UnreadDot() }
-                    AgeText(date: agent.updatedAt).font(.footnote).foregroundStyle(.secondary)
+                    AgeText(date: agent.updatedAt).font(.footnote).foregroundStyle(quiet)
                 }
                 if showsActivity {
-                    Text(AgentRowWords.activity(agent)).font(.callout).lineLimit(2)
+                    Text(AgentRowWords.activity(agent)).font(.callout).lineLimit(lineLimit)
                 }
                 Text(whyAndWhere)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
+                    .foregroundStyle(quiet)
+                    .lineLimit(lineLimit)
                 if let pull = agent.pullRequest {
                     Label(AgentRowWords.pullRequest(pull), systemImage: AgentRowWords.pullRequestSymbol(pull))
                         .labelStyle(.titleAndIcon)
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(quiet)
                 }
             }
         } icon: {
@@ -41,6 +43,10 @@ struct AgentRow: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel(spoken)
     }
+
+    private var lineLimit: Int? { typeSize.isAccessibilitySize ? nil : 2 }
+    /// Secondary text is too faint on a selected row's red.
+    private var quiet: AnyShapeStyle { prominence == .increased ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.secondary) }
 
     private var whyAndWhere: String {
         "\(AgentRowWords.why(agent)) · \(AgentRowWords.place(agent, hostLabel: model.hostLabel(host)))"
