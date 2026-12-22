@@ -28,7 +28,7 @@ extension Git {
         if output.succeeded { return output.text.hasSuffix("\n") ? String(output.text.dropLast()) : output.text }
         if output.errorText.contains("not a git repository") { return nil }
         if output.errorText.contains("must be run in a work tree") {
-            throw HostError("“\((folder as NSString).lastPathComponent)” holds git's own data, not a checkout. Choose the folder with your files in it.")
+            throw HostError("“\((folder as NSString).lastPathComponent)” holds git’s own data, not a checkout. Choose the folder with your files in it.")
         }
         throw HostError(output.errorText.tidiedOutput)
     }

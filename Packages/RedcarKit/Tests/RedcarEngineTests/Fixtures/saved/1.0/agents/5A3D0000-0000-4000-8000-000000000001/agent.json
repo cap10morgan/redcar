@@ -1,0 +1,53 @@
+{
+  "activity" : "Wants to start",
+  "createdAt" : "2026-12-20T23:50:00Z",
+  "effort" : "xhigh",
+  "id" : "5A3D0000-0000-4000-8000-000000000001",
+  "isUnread" : false,
+  "model" : "opus",
+  "permissionMode" : "auto",
+  "projectPath" : "/Users/sam/Code/corner-shop",
+  "queuedMessages" : [
+
+  ],
+  "reason" : {
+    "trigger" : {
+      "event" : "SHOP-12 moved to In Progress",
+      "id" : "5A3D0000-0000-4000-8000-000000000101",
+      "name" : "Implement tickets",
+      "url" : "https://example.com/browse/SHOP-12"
+    }
+  },
+  "redcar" : {
+    "automaticAnswers" : 0,
+    "lineage" : [
+      "5A3D0000-0000-4000-8000-000000000101"
+    ],
+    "outbox" : [
+
+    ],
+    "queuedAt" : "2026-12-20T23:50:00Z",
+    "start" : {
+      "images" : [
+        "bm90IHJlYWxseSBhbiBpbWFnZQ=="
+      ],
+      "isInTranscript" : false,
+      "needsWorktree" : true,
+      "prompt" : "Implement SHOP-12",
+      "slug" : "shop-12"
+    }
+  },
+  "request" : {
+    "id" : "start-1",
+    "isBeingChecked" : false,
+    "kind" : {
+      "start" : {
+        "prompt" : "Implement SHOP-12"
+      }
+    }
+  },
+  "state" : "waiting",
+  "title" : "SHOP-12 Round the total",
+  "updatedAt" : "2026-12-20T23:55:00Z",
+  "workingPath" : "/Users/sam/Code/corner-shop"
+}

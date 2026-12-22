@@ -193,7 +193,7 @@ enum AgentWords {
 
     /// The request as an agent's one line in a list.
     static func asking(_ request: Agent.Request) -> String {
-        guard case .permission(let permission) = request.kind else { return short(request.summary, 200) }
+        guard case .permission(let permission) = request.kind else { return short(request.oneLine, 200) }
         let words = switch permission.tool {
         case "Bash", "PowerShell": "Wants to run \(short(permission.detail, 120))"
         case "Edit", "MultiEdit", "NotebookEdit": "Wants to edit \((permission.path as NSString).lastPathComponent)"
@@ -257,13 +257,9 @@ enum AgentWords {
         return sentence
     }
 
-    /// One line of Markdown without its marks.
+    /// One line of Markdown without its marks, nor that of a list.
     private static func plain(_ line: String) -> String {
-        var line = line.trimmingCharacters(in: .whitespaces)
-        line = line.replacing(/^(#{1,6}|>|[-*+]|\d+[.)])\s+/, with: "")
-        line = line.replacing(/\[([^\]]+)\]\([^)]*\)/) { $0.output.1 }
-        line = line.replacing(/(\*\*|__|`)/, with: "")
-        return line.trimmingCharacters(in: .whitespaces)
+        line.replacing(/^\s*([-*+]|\d+[.)])\s+/, with: "").withoutMarkdown(limit: .max)
     }
 
     // MARK: Names

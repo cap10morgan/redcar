@@ -165,14 +165,22 @@ struct LinkServerTests {
         let host = try await TestHost().start()
         for (version, words) in [(Version(version: 0, oldest: 0), "Update Redcar on this device"), (Version(version: 9, oldest: 9), "Update Redcar there")] {
             let host = try await TestHost(version: words.contains("this device") ? Version(version: 5, oldest: 5) : Version()).start()
-            let remote = await host.remote(host.newDevice(), version: version)
+            let device = host.newDevice(), remote = await host.remote(device, version: version)
             await eventually("it says who has to update") {
                 if case .lost(let said) = await remote.connection { said.contains(words) } else { false }
             }
             let error = await #expect(throws: HostError.self) { try await remote.perform(.writeSummaryNow) }
             #expect(error?.message.contains(words) == true)
             #expect(host.served.all.isEmpty)
+            // The Mac says the same from its side.
+            let there = words.contains("this device") ? "Phone has an older Redcar. Update Redcar there." : "Phone has a newer Redcar. Update Redcar on this device."
+            await eventually("the Mac says who has to update") { host.server.outdated == there }
             await remote.stop()
+            // Until the device has been updated.
+            let updated = await host.remote(device, version: words.contains("this device") ? Version(version: 5, oldest: 5) : Version())
+            await eventually("it connects") { await updated.connection == .connected }
+            #expect(host.server.outdated == nil)
+            await updated.stop()
         }
         // A device that goes ahead anyway is turned away by the host.
         let rude = try await host.raw(host.newDevice(), begins: false)
@@ -180,6 +188,29 @@ struct LinkServerTests {
         try await rude.send(Wire.encode(Version(version: 9, oldest: 9)))
         #expect(await failure { try await withDeadline(.seconds(10)) { try await rude.receive() } } == .closed)
         #expect(host.served.all.isEmpty)
+    }
+
+    @Test func whatADeviceWasShownOutlivesTheConnection() async throws {
+        let clients = DeviceClients { _ in PlanHost() }
+        let identity = DeviceIdentity(), trust = TrustStore(file: nil), phone = DeviceIdentity(), pad = DeviceIdentity()
+        trust.allow(.init(key: phone.fingerprint, name: "Phone"))
+        trust.allow(.init(key: pad.fingerprint, name: "Pad"))
+        let server = LinkServer(identity: identity, trust: trust, info: HostInfo(id: UUID(), name: "Studio", appVersion: "1.0"), limits: .init()) { clients[$0] }
+        defer { server.stop() }
+        let route = local(try await server.start(ports: [], advertised: false, loopbackOnly: true))
+        func connect(_ device: DeviceIdentity) async -> RemoteHost {
+            let remote = RemoteHost(identity: device, key: identity.fingerprint, name: "Studio", timing: .fast, routes: { [route] })
+            await remote.start()
+            return remote
+        }
+        let agent = UUID(), first = await connect(phone)
+        _ = try await first.perform(.loadShipPlan(agent))
+        await first.stop()
+        let second = await connect(phone), other = await connect(pad)
+        #expect(try await second.perform(.push(agent)) == .done)
+        await #expect(throws: HostError.self) { try await other.perform(.push(agent)) }
+        await second.stop()
+        await other.stop()
     }
 
     @Test func aTakenPortIsNoticedAndAnotherOneUsed() async throws {
@@ -198,5 +229,22 @@ struct LinkServerTests {
         host.server.stop()
         #expect(await failure { try await withDeadline(.seconds(10)) { while true { _ = try await channel.receive() } } } != .timedOut)
         #expect(await failure { try await host.raw(host.newDevice()) } != nil)
+    }
+}
+
+/// Pushes only what it has shown, as the engine does for each of its clients.
+private actor PlanHost: HostClient {
+    private var shown: Set<Agent.ID> = []
+
+    func updates() -> AsyncStream<HostUpdate> { AsyncStream { $0.yield(.state(DemoHost.sampleState())) } }
+
+    func perform(_ command: HostCommand) throws -> HostResult {
+        switch command {
+        case .loadShipPlan(let id):
+            shown.insert(id)
+            return .shipPlan(ShipPlan())
+        case .push(let id) where !shown.contains(id): throw HostError("Look at what would be sent first.")
+        default: return .done
+        }
     }
 }

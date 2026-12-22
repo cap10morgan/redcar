@@ -72,7 +72,7 @@ import Testing
     }
 
     @Test func missingCommandSaysSo() async {
-        await #expect(throws: HostError("Couldn't find “no-such-tool” on this Mac.")) { try await Shell.run("no-such-tool") }
+        await #expect(throws: HostError("Couldn’t find “no-such-tool” on this Mac.")) { try await Shell.run("no-such-tool") }
     }
 
     /// The Mac may be busy when Redcar opens at login.

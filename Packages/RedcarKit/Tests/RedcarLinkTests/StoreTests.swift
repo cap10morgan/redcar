@@ -49,6 +49,22 @@ struct StoreTests {
         #expect(try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int == 0o600)
     }
 
+    /// A list of made-up devices as Redcar 1.0 saved it. Never write it anew: people have files like this.
+    @Test func whatRedcar1SavedIsStillRead() throws {
+        let saved = try #require(Bundle.module.url(forResource: "devices", withExtension: "json", subdirectory: "Fixtures/saved/1.0"))
+        let file = FileManager.default.temporaryDirectory.appending(path: "redcar-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try FileManager.default.copyItem(at: saved, to: file)
+        let store = TrustStore(file: file), keys = ["Sam’s iPhone", "Sam’s iPad", "Studio", "Laptop"].map { Fingerprint(publicKey: Data($0.utf8)) }
+        let date = Date(timeIntervalSince1970: 1_797_840_000)
+        #expect(store.problem == nil && store.fallbackPort == 50123)
+        #expect(store.devices == [.init(key: keys[0], name: "Sam’s iPhone", lastSeen: date), .init(key: keys[1], name: "Sam’s iPad")])
+        #expect(store.macs == [
+            .init(key: keys[2], name: "Studio", address: "studio.example.com", knownAddresses: ["studio.tailnet.example.com", "100.64.0.1"], port: 50124, lastSeen: date + 600),
+            .init(key: keys[3], name: "Laptop"),
+        ])
+    }
+
     @Test func aMacIsKnownByEveryAddressItHas() {
         let mac = TrustStore.Mac(key: DeviceIdentity().fingerprint, name: "Studio", address: "192.168.1.20", knownAddresses: ["studio.example.ts.net", "100.64.0.1"])
         #expect(mac.isAt("192.168.1.20") && mac.isAt("Studio.example.ts.net") && mac.isAt("100.64.0.1"))

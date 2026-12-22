@@ -1,0 +1,2 @@
+{"date":"2026-12-21T00:50:00Z","id":"u1","kind":{"user":{"imageCount":0,"text":"Fix the cart"}}}
+{"date":"2026-12-21T00:51:00Z","id":"t1","kind":{"tool":{"_0":{"detail":"npm test","name":"Bash","status":"running"}}}}

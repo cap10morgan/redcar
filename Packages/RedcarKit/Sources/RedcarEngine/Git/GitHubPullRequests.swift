@@ -34,11 +34,11 @@ extension GitWorker {
         // It may exist already, or `gh` may have worded its answer in a new way.
         if output.succeeded || output.errorText.contains("already exists"),
            let existing = await pullRequests(project: git.folder, branches: [branch])[branch] { return existing }
-        if output.succeeded { throw HostError("The pull request was created, but Redcar couldn't read its address. Look for it on GitHub.") }
+        if output.succeeded { throw HostError("The pull request was created, but Redcar couldn’t read its address. Look for it on GitHub.") }
         if output.errorText.contains("gh auth login") {
             throw HostError("Sign in to GitHub first: run “gh auth login” in Terminal.")
         }
-        throw HostError("GitHub didn't create the pull request.\(output.errorText.tidiedOutput.asDetail)")
+        throw HostError("GitHub didn’t create the pull request.\(output.errorText.tidiedOutput.asDetail)")
     }
 
     /// `gh pr create` prints the new pull request's address.

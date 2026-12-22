@@ -1,0 +1,10 @@
+{"date":"2026-12-21T01:10:00Z","id":"u1","kind":{"user":{"answeredBy":"Implement tickets","imageCount":0,"text":"Implement SHOP-9"}}}
+{"date":"2026-12-21T01:11:00Z","id":"a1","kind":{"assistant":{"text":"I’ll look at"}}}
+{"date":"2026-12-21T01:11:00Z","id":"a1","kind":{"assistant":{"text":"I’ll look at the **cart** first."}}}
+{"date":"2026-12-21T01:12:00Z","id":"t1","kind":{"tool":{"_0":{"detail":"npm test","name":"Bash","status":"running"}}}}
+{"date":"2026-12-21T01:12:00Z","id":"t1","kind":{"tool":{"_0":{"detail":"npm test","name":"Bash","output":"12 passed","status":"done"}}}}
+{"date":"2026-12-21T01:13:00Z","id":"t2","kind":{"tool":{"_0":{"detail":"Sources/Cart.js","name":"Edit","output":"No such file","status":"failed"}}}}
+{"date":"2026-12-21T01:14:00Z","id":"t3","kind":{"tool":{"_0":{"detail":"https://example.com","name":"WebFetch","status":"denied"}}}}
+{"date":"2026-12-21T01:15:00Z","id":"u2","kind":{"user":{"imageCount":1,"text":"Like this"}}}
+{"date":"2026-12-21T01:16:00Z","id":"n1","kind":{"note":{"_0":"Claude summarized the conversation so far to make room."}}}
+{"date":"2026-12-21T01:17:00Z","id":"p1","kind":{"problem":{"_0":"Claude Code quit unexpectedly."}}}

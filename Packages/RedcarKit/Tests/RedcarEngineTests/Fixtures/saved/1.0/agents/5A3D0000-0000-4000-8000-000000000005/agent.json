@@ -1,0 +1,46 @@
+{
+  "activity" : "Has a plan for you to approve",
+  "claudeSession" : "0b9f0000-0000-4000-8000-000000000005",
+  "createdAt" : "2026-12-21T00:30:00Z",
+  "id" : "5A3D0000-0000-4000-8000-000000000005",
+  "isUnread" : false,
+  "permissionMode" : "plan",
+  "projectPath" : "/Users/sam/Code/corner-shop",
+  "pullRequest" : {
+    "checks" : "none",
+    "number" : 29,
+    "review" : "none",
+    "state" : "closed",
+    "url" : "https://example.com/acme/corner-shop/pull/29"
+  },
+  "queuedMessages" : [
+
+  ],
+  "reason" : {
+    "person" : {
+
+    }
+  },
+  "redcar" : {
+    "automaticAnswers" : 0,
+    "lineage" : [
+
+    ],
+    "outbox" : [
+
+    ]
+  },
+  "request" : {
+    "id" : "plan-1",
+    "isBeingChecked" : false,
+    "kind" : {
+      "plan" : {
+        "_0" : "# Export\n\n1. Write a CSV file"
+      }
+    }
+  },
+  "state" : "waiting",
+  "title" : "Plan the export",
+  "updatedAt" : "2026-12-21T00:35:00Z",
+  "workingPath" : "/Users/sam/Code/corner-shop"
+}

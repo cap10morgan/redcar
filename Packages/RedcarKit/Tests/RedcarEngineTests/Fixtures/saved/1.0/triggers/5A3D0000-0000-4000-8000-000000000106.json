@@ -1,0 +1,20 @@
+{
+  "lastFired" : "2026-12-20T22:00:00Z",
+  "lastRunDay" : "2026-12-21",
+  "since" : "2026-12-14T17:40:00Z",
+  "subject" : {
+    "schedule" : {
+      "_0" : {
+        "hour" : 8,
+        "minute" : 30,
+        "weekdays" : [
+          5,
+          3,
+          4,
+          6,
+          2
+        ]
+      }
+    }
+  }
+}

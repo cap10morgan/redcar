@@ -308,7 +308,7 @@ extension Engine {
             state.summaries.removeAll { $0.date < oldest }
             publish(.state(state))
         }
-        disk.save(state.summaries, "summaries.json")
+        disk.saveList(state.summaries, "summaries.json")
     }
 
     /// The start of the last day before this one that people usually work: on a Monday, Friday.

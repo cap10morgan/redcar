@@ -1,0 +1,52 @@
+{
+  "activity" : "Add acme/tools as a project first",
+  "createdAt" : "2026-12-21T00:00:00Z",
+  "effort" : "medium",
+  "id" : "5A3D0000-0000-4000-8000-000000000002",
+  "isUnread" : false,
+  "permissionMode" : "manual",
+  "projectPath" : "acme/tools",
+  "queuedMessages" : [
+
+  ],
+  "reason" : {
+    "trigger" : {
+      "event" : "Kim asked for your review",
+      "id" : "5A3D0000-0000-4000-8000-000000000102",
+      "name" : "Review pull requests",
+      "url" : "https://example.com/acme/tools/pull/212"
+    }
+  },
+  "redcar" : {
+    "automaticAnswers" : 0,
+    "lineage" : [
+
+    ],
+    "outbox" : [
+
+    ],
+    "start" : {
+      "images" : [
+
+      ],
+      "isInTranscript" : false,
+      "needsWorktree" : true,
+      "prompt" : "Review it",
+      "repository" : "acme/tools",
+      "slug" : "pr-212"
+    }
+  },
+  "request" : {
+    "id" : "start-2",
+    "isBeingChecked" : false,
+    "kind" : {
+      "start" : {
+        "prompt" : "Review it"
+      }
+    }
+  },
+  "state" : "waiting",
+  "title" : "Review tools#212",
+  "updatedAt" : "2026-12-21T00:05:00Z",
+  "workingPath" : "acme/tools"
+}

@@ -1,0 +1,210 @@
+[
+  {
+    "lastChecked" : "2026-12-21T07:59:00Z",
+    "lastFired" : "2026-12-21T03:00:00Z",
+    "matchCount" : 2,
+    "nextCheck" : "2026-12-21T08:00:00Z",
+    "trigger" : {
+      "createdAt" : "2026-12-15T02:00:00Z",
+      "id" : "5A3D0000-0000-4000-8000-000000000101",
+      "isOn" : true,
+      "name" : "Implement tickets",
+      "then" : {
+        "startAgent" : {
+          "_0" : {
+            "asksFirst" : false,
+            "effort" : "high",
+            "model" : "opus",
+            "permissionMode" : "auto",
+            "projectPath" : "/Users/sam/Code/corner-shop",
+            "prompt" : "Implement {{key}}: {{title}}\n\n{{details}}",
+            "usesWorktree" : true
+          }
+        }
+      },
+      "when" : {
+        "jira" : {
+          "query" : "assignee = currentUser() AND status = \"In Progress\""
+        }
+      }
+    }
+  },
+  {
+    "lastChecked" : "2026-12-21T07:59:00Z",
+    "lastFired" : "2026-12-21T04:40:00Z",
+    "matchCount" : 1,
+    "nextCheck" : "2026-12-21T08:04:00Z",
+    "problem" : "Couldn’t reach GitHub. Redcar will keep trying.",
+    "trigger" : {
+      "createdAt" : "2026-12-15T18:40:00Z",
+      "id" : "5A3D0000-0000-4000-8000-000000000102",
+      "isOn" : true,
+      "name" : "Review pull requests",
+      "then" : {
+        "startAgent" : {
+          "_0" : {
+            "asksFirst" : true,
+            "effort" : "medium",
+            "permissionMode" : "manual",
+            "projectPath" : "",
+            "prompt" : "Review {{url}}",
+            "usesWorktree" : true
+          }
+        }
+      },
+      "when" : {
+        "github" : {
+          "query" : "is:pr is:open review-requested:@me"
+        }
+      }
+    }
+  },
+  {
+    "lastFired" : "2026-12-21T05:30:00Z",
+    "trigger" : {
+      "createdAt" : "2026-12-16T11:20:00Z",
+      "id" : "5A3D0000-0000-4000-8000-000000000103",
+      "isOn" : true,
+      "name" : "Always run the tests",
+      "then" : {
+        "reply" : {
+          "text" : "Yes, always run them."
+        }
+      },
+      "when" : {
+        "agent" : {
+          "_0" : {
+            "about" : "whether to run the tests again",
+            "example" : "Should I run the tests again?",
+            "fromTrigger" : "5A3D0000-0000-4000-8000-000000000101",
+            "moment" : "asks"
+          }
+        }
+      }
+    }
+  },
+  {
+    "trigger" : {
+      "createdAt" : "2026-12-17T04:00:00Z",
+      "id" : "5A3D0000-0000-4000-8000-000000000104",
+      "isOn" : true,
+      "name" : "Tell me when one is done",
+      "then" : {
+        "notify" : {
+          "text" : "{{title}} is done"
+        }
+      },
+      "when" : {
+        "agent" : {
+          "_0" : {
+            "moment" : "finishes"
+          }
+        }
+      }
+    }
+  },
+  {
+    "trigger" : {
+      "createdAt" : "2026-12-17T20:40:00Z",
+      "id" : "5A3D0000-0000-4000-8000-000000000105",
+      "isOn" : false,
+      "name" : "Look into failures",
+      "then" : {
+        "startAgent" : {
+          "_0" : {
+            "asksFirst" : false,
+            "permissionMode" : "plan",
+            "projectPath" : "/Users/sam/Code/corner-shop",
+            "prompt" : "Find out why: {{details}}",
+            "usesWorktree" : false
+          }
+        }
+      },
+      "when" : {
+        "agent" : {
+          "_0" : {
+            "about" : "tests that fail",
+            "moment" : "fails"
+          }
+        }
+      }
+    }
+  },
+  {
+    "lastFired" : "2026-12-20T22:00:00Z",
+    "nextCheck" : "2026-12-22T00:40:00Z",
+    "trigger" : {
+      "createdAt" : "2026-12-14T17:40:00Z",
+      "id" : "5A3D0000-0000-4000-8000-000000000106",
+      "isOn" : true,
+      "name" : "Morning summary",
+      "then" : {
+        "morningSummary" : {
+
+        }
+      },
+      "when" : {
+        "schedule" : {
+          "_0" : {
+            "hour" : 8,
+            "minute" : 30,
+            "weekdays" : [
+              5,
+              3,
+              4,
+              6,
+              2
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "trigger" : {
+      "createdAt" : "2026-12-18T13:20:00Z",
+      "id" : "5A3D0000-0000-4000-8000-000000000107",
+      "isOn" : false,
+      "name" : "Weekly cleanup",
+      "then" : {
+        "notify" : {
+          "text" : "Tidy up"
+        }
+      },
+      "when" : {
+        "schedule" : {
+          "_0" : {
+            "hour" : 16,
+            "minute" : 5,
+            "weekdays" : [
+              1,
+              6
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "lastChecked" : "2026-12-21T07:58:00Z",
+    "matchCount" : 1,
+    "nextCheck" : "2026-12-21T08:03:00Z",
+    "trigger" : {
+      "createdAt" : "2026-12-19T06:00:00Z",
+      "id" : "5A3D0000-0000-4000-8000-000000000108",
+      "isOn" : true,
+      "name" : "Disk space",
+      "then" : {
+        "notify" : {
+          "text" : "{{title}}"
+        }
+      },
+      "when" : {
+        "command" : {
+          "everySeconds" : 300,
+          "script" : "set -e\necho '{\"id\":\"full\",\"title\":\"The disk is nearly full\"}'"
+        }
+      }
+    }
+  }
+]

@@ -408,6 +408,9 @@ import Testing
             try FileManager.default.createDirectory(atPath: tools, withIntermediateDirectories: true)
             host.git.set { $0.repositories[tools] = ["acme/tools"] }
             _ = try await host.client.perform(.addProject(path: tools))
+            // The row and the card no longer ask for what is there.
+            try await host.wait("the project") { host.agent(id).activity == "Wants to start" }
+            #expect(host.agent(id).missingRepository == nil && host.agent(id).projectPath == tools && host.launches.isEmpty)
             try await host.reply(id, .allow)
             try await host.wait(id, .finished)
             #expect(host.agent(id).projectPath == tools && host.agent(id).workingPath.hasPrefix(tools))
@@ -442,6 +445,34 @@ import Testing
         try await withHost(broken.restarted(starting: false)) { host in
             #expect(host.engine.state.agents.count == 2)
             #expect(host.engine.state.recent.count { $0.kind == .problem } <= 1)
+        }
+    }
+
+    @Test func oneTriggerThatCannotBeReadCostsNoOther() async throws {
+        let before = try TestHost(starters: [Trigger(name: "Starter", when: .jira(query: "x"), then: .notify(text: "y"))], starting: false)
+        let mine = try await before.add(Trigger(name: "Mine", when: .github(query: "is:pr"), then: .notify(text: "A pull request")))
+        before.engine.disk.flush()
+        let file = before.root.appending(path: "store/triggers.json")
+        var saved = try Storage.decoder.decode([JSONValue].self, from: Data(contentsOf: file))
+        try #require(saved.count == 2)
+        guard case .object(var status) = saved[0], case .object(var trigger)? = status["trigger"] else { Issue.record("Not a trigger"); return }
+        trigger["when"] = ["fullMoon": [:]]
+        status["trigger"] = .object(trigger)
+        saved[0] = .object(status)
+        let odd = saved[0]
+        await before.engine.shutdown()
+        try Storage.encoder.encode(saved).write(to: file)
+
+        let host = try await before.restarted(starting: false)
+        #expect(host.engine.state.triggers.map(\.trigger.name) == ["Mine"])
+        #expect(host.engine.state.recent.contains { $0.kind == .problem && $0.text.hasPrefix("Redcar can’t read some of your triggers.") })
+        // Deleting the rest leaves it alone, and nothing is said a second time.
+        _ = try await host.client.perform(.deleteTrigger(mine.id))
+        try await withHost(host.restarted(starting: false)) { host in
+            #expect(host.engine.state.triggers.isEmpty)
+            #expect(host.engine.state.recent.count { $0.kind == .problem } == 1)
+            let left = try Storage.decoder.decode([JSONValue].self, from: Data(contentsOf: file))
+            #expect(left == [odd])
         }
     }
 

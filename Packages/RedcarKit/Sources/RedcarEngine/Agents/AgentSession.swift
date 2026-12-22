@@ -202,7 +202,11 @@ final class AgentSession {
     /// The project for `work.start?.repository`, now that there is one.
     func setProject(_ path: String) {
         work.start?.repository = nil
-        update(touching: false) { $0.projectPath = path; $0.workingPath = path }
+        update(touching: false) {
+            $0.projectPath = path
+            $0.workingPath = path
+            if let request = $0.request { $0.activity = AgentWords.asking(request) }
+        }
         save()
     }
     func markRead() { update(touching: false) { $0.isUnread = false } }
@@ -891,7 +895,7 @@ final class AgentSession {
         case .backgroundTasks(let tasks): receive(tasks)
         case .compacted:
             contextTokens = nil
-            transcript.add(.note("Claude summarised the conversation so far to make room."), at: now())
+            transcript.add(.note("Claude summarized the conversation so far to make room."), at: now())
         case .ignored: break
         }
     }

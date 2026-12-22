@@ -1,0 +1,35 @@
+{
+  "devices" : [
+    {
+      "key" : "WISuqUL9BsiutwyMh0Ias4XtB1G02f6IsBW15r8oUaI=",
+      "lastSeen" : 819532800,
+      "name" : "Sam’s iPhone"
+    },
+    {
+      "key" : "ej+4HOy6a6k3ZN1cObHhw/DN5JQW8a8OUJwgSuw/R44=",
+      "name" : "Sam’s iPad"
+    }
+  ],
+  "fallbackPort" : 50123,
+  "macs" : [
+    {
+      "address" : "studio.example.com",
+      "key" : "Cqka8uxMH9dhzDm4OAiMBu8hkKX3KrHk9v5+dIe85bc=",
+      "knownAddresses" : [
+        "studio.tailnet.example.com",
+        "100.64.0.1"
+      ],
+      "lastSeen" : 819533400,
+      "name" : "Studio",
+      "port" : 50124
+    },
+    {
+      "key" : "Fa9QoH2KZ4VvYiSfuwFhMN8khFMYn/ZlyGNjTvena/0=",
+      "knownAddresses" : [
+
+      ],
+      "name" : "Laptop",
+      "port" : 47470
+    }
+  ]
+}

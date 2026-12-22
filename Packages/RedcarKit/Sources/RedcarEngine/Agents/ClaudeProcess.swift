@@ -63,7 +63,7 @@ final class ClaudeProcess: Sendable {
     init(_ launch: Launch) throws {
         var isFolder: ObjCBool = false
         guard FileManager.default.fileExists(atPath: launch.folder, isDirectory: &isFolder), isFolder.boolValue else {
-            throw LaunchFailure(message: "The folder \(launch.folder) isn't there any more.")
+            throw LaunchFailure(message: "The folder \(launch.folder) isn’t there any more.")
         }
         let process = Process()
         process.executableURL = URL(filePath: launch.executable)
@@ -120,7 +120,7 @@ final class ClaudeProcess: Sendable {
             output.finish {}
             errors.finish {}
             input.close()
-            throw LaunchFailure(message: "Claude Code couldn't start: \(error.localizedDescription)")
+            throw LaunchFailure(message: "Claude Code couldn’t start: \(error.localizedDescription)")
         }
         processID = process.processIdentifier
         self.process = Mutex(process)

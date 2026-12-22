@@ -1,0 +1,13 @@
+[
+  {
+    "isGitRepository" : true,
+    "lastUsed" : "2026-12-21T07:40:00Z",
+    "path" : "/Users/sam/Code/corner-shop",
+    "setupScript" : "npm install\nnpm run build"
+  },
+  {
+    "isGitRepository" : false,
+    "path" : "/Users/sam/Notes",
+    "setupScript" : ""
+  }
+]

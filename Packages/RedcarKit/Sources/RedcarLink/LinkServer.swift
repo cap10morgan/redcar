@@ -39,6 +39,8 @@ public final class LinkServer: Sendable {
         var pending: [(id: UUID, connection: NWConnection)] = []
         var sessions: [UUID: Session] = [:]
         var ledgers: [Fingerprint: CommandLedger] = [:]
+        /// Turned away because of its version.
+        var outdated: [Fingerprint: LinkError.Outdated] = [:]
         var addresses: [String] = []
     }
 
@@ -53,7 +55,7 @@ public final class LinkServer: Sendable {
     private let queue = DispatchQueue(label: "redcar.link.server")
     private let state = Mutex(State())
 
-    /// `client` is asked for a `HostClient` for every connection.
+    /// `client` is asked for a `HostClient` for every connection. See `DeviceClients`.
     public convenience init(
         identity: DeviceIdentity, trust: TrustStore, info: HostInfo,
         onEvent: @escaping @Sendable (Event) -> Void = { _ in },
@@ -152,6 +154,7 @@ public final class LinkServer: Sendable {
             state.generation += 1
             state.isRunning = running
             state.isHidden = false
+            state.outdated = [:]
             defer {
                 state.listening = nil
                 state.pending = []
@@ -179,6 +182,23 @@ public final class LinkServer: Sendable {
         state.withLock { state in Set(state.sessions.values.filter(\.hasBegun).map(\.channel.peer.id)) }
     }
 
+    /// Which side has to update before the two can talk, for every device that came and couldn't. Ready to show.
+    public var outdated: String? {
+        let outdated = state.withLock(\.outdated)
+        let words = trust.devices.compactMap { device in outdated[device.key].map { LinkError.outdated($0).words(for: device.name) } }
+        return words.isEmpty ? nil : words.joined(separator: " ")
+    }
+
+    /// Remembers whether the device's version fits, and tells if that is news.
+    private func fits(_ device: Fingerprint, _ outdated: LinkError.Outdated?) -> Bool {
+        let before = state.withLock { state in
+            defer { state.outdated[device] = outdated }
+            return state.outdated[device]
+        }
+        if before != outdated { onEvent(.devicesChanged) }
+        return outdated == nil
+    }
+
     /// Refuses the device from now on, ends its connections and stops what it started.
     public func remove(_ id: UUID) {
         guard let device = trust.devices.first(where: { $0.id == id }) else { return }
@@ -186,6 +206,7 @@ public final class LinkServer: Sendable {
         let (channels, ledger) = state.withLock { state in
             let gone = state.sessions.filter { $0.value.channel.peer == device.key }
             for id in gone.keys { state.sessions[id] = nil }
+            state.outdated[device.key] = nil
             return (gone.values.map(\.channel), state.ledgers.removeValue(forKey: device.key))
         }
         ledger?.close()
@@ -235,7 +256,7 @@ public final class LinkServer: Sendable {
             // waits for this.
             try await channel.send(Wire.encode(Welcome(version: version.version, oldest: version.oldest, run: run, name: info.name, appVersion: info.appVersion, addresses: addresses, port: port)))
             let begin = try await withDeadline(limits.handshake) { try Wire.decode(Version.self, from: await channel.receive()) }
-            guard LinkProtocol.outdated(theirs: begin, ours: version) == nil else { return }
+            guard fits(device.key, LinkProtocol.outdated(theirs: begin, ours: version)) else { return }
         } catch { return }
         // A device that comes back over another network leaves a dead connection behind.
         let old = state.withLock { state in

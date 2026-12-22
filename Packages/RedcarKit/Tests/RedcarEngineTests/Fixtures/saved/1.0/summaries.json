@@ -1,0 +1,92 @@
+[
+  {
+    "blockers" : [
+
+    ],
+    "date" : "2026-12-21T07:55:00Z",
+    "gaps" : [
+
+    ],
+    "headline" : "",
+    "id" : "5A3D0000-0000-4000-8000-000000000403",
+    "needsYou" : [
+
+    ],
+    "since" : "2026-12-20T08:00:00Z",
+    "state" : {
+      "writing" : {
+
+      }
+    },
+    "today" : [
+
+    ],
+    "yesterday" : [
+
+    ]
+  },
+  {
+    "blockers" : [
+      {
+        "text" : "Kim’s review"
+      }
+    ],
+    "date" : "2026-12-20T22:00:00Z",
+    "gaps" : [
+      "Jira couldn’t be read."
+    ],
+    "headline" : "Two things wait for you.",
+    "id" : "5A3D0000-0000-4000-8000-000000000402",
+    "needsYou" : [
+      {
+        "agentID" : "5A3D0000-0000-4000-8000-000000000003",
+        "text" : "Add a store asks which database"
+      }
+    ],
+    "since" : "2026-12-19T22:00:00Z",
+    "state" : {
+      "ready" : {
+
+      }
+    },
+    "today" : [
+      {
+        "agentID" : "5A3D0000-0000-4000-8000-000000000001",
+        "text" : "SHOP-12",
+        "url" : "https://example.com/browse/SHOP-12"
+      }
+    ],
+    "yesterday" : [
+      {
+        "text" : "Merged gift cards",
+        "url" : "https://example.com/acme/corner-shop/pull/30"
+      }
+    ]
+  },
+  {
+    "blockers" : [
+
+    ],
+    "date" : "2026-12-19T22:00:00Z",
+    "gaps" : [
+
+    ],
+    "headline" : "",
+    "id" : "5A3D0000-0000-4000-8000-000000000401",
+    "needsYou" : [
+
+    ],
+    "since" : "2026-12-18T22:00:00Z",
+    "state" : {
+      "failed" : {
+        "_0" : "Couldn’t reach GitHub."
+      }
+    },
+    "today" : [
+
+    ],
+    "yesterday" : [
+
+    ]
+  }
+]

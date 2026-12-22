@@ -47,7 +47,7 @@ import Testing
         let worker = box.worker
         #expect(await message { try await worker.commit(at: box.shop, message: " \n") } == "Write a commit message first.")
         #expect(await message { try await worker.commit(at: box.shop, message: "x") } == "There is nothing to commit.")
-        #expect(await message { try await worker.commit(at: box.root, message: "x") }?.contains("isn't a git repository") == true)
+        #expect(await message { try await worker.commit(at: box.root, message: "x") }?.contains("isn’t a git repository") == true)
         try await box.git("init", "-q", box.shop + "/nested")
         try box.write("x", to: "nested/file")
         #expect(await message { try await worker.commit(at: box.shop, message: "x") }?.contains("“nested/” is a git repository of its own") == true)
@@ -59,7 +59,7 @@ import Testing
         try box.write("#!/bin/sh\necho 'Checking style'\necho '\u{1B}[31mlist.txt: line too long\u{1B}[0m' >&2\nexit 1\n", to: ".git/hooks/pre-commit")
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hook)
         try box.write("one\n", to: "list.txt")
-        #expect(await message { try await box.worker.commit(at: box.shop, message: "x") } == "The commit didn't go through. Your changes are still here.\n\nChecking style\nlist.txt: line too long")
+        #expect(await message { try await box.worker.commit(at: box.shop, message: "x") } == "The commit didn’t go through. Your changes are still here.\n\nChecking style\nlist.txt: line too long")
         #expect(box.read("list.txt") == "one\n")
         #expect(try await box.git("log", "--format=%s") == "First")
     }
@@ -81,7 +81,7 @@ import Testing
 
         try await box.git("config", "user.signingkey", box.root + "/locked.pub")
         try box.write("two\n", to: "list.txt")
-        #expect(await message { try await worker.commit(at: box.shop, message: "Locked") }?.hasPrefix("Git is set to sign commits, but couldn't sign this one.") == true)
+        #expect(await message { try await worker.commit(at: box.shop, message: "Locked") }?.hasPrefix("Git is set to sign commits, but couldn’t sign this one.") == true)
         #expect(try await box.git("log", "-1", "--format=%s") == "Signed")
     }
 
@@ -174,7 +174,7 @@ import Testing
         try await worker.push(at: path)
         try await box.git("commit", "-q", "--amend", "-m", "Rewritten", in: path)
         try await box.git("config", "remote.origin.push", "+refs/heads/*:refs/heads/*")
-        #expect(await message { try await worker.push(at: path) }?.contains("commits on origin that aren't here") == true)
+        #expect(await message { try await worker.push(at: path) }?.contains("commits on origin that aren’t here") == true)
         #expect(try await box.git("log", "-1", "--format=%s", "redcar/x", in: box.root + "/origin.git") == "Ours")
         #expect(try await worker.shipPlan(for: agent(box, path: path)).unpushedCommits == ["Rewritten"])
     }
@@ -186,7 +186,7 @@ import Testing
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: box.shop + "/.git/hooks/pre-push")
         #expect(await message { try await worker.push(at: box.shop) }?.contains("Tests failed") == true)
         try await box.git("remote", "set-url", "origin", "ssh://sam@127.0.0.1:1/x.git")
-        #expect(await message { try await worker.push(at: box.shop) }?.hasPrefix("The push didn't go through.") == true)
+        #expect(await message { try await worker.push(at: box.shop) }?.hasPrefix("The push didn’t go through.") == true)
         try await box.git("remote", "remove", "origin")
         #expect(await message { try await worker.push(at: box.shop) }?.contains("no remote called origin") == true)
         try await box.git("switch", "-q", "--detach")
@@ -343,7 +343,7 @@ import Testing
         try stubGitHub(box, "To get started with GitHub CLI, please run:  gh auth login", status: 4)
         #expect(await open()?.hasPrefix("Sign in to GitHub first") == true)
         try stubGitHub(box, "pull request create failed: No commits between main and redcar/x", status: 1)
-        #expect(await open() == "GitHub didn't create the pull request.\n\npull request create failed: No commits between main and redcar/x")
+        #expect(await open() == "GitHub didn’t create the pull request.\n\npull request create failed: No commits between main and redcar/x")
     }
 
     @Test func readsPullRequestsForManyBranchesInOneCall() async throws {

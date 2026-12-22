@@ -140,14 +140,14 @@ extension GitWorker {
     /// Nil only for a folder that certainly isn't in a repository. Git says the same about a worktree whose
     /// repository was moved or is on a disk that isn't there.
     private func topLevel(_ path: String) async throws -> String? {
-        guard FileManager.default.fileExists(atPath: path) else { throw HostError("The folder “\(path)” isn't there.") }
+        guard FileManager.default.fileExists(atPath: path) else { throw HostError("The folder “\(path)” isn’t there.") }
         if let top = try await git(path).topLevel() { return top }
         var folder = path.realPath
         while !FileManager.default.fileExists(atPath: folder + "/.git") {
             if folder == "/" || folder.isEmpty { return nil }
             folder = (folder as NSString).deletingLastPathComponent
         }
-        throw HostError("“\(folder)” belongs to a git repository that can't be found.")
+        throw HostError("“\(folder)” belongs to a git repository that can’t be found.")
     }
 }
 
@@ -291,7 +291,7 @@ extension Git {
 /// What Redcar has learned about commits that git keeps no record of: that a remote has them, or that they
 /// were merged by squashing. Kept in a file, because a remote can only be asked about its newest commits.
 actor RemoteMemory {
-    private struct Repository: Codable {
+    struct Repository: Codable {
         var pushed: [String] = []
         /// Records of remote branches that no longer exist, and the commit each was at.
         var gone: [String: String] = [:]

@@ -1,0 +1,15 @@
+{
+  "account" : "5a3d-sam",
+  "lastFired" : "2026-12-21T03:00:00Z",
+  "matchCount" : 2,
+  "seen" : [
+    "10015",
+    "10012"
+  ],
+  "since" : "2026-12-15T02:00:00Z",
+  "subject" : {
+    "jira" : {
+      "query" : "assignee = currentUser() AND status = \"In Progress\""
+    }
+  }
+}

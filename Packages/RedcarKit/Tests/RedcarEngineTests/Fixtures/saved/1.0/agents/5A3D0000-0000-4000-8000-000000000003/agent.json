@@ -1,0 +1,77 @@
+{
+  "activity" : "Which database?",
+  "branch" : "redcar/add-a-store",
+  "claudeSession" : "0b9f0000-0000-4000-8000-000000000003",
+  "contextUsed" : 0.42,
+  "createdAt" : "2026-12-21T00:10:00Z",
+  "effort" : "max",
+  "id" : "5A3D0000-0000-4000-8000-000000000003",
+  "isUnread" : false,
+  "permissionMode" : "acceptEdits",
+  "projectPath" : "/Users/sam/Code/corner-shop",
+  "queuedMessages" : [
+
+  ],
+  "reason" : {
+    "person" : {
+      "device" : "Sam’s iPhone"
+    }
+  },
+  "redcar" : {
+    "automaticAnswers" : 1,
+    "lastQuestion" : "Which database?\n- SQLite: One file\n- Postgres",
+    "lineage" : [
+
+    ],
+    "outbox" : [
+
+    ],
+    "repliers" : [
+      "5A3D0000-0000-4000-8000-000000000103"
+    ]
+  },
+  "request" : {
+    "id" : "ask-1",
+    "isBeingChecked" : true,
+    "kind" : {
+      "questions" : {
+        "_0" : [
+          {
+            "allowsSeveral" : false,
+            "header" : "Database",
+            "options" : [
+              {
+                "detail" : "One file",
+                "label" : "SQLite"
+              },
+              {
+                "detail" : "",
+                "label" : "Postgres"
+              }
+            ],
+            "text" : "Which database?"
+          },
+          {
+            "allowsSeveral" : true,
+            "header" : "",
+            "options" : [
+              {
+                "detail" : "",
+                "label" : "Tests"
+              },
+              {
+                "detail" : "",
+                "label" : "Docs"
+              }
+            ],
+            "text" : "What else?"
+          }
+        ]
+      }
+    }
+  },
+  "state" : "waiting",
+  "title" : "Add a store",
+  "updatedAt" : "2026-12-21T00:15:00Z",
+  "workingPath" : "/Users/sam/Code/corner-shop-add-a-store"
+}

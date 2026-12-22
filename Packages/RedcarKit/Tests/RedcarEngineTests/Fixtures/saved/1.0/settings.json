@@ -1,0 +1,12 @@
+{
+  "allowsDevices" : true,
+  "checkEverySeconds" : 120,
+  "claudePath" : "/Users/sam/bin/claude",
+  "defaultEffort" : "high",
+  "defaultModel" : "opus",
+  "defaultPermissionMode" : "plan",
+  "defaultUsesWorktree" : false,
+  "maxWorkingAgents" : 6,
+  "resumesAfterLimit" : true,
+  "reviewSearch" : "is:open review-requested:@me -label:wip"
+}

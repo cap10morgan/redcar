@@ -154,7 +154,7 @@ public final class Engine {
         await withTaskGroup(of: Void.self) { group in
             for session in sessions.values { group.addTask { await session.quit() } }
         }
-        disk.save(state.recent, "recent.json")
+        disk.saveList(state.recent, "recent.json")
         saveTriggers()
         disk.flush()
         for feed in feeds.values { feed.close() }
@@ -164,7 +164,7 @@ public final class Engine {
 
     // MARK: - Files
 
-    private struct HostFile: Codable {
+    struct HostFile: Codable {
         var id: UUID
         var heldStarters: Set<Trigger.ID> = []
     }
@@ -177,15 +177,16 @@ public final class Engine {
         }
         trust = storage.load(Trust.self, "trust.json") ?? Trust()
         state.settings = storage.load(HostSettings.self, "settings.json") ?? HostSettings()
-        state.projects = storage.load([Project].self, "projects.json") ?? []
-        state.recent = Array((storage.load([Activity].self, "recent.json") ?? []).prefix(HostState.recentLimit))
-        state.summaries = (storage.load([MorningSummary].self, "summaries.json") ?? []).map { summary in
+        state.projects = storage.loadList(Project.self, "projects.json") ?? []
+        // Newest first, also when some of them could be read again only now.
+        state.recent = Array((storage.loadList(Activity.self, "recent.json") ?? []).sorted { $0.date > $1.date }.prefix(HostState.recentLimit))
+        state.summaries = (storage.loadList(MorningSummary.self, "summaries.json") ?? []).sorted { $0.date > $1.date }.map { summary in
             guard summary.state == .writing else { return summary }
             var summary = summary
             summary.state = .failed("Redcar quit while writing this summary.")
             return summary
         }
-        if let triggers = storage.load([TriggerStatus].self, "triggers.json") {
+        if let triggers = storage.loadList(TriggerStatus.self, "triggers.json") {
             state.triggers = triggers.map {
                 var status = $0
                 status.nextCheck = nil
@@ -216,14 +217,17 @@ public final class Engine {
         let agents = files.count { $0.hasPrefix("agents/") }
         let kept = "Nothing was deleted, and Redcar tries again each time it opens."
         if agents > 0 { record(.problem, "Redcar can’t read \(agents == 1 ? "1 saved agent" : "\(agents) saved agents"). \(kept)") }
-        for (file, name) in [("triggers", "your triggers"), ("projects", "your projects"), ("settings", "your settings"), ("summaries", "earlier morning summaries"), ("trust", "which folders you trust")]
-        where files.contains(where: { $0.hasPrefix(file + ".json.") }) {
-            record(.problem, "Redcar can’t read \(name), and began afresh. The old file is still in its folder.")
+        for (file, name) in [("triggers", "your triggers"), ("projects", "your projects"), ("settings", "your settings"), ("summaries", "the earlier morning summaries"), ("recent", "what happened recently"), ("trust", "which folders you trust")] {
+            if files.contains(where: { $0.hasPrefix(file + ".json" + Storage.partly) }) {
+                record(.problem, "Redcar can’t read some of \(name). \(kept)")
+            } else if files.contains(where: { $0.hasPrefix(file + ".json.") }) {
+                record(.problem, "Redcar can’t read \(name), and began afresh. The old file is still in its folder.")
+            }
         }
     }
 
     func saveHost() { disk.save(HostFile(id: state.host.id, heldStarters: heldStarters), "host.json") }
-    func saveTriggers() { disk.save(state.triggers, "triggers.json") }
+    func saveTriggers() { disk.saveList(state.triggers, "triggers.json") }
 
     func makeSession(_ saved: SavedAgent, isNew: Bool) -> AgentSession {
         AgentSession(saved, isNew: isNew, disk: disk, launcher: launcher, timing: timing, now: now, owner: self)
@@ -255,7 +259,7 @@ public final class Engine {
                 try? await Task.sleep(for: .seconds(1))
                 guard let self, !Task.isCancelled else { return }
                 self.saveRecent = nil
-                self.disk.save(self.state.recent, "recent.json")
+                self.disk.saveList(self.state.recent, "recent.json")
             }
         }
         return activity

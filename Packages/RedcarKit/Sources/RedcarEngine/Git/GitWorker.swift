@@ -22,7 +22,7 @@ public struct GitWorker: GitWorking {
     func checkout(_ path: String) async throws -> Git {
         let git = git(path)
         guard let top = try await git.topLevel() else {
-            throw HostError("“\((path as NSString).lastPathComponent)” isn't a git repository.")
+            throw HostError("“\((path as NSString).lastPathComponent)” isn’t a git repository.")
         }
         return git.at(top)
     }
@@ -31,7 +31,7 @@ public struct GitWorker: GitWorking {
         let typed = path.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !typed.isEmpty else { throw HostError("Choose a folder.") }
         let expanded = (typed as NSString).expandingTildeInPath
-        guard expanded.hasPrefix("/") else { throw HostError("Give the folder's full path, starting with / or ~.") }
+        guard expanded.hasPrefix("/") else { throw HostError("Give the folder’s full path, starting with / or ~.") }
         var isFolder: ObjCBool = false
         guard FileManager.default.fileExists(atPath: expanded, isDirectory: &isFolder) else {
             throw HostError("There is no folder at “\(typed)”.")
@@ -39,7 +39,7 @@ public struct GitWorker: GitWorking {
         guard isFolder.boolValue else { throw HostError("“\(typed)” is a file. Choose a folder.") }
         let folder = expanded.realPath
         guard FileManager.default.isReadableFile(atPath: folder), FileManager.default.isExecutableFile(atPath: folder) else {
-            throw HostError("Redcar isn't allowed to open “\(typed)”.")
+            throw HostError("Redcar isn’t allowed to open “\(typed)”.")
         }
         let git = git(folder)
         guard let top = try await git.topLevel() else { return Project(path: folder, isGitRepository: false) }

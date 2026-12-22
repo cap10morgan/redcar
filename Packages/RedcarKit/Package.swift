@@ -17,7 +17,7 @@ let package = Package(
         // Runs triggers and Claude Code. Every file is wrapped in `#if os(macOS)`.
         .target(name: "RedcarEngine", dependencies: ["RedcarModel"]),
         .testTarget(name: "RedcarModelTests", dependencies: ["RedcarModel"]),
-        .testTarget(name: "RedcarLinkTests", dependencies: ["RedcarLink"]),
+        .testTarget(name: "RedcarLinkTests", dependencies: ["RedcarLink"], resources: [.copy("Fixtures")]),
         .testTarget(name: "RedcarEngineTests", dependencies: ["RedcarEngine"], resources: [.copy("Fixtures")]),
     ]
 )

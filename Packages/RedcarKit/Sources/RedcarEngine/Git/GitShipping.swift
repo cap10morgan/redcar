@@ -123,19 +123,19 @@ extension GitWorker {
         guard !status.contains(where: \.isConflict) else { throw HostError("There are merge conflicts to resolve first.") }
         // Git would record only a pointer to it, and its files would be missing for everyone else.
         if let nested = status.first(where: { $0.isUntracked && $0.path.hasSuffix("/") }) {
-            throw HostError("“\(nested.path)” is a git repository of its own, so its files can't be committed here. Move or ignore it first.")
+            throw HostError("“\(nested.path)” is a git repository of its own, so its files can’t be committed here. Move or ignore it first.")
         }
         try await check(plan, in: git) { [$0.branch, $0.head] + $0.uncommittedFiles.sorted() }
         let staged = try await git.change(["add", "--all"], timeout: .seconds(300))
-        guard staged.succeeded else { throw HostError("Git couldn't stage the changes.\(staged.output.asDetail)") }
+        guard staged.succeeded else { throw HostError("Git couldn’t stage the changes.\(staged.output.asDetail)") }
         // Without the clean-up option a line starting with # could be dropped as a comment.
         let result = try await git.change(["commit", "--cleanup=whitespace", "--file=-"], input: Data((message + "\n").utf8), timeout: .seconds(900))
         guard result.succeeded else {
             let signing = ["failed to sign", "signing failed", "Couldn't sign", "Couldn't load public key", "incorrect passphrase supplied", "user.signingkey"]
             if signing.contains(where: result.output.contains) {
-                throw HostError("Git is set to sign commits, but couldn't sign this one. The key may need its passphrase or your approval: commit once in Terminal, then try again.\(result.output.asDetail)")
+                throw HostError("Git is set to sign commits, but couldn’t sign this one. The key may need its passphrase or your approval: commit once in Terminal, then try again.\(result.output.asDetail)")
             }
-            throw HostError("The commit didn't go through. Your changes are still here.\(result.output.asDetail)")
+            throw HostError("The commit didn’t go through. Your changes are still here.\(result.output.asDetail)")
         }
     }
 
@@ -154,12 +154,12 @@ extension GitWorker {
             return await git.learnRemoteBranch(branch)
         }
         if result.output.contains("(fetch first)") || result.output.contains("(non-fast-forward)") {
-            throw HostError("“\(branch)” has commits on origin that aren't here, so the push was refused. Ask the agent to bring them in, then push again.")
+            throw HostError("“\(branch)” has commits on origin that aren’t here, so the push was refused. Ask the agent to bring them in, then push again.")
         }
         if ["Permission denied (", "could not read Username", "could not read Password", "Authentication failed", "Host key verification failed"].contains(where: result.output.contains) {
-            throw HostError("Origin didn't accept this Mac's sign-in. Push once in Terminal, then try again.\(result.output.asDetail)")
+            throw HostError("Origin didn’t accept this Mac’s sign-in. Push once in Terminal, then try again.\(result.output.asDetail)")
         }
-        throw HostError("The push didn't go through.\(result.output.asDetail)")
+        throw HostError("The push didn’t go through.\(result.output.asDetail)")
     }
 }
 #endif

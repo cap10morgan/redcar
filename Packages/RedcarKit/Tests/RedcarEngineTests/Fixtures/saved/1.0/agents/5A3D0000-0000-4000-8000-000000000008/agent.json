@@ -1,0 +1,39 @@
+{
+  "activity" : "Waiting for another agent to finish",
+  "createdAt" : "2026-12-21T01:00:00Z",
+  "id" : "5A3D0000-0000-4000-8000-000000000008",
+  "isUnread" : false,
+  "permissionMode" : "acceptEdits",
+  "projectPath" : "/Users/sam/Code/corner-shop",
+  "queuedMessages" : [
+
+  ],
+  "reason" : {
+    "person" : {
+
+    }
+  },
+  "redcar" : {
+    "automaticAnswers" : 0,
+    "lineage" : [
+
+    ],
+    "outbox" : [
+
+    ],
+    "queuedAt" : "2026-12-21T01:05:00Z",
+    "start" : {
+      "images" : [
+
+      ],
+      "isInTranscript" : true,
+      "needsWorktree" : false,
+      "prompt" : "Write the docs",
+      "slug" : "write-the-docs"
+    }
+  },
+  "state" : "queued",
+  "title" : "Write the docs",
+  "updatedAt" : "2026-12-21T01:05:00Z",
+  "workingPath" : "/Users/sam/Code/corner-shop"
+}
