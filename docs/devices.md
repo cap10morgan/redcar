@@ -68,7 +68,7 @@ Both listen on IPv4 only. If macOS asks whether Redcar may accept incoming conne
 - **"Couldn't find …"**: the Mac is asleep, Redcar isn't open on it, or the two are on different
   networks. A sleeping Mac can't be reached, and Redcar doesn't keep a Mac awake.
 - **"Update Redcar …"**: the two versions can't talk to each other. The message says which side is
-  older.
+  older, on the device and on the Mac's Devices screen.
 - Some guest and office networks keep devices apart. Use Tailscale there.
 
 An iPhone or iPad is connected only while Redcar is open. It reconnects when you come back.

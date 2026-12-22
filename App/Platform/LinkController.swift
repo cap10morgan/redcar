@@ -3,7 +3,6 @@ import Network
 import Observation
 import RedcarLink
 import RedcarModel
-import Synchronization
 #if os(macOS)
 import AppKit
 import RedcarEngine
@@ -133,7 +132,7 @@ final class LinkController {
         devices.addresses = places.all.map { MacAddress(host: $0, port: port).description }
         devices.isAcceptingDevices = isAcceptingDevices
         let hidden = server?.isHidden == true ? "Redcar can’t be found by other devices yet. Allow it under System Settings › Privacy & Security › Local Network, or connect by address." : nil
-        devices.problem = serverProblem ?? trust.problem ?? hidden ?? findings.problem
+        devices.problem = serverProblem ?? trust.problem ?? hidden ?? server?.outdated ?? findings.problem
     }
 
     // MARK: Other Macs
@@ -544,22 +543,4 @@ private struct Places: Sendable {
         return MacAddress(name)?.host
     }
     #endif
-}
-
-/// One client for each device, however often it connects: what it was shown before the connection broke is
-/// still what its owner looked at when they press Push.
-private final class DeviceClients: Sendable {
-    private struct Key: Hashable { var id: UUID, name: String }
-    private let make: @Sendable (String?) -> any HostClient
-    private let known = Mutex<[Key: any HostClient]>([:])
-
-    init(make: @escaping @Sendable (String?) -> any HostClient) { self.make = make }
-
-    subscript(device: TrustStore.Device) -> any HostClient {
-        known.withLock { known in
-            let key = Key(id: device.id, name: device.name), client = known[key] ?? make(device.name)
-            known[key] = client
-            return client
-        }
-    }
 }

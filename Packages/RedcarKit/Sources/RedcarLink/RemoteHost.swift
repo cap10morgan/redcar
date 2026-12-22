@@ -395,6 +395,11 @@ public actor RemoteHost: HostClient {
                 let theirs = try Wire.decode(Version.self, from: first)
                 if let outdated = LinkProtocol.outdated(theirs: theirs, ours: version) { throw LinkError.outdated(outdated) }
                 return (channel, try Wire.decode(Welcome.self, from: first))
+            } catch LinkError.outdated(let side) {
+                // The Mac says so too, once it knows which version this is.
+                try? await channel.send(Wire.encode(version))
+                channel.finish()
+                throw LinkError.outdated(side)
             } catch {
                 channel.close()
                 throw error
