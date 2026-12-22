@@ -10,12 +10,12 @@ import Testing
     }
 
     @Test(arguments: [
-        ("a\u{200B}b", "a⟨U+200B⟩b"), ("a\u{1B}[2Kb", "a⟨U+001B⟩[2Kb"), ("one\rtwo", "one⟨U+000D⟩two"), ("one\r\ntwo", "one⟨U+000D⟩\ntwo"),
+        ("a\u{200B}b", "a⟨U+200B⟩b"), ("a\u{1B}[2Kb", "a⟨U+001B⟩[2Kb"), ("one\rtwo", "one⟨U+000D⟩two"),
         ("a\u{E0041}b", "a⟨U+E0041⟩b"), ("a\u{2028}b", "a⟨U+2028⟩b"), ("a\u{3164}b", "a⟨U+3164⟩b"), ("a\u{FE0F}b", "a⟨U+FE0F⟩b"),
     ])
     func eachKindIsShown(_ text: String, _ shown: String) { #expect(text.showingHiddenCharacters == shown) }
 
-    @Test(arguments: ["npm test\n\tgit commit -m 'Größe, 数量, שלום'", "git commit -m '✅ ❤️ 👩‍💻'", ""])
+    @Test(arguments: ["npm test\n\tgit commit -m 'Größe, 数量, שלום'", "one\r\ntwo", "git commit -m '✅ ❤️ 👩‍💻'", ""])
     func ordinaryTextStaysAsItIs(_ text: String) {
         #expect(!text.hasHiddenCharacters)
         #expect(text.showingHiddenCharacters == text)

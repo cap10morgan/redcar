@@ -16,7 +16,8 @@ extension String {
 
 private extension Character {
     var hidesSomething: Bool {
-        guard let first = unicodeScalars.first else { return false }
+        // An ordinary line end on Windows, and one character to Swift.
+        guard self != "\r\n", let first = unicodeScalars.first else { return false }
         // Many emoji are joined or chosen by characters that are invisible by themselves.
         let isEmoji = !first.isASCII && first.properties.isEmoji
         return unicodeScalars.contains { $0.isHidden && !(isEmoji && ($0 == "\u{200D}" || $0 == "\u{FE0F}")) }
