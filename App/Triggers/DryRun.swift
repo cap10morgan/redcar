@@ -27,7 +27,7 @@ struct DryRun: View {
     @ViewBuilder private var content: some View {
         if case .agent(let condition) = trigger.when {
             switch condition.moment {
-            case .asks: Text("It fires the next time an agent asks. Questions already waiting for you stay yours.")
+            case .asks: Text("It fires the next time an agent asks. Questions already waiting for you stay yours. \(Trigger.asksYouFirst)")
             case .finishes: Text("It fires the next time an agent finishes. Agents that already finished don’t count.")
             case .fails: Text("It fires the next time an agent fails. Agents that already failed don’t count.")
             }
