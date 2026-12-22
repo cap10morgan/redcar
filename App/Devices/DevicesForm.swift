@@ -32,7 +32,14 @@ struct DevicesForm: View {
         } message: { _ in
             Text("Its agents carry on, but you won’t see them here until you pair again.")
         }
-        .onAppear { if LaunchOptions.current.demo == .full { devices.fillWithDemo() } }
+        .onAppear {
+            if LaunchOptions.current.demo == .full { devices.fillWithDemo() }
+            devices.setLookingForMacs(true)
+        }
+        .onDisappear {
+            devices.setLookingForMacs(false)
+            devices.setAcceptingDevices(false)
+        }
     }
 
     // MARK: This Mac
@@ -64,10 +71,7 @@ struct DevicesForm: View {
             }
         }
         if host.state.settings.allowsDevices || !devices.allowed.isEmpty {
-            Section("Allowed devices") {
-                if devices.allowed.isEmpty {
-                    Text("None yet. Open Redcar on your iPhone, iPad or other Mac and choose this Mac under Devices.").foregroundStyle(.secondary)
-                }
+            Section {
                 ForEach(devices.allowed) { device in
                     LabeledContent {
                         Button("Remove…") { removing = device }
@@ -76,11 +80,38 @@ struct DevicesForm: View {
                         Text(device.isConnected ? "Connected now" : device.lastSeen.map { "Last seen \($0.ago)" } ?? "Never connected")
                     }
                 }
+                if host.state.settings.allowsDevices { addDevice }
+            } header: {
+                Text("Allowed devices")
             }
             .confirmationDialog("Remove \(removing?.name ?? "this device")?", isPresented: Binding { removing != nil } set: { if !$0 { removing = nil } }, presenting: removing) { device in
                 Button("Remove", role: .destructive) { devices.removeDevice(device.id) }
             } message: { _ in
                 Text("It is cut off at once. To connect again it has to be approved again.")
+            }
+        }
+    }
+    #endif
+
+    #if os(macOS)
+    /// Strangers can talk to this Mac only while this is on.
+    private var addDevice: some View {
+        LabeledContent {
+            if devices.isAcceptingDevices {
+                Button("Stop") { devices.setAcceptingDevices(false) }
+            } else {
+                Button("Add a Device…") { devices.setAcceptingDevices(true) }
+            }
+        } label: {
+            if devices.isAcceptingDevices {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Waiting for a device…")
+                }
+                Text("Open Redcar on it and choose this Mac under Devices. Keep this window open.")
+            } else {
+                Text(devices.allowed.isEmpty ? "No devices yet" : "Add another")
+                Text("Your iPhone, iPad or another Mac with Redcar on it.")
             }
         }
     }
@@ -116,6 +147,7 @@ struct DevicesForm: View {
         case .connected: ("Connected", "checkmark.circle")
         case .connecting: ("Connecting", "circle.dotted")
         case .lost(let reason): ("Can’t reach it. \(reason)", "wifi.slash")
+        case .notAllowed(let reason): (reason, "lock")
         case nil: ("Not connected", "wifi.slash")
         }
     }
@@ -130,8 +162,13 @@ struct DevicesForm: View {
                 }
             }
             ForEach(macs) { mac in
-                LabeledContent(mac.name) {
-                    Button("Pair…") { devices.pair(mac) }.accessibilityLabel("Pair with \(mac.name)")
+                LabeledContent {
+                    Button("Pair…") { devices.pair(mac) }
+                        .accessibilityLabel("Pair with \(mac.name)")
+                        .disabled(!mac.acceptsPairing)
+                } label: {
+                    Text(mac.name)
+                    if !mac.acceptsPairing { Text("Choose Devices › Add a Device on that Mac first.") }
                 }
             }
         } header: {

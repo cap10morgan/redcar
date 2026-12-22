@@ -216,6 +216,8 @@ final class FakeWatcher: TriggerWatching {
     var asked: [(moment: Trigger.AgentCondition.Moment, text: String, among: [Trigger])] = []
     /// Matches slowly when set, so that a person can get in first.
     var delay = Duration.zero
+    /// Whether anything matches at all.
+    var answers = true
 
     func watch(_ triggers: [Trigger], everySeconds: Int) { watched = triggers }
     func stop() { isStopped = true }
@@ -224,7 +226,7 @@ final class FakeWatcher: TriggerWatching {
     func match(_ moment: Trigger.AgentCondition.Moment, text: String, agent: Agent, among triggers: [Trigger]) async -> Trigger? {
         asked.append((moment, text, triggers))
         try? await Task.sleep(for: delay)
-        return triggers.first
+        return answers ? triggers.first : nil
     }
 }
 
@@ -240,11 +242,12 @@ struct FakeWriter: TriggerWriting {
 final class FakeSummaries: SummaryWriting {
     let problem = Mutex<String?>(nil)
     let calls = Mutex(0)
+    let since = Mutex<Date?>(nil)
     func write(since: Date, agents: [Agent], recent: [Activity]) async throws -> MorningSummary {
         calls.withLock { $0 += 1 }
         try await Task.sleep(for: .milliseconds(50))
         if let problem = problem.withLock({ $0 }) { throw HostError(problem) }
-        return MorningSummary(since: since, state: .ready, headline: "All quiet")
+        return MorningSummary(since: self.since.withLock { $0 } ?? since, state: .ready, headline: "All quiet")
     }
 }
 

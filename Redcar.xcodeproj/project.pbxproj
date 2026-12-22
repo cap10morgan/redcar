@@ -12,7 +12,18 @@
 		C6AFFFA7EFEAED7AD7A7B736 /* RedcarModel in Frameworks */ = {isa = PBXBuildFile; productRef = FF9D962F48C23985F6220E4F /* RedcarModel */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		2CBB0094FFF0009693E8C7D7 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = BA2D47D7D79766955DEE0293 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = BDAF0F63256FE78E141736C7;
+			remoteInfo = Redcar;
+		};
+/* End PBXContainerItemProxy section */
+
 /* Begin PBXFileReference section */
+		42B84BC1CEBC4718F0E010E5 /* RedcarTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = RedcarTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		AD8A79FBFCD04691E9A11AC0 /* RedcarKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = RedcarKit; path = Packages/RedcarKit; sourceTree = SOURCE_ROOT; };
 		E2C094006A8153A1BF62C2AB /* Redcar.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Redcar.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -38,6 +49,16 @@
 			explicitFolders = (
 			);
 			path = App;
+			sourceTree = "<group>";
+		};
+		73B661BE1656CF9A948A69FA /* AppTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			explicitFileTypes = {
+			};
+			explicitFolders = (
+			);
+			name = AppTests;
+			path = AppTests;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -68,8 +89,17 @@
 			isa = PBXGroup;
 			children = (
 				E2C094006A8153A1BF62C2AB /* Redcar.app */,
+				42B84BC1CEBC4718F0E010E5 /* RedcarTests.xctest */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		CB0CDEFA997E421F6959DD00 /* Tests */ = {
+			isa = PBXGroup;
+			children = (
+				73B661BE1656CF9A948A69FA /* AppTests */,
+			);
+			path = Tests;
 			sourceTree = "<group>";
 		};
 		F5224FBA118790CE17EE90D5 = {
@@ -77,6 +107,7 @@
 			children = (
 				5DDDCA476A249F10411D0307 /* App */,
 				03AD34A51E81227435557CB2 /* Packages */,
+				CB0CDEFA997E421F6959DD00 /* Tests */,
 				28062FB4144A7A745F508EEF /* Products */,
 			);
 			sourceTree = "<group>";
@@ -109,6 +140,28 @@
 			productReference = E2C094006A8153A1BF62C2AB /* Redcar.app */;
 			productType = "com.apple.product-type.application";
 		};
+		D108A29A0BEFA1C887B46BB7 /* RedcarTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 0A5D67E0CEBCFF994CCDC542 /* Build configuration list for PBXNativeTarget "RedcarTests" */;
+			buildPhases = (
+				B7FCCDA46C9B7773C834CF9B /* Sources */,
+				60CA6E05E2E37AB6FFA39922 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				1C1526AB3EFD0CC68F524725 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				73B661BE1656CF9A948A69FA /* AppTests */,
+			);
+			name = RedcarTests;
+			packageProductDependencies = (
+			);
+			productName = RedcarTests;
+			productReference = 42B84BC1CEBC4718F0E010E5 /* RedcarTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -119,6 +172,10 @@
 				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					BDAF0F63256FE78E141736C7 = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Automatic;
+					};
+					D108A29A0BEFA1C887B46BB7 = {
 						DevelopmentTeam = "";
 						ProvisioningStyle = Automatic;
 					};
@@ -142,11 +199,19 @@
 			projectRoot = "";
 			targets = (
 				BDAF0F63256FE78E141736C7 /* Redcar */,
+				D108A29A0BEFA1C887B46BB7 /* RedcarTests */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		60CA6E05E2E37AB6FFA39922 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		D052269D525CDF811B37C156 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -157,6 +222,13 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		B7FCCDA46C9B7773C834CF9B /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		FD1E2FD8EE34F0749CCDCB0A /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -165,6 +237,14 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		1C1526AB3EFD0CC68F524725 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = BDAF0F63256FE78E141736C7 /* Redcar */;
+			targetProxy = 2CBB0094FFF0009693E8C7D7 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		0F9ECADCD22D847A3609D322 /* Debug */ = {
@@ -237,6 +317,28 @@
 			};
 			name = Debug;
 		};
+		316A165E147F738C3679EB3A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
+				COMBINE_HIDPI_IMAGES = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.cap10morgan.RedcarTests;
+				SDKROOT = auto;
+				SUPPORTED_PLATFORMS = macosx;
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				TARGETED_DEVICE_FAMILY = "";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Redcar.app/Contents/MacOS/Redcar";
+			};
+			name = Release;
+		};
 		3D70CAE94D76FA21E7AA4C16 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -299,6 +401,28 @@
 				SWIFT_VERSION = 6.0;
 			};
 			name = Release;
+		};
+		5DE7C68EB524699DD2627101 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
+				COMBINE_HIDPI_IMAGES = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.cap10morgan.RedcarTests;
+				SDKROOT = auto;
+				SUPPORTED_PLATFORMS = macosx;
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				TARGETED_DEVICE_FAMILY = "";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Redcar.app/Contents/MacOS/Redcar";
+			};
+			name = Debug;
 		};
 		CEE8553C8371507E68567B67 /* Release */ = {
 			isa = XCBuildConfiguration;
@@ -363,6 +487,15 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		0A5D67E0CEBCFF994CCDC542 /* Build configuration list for PBXNativeTarget "RedcarTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5DE7C68EB524699DD2627101 /* Debug */,
+				316A165E147F738C3679EB3A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
 		4694B4DE27A22F21D54C0BD5 /* Build configuration list for PBXProject "Redcar" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (

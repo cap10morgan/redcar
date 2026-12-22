@@ -23,6 +23,8 @@ public final class Engine {
     static let automaticAnswerLimit = 3
 
     var state: HostState
+    /// This Mac, as its viewers know it.
+    public var info: HostInfo { state.host }
     let disk: Disk
     let git: any GitWorking
     let watcher: any TriggerWatching
@@ -99,6 +101,7 @@ public final class Engine {
             while !Task.isCancelled {
                 try? await Task.sleep(for: refreshEvery)
                 guard !Task.isCancelled else { return }
+                self?.resumeAfterLimits()
                 await self?.refreshPullRequests()
             }
         })

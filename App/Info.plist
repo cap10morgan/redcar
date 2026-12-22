@@ -21,6 +21,7 @@
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_redcar._tcp</string>
+		<string>_redcar-pair._tcp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Redcar looks for your Macs on this network so you can see and answer their agents.</string>

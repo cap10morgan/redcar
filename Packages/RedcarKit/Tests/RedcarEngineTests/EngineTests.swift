@@ -81,7 +81,7 @@ import Testing
             var trigger = try await host.add(ticketTrigger(host))
             trigger.isOn = false
             try await host.add(trigger)
-            #expect(host.watcher.watched.isEmpty)
+            #expect(host.watcher.watched.allSatisfy { !$0.isOn })
             host.watcher.onFire?(trigger, ticket())
             #expect(host.engine.state.agents.isEmpty)
         }
@@ -320,7 +320,7 @@ import Testing
             host.services.claudeWorks.withLock { $0 = true }
             _ = try await host.client.perform(.refreshServices)
             #expect(host.engine.state.triggers.map(\.trigger.isOn) == [true, false])
-            #expect(host.watcher.watched.map(\.id) == [summary.id])
+            #expect(host.watcher.watched.filter(\.isOn).map(\.id) == [summary.id])
         }
     }
 

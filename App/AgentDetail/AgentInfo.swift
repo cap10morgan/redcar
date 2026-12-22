@@ -13,10 +13,10 @@ struct AgentInfo: View {
                 switch agent.reason {
                 case .person:
                     Text(AgentWords.reason(agent.reason))
-                case .trigger(_, let name, let event, let url):
+                case .trigger(let id, let name, let event, let url):
                     if let url { Link(event, destination: url) } else { Text(event) }
                     LabeledContent("Trigger") {
-                        Button(name) { app.screen = .triggers }
+                        Button(name) { app.open(trigger: id, on: host.id) }
                             .buttonStyle(.plain)
                             .foregroundStyle(.tint)
                             .multilineTextAlignment(.trailing)

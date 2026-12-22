@@ -12,6 +12,8 @@ final class HostModel: Identifiable {
         case connected
         /// Still showing the last known state while trying again.
         case lost(String)
+        /// It turned this device away. Only pairing again helps.
+        case notAllowed(String)
     }
 
     let id: UUID
@@ -27,6 +29,8 @@ final class HostModel: Identifiable {
     @ObservationIgnored private let client: any HostClient
     @ObservationIgnored private var listening: Task<Void, Never>?
     @ObservationIgnored private var openCounts: [Agent.ID: Int] = [:]
+    /// Entries that arrive while the whole transcript is still on its way. They are newer than it.
+    @ObservationIgnored private var arrivals: [Agent.ID: [TranscriptItem]] = [:]
 
     init(info: HostInfo, isLocal: Bool, client: any HostClient) {
         id = info.id
@@ -61,6 +65,7 @@ final class HostModel: Identifiable {
         case .transcript(let id, let items):
             guard openCounts[id] != nil else { return }
             merge(items, into: id)
+            if let arrived = arrivals[id] { arrivals[id] = Self.merged(arrived, items) }
         case .agentRemoved(let id):
             transcripts[id] = nil
             state.apply(update)
@@ -70,11 +75,15 @@ final class HostModel: Identifiable {
     }
 
     private func merge(_ items: [TranscriptItem], into id: Agent.ID) {
-        var list = transcripts[id] ?? []
-        for item in items {
+        transcripts[id] = Self.merged(transcripts[id] ?? [], items)
+    }
+
+    private static func merged(_ old: [TranscriptItem], _ new: [TranscriptItem]) -> [TranscriptItem] {
+        var list = old
+        for item in new {
             if let i = list.lastIndex(where: { $0.id == item.id }) { list[i] = item } else { list.append(item) }
         }
-        transcripts[id] = list
+        return list
     }
 
     // MARK: Commands
@@ -117,11 +126,11 @@ final class HostModel: Identifiable {
     }
 
     private func loadTranscript(_ id: Agent.ID) async {
-        guard case .transcript(let items)? = await attempt(.openTranscript(id)), openCounts[id] != nil else { return }
-        let live = transcripts[id] ?? []
-        transcripts[id] = items
-        // Updates that arrived while the full transcript was on its way are newer.
-        merge(live.filter { item in !items.contains { $0.id == item.id } }, into: id)
+        arrivals[id] = []
+        let result = await attempt(.openTranscript(id))
+        let arrived = arrivals.removeValue(forKey: id) ?? []
+        guard case .transcript(let items)? = result, openCounts[id] != nil else { return }
+        transcripts[id] = Self.merged(items, arrived)
     }
 
     // MARK: Lookups

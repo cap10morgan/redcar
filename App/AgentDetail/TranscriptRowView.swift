@@ -84,13 +84,23 @@ private struct UserMessage: View {
     @Environment(AppModel.self) private var app
     @State private var isExpanded = false
 
+    /// The conversation remembers the trigger by name, so one renamed since can't be pointed out.
+    private func showTrigger(named name: String) {
+        let host = app.openAgent?.host
+        if let host, let trigger = host.state.triggers.first(where: { $0.trigger.name == name }) {
+            app.open(trigger: trigger.id, on: host.id)
+        } else {
+            app.screen = .triggers
+        }
+    }
+
     /// Prompts from triggers can carry a whole ticket.
     private var isLong: Bool { text.count > 900 || text.count(where: \.isNewline) > 12 }
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 4) {
             if let answeredBy {
-                Button { app.screen = .triggers } label: {
+                Button { showTrigger(named: answeredBy) } label: {
                     Label(startedAgent ? "Started by \(answeredBy)" : "Answered by \(answeredBy)", systemImage: "bolt.fill")
                         .font(.caption)
                         .multilineTextAlignment(.trailing)

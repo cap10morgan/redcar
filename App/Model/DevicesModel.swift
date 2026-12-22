@@ -11,6 +11,8 @@ final class DevicesModel {
         var id: String
         var name: String
         var isPaired: Bool
+        /// Whether someone there chose to add a device, so that pairing can work right now.
+        var acceptsPairing = true
     }
 
     /// A Mac this device is paired with.
@@ -52,9 +54,15 @@ final class DevicesModel {
     var incoming: Incoming?
     /// Names and addresses other devices can use to reach this Mac.
     var addresses: [String] = []
+    /// Whether this Mac takes new devices right now.
+    var isAcceptingDevices = false
+    // Everywhere:
     var problem: String?
 
     // Set by `LinkController`; the demo leaves them doing nothing.
+    /// True while a screen shows `found`.
+    var setLookingForMacs: (Bool) -> Void = { _ in }
+    var setAcceptingDevices: (Bool) -> Void = { _ in }
     var pair: (FoundMac) -> Void = { _ in }
     var pairWithAddress: (String) -> Void = { _ in }
     var confirmCode: () -> Void = {}

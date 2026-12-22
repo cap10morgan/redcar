@@ -223,10 +223,10 @@ private struct TriggerSentenceRow: View {
     let status: TriggerStatus
 
     var body: some View {
-        Button { model.screen = .triggers } label: {
+        Button { model.open(trigger: status.id, on: host.id) } label: {
             IconRow {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(WatchingWords.sentence(status.trigger) { host.trigger($0)?.trigger.name })
+                    Text(status.trigger.sentence(among: host.state.triggers))
                         .lineLimit(3)
                     if let problem = status.problem {
                         Label(problem, systemImage: "exclamationmark.triangle.fill")

@@ -7,6 +7,7 @@ struct RedcarApp: App {
     @State private var devices: DevicesModel
     @State private var shell: ShellModel
     @State private var notifier: Notifier
+    @State private var link: LinkController
     #if os(macOS)
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     #endif
@@ -17,6 +18,7 @@ struct RedcarApp: App {
         UserDefaults.standard.register(defaults: ["NSTreatUnknownArgumentsAsOpen": "NO"])
         #endif
         let model = AppModel(), devices = DevicesModel(), shell = ShellModel()
+        let link = LinkController(file: LaunchOptions.current.supportFolder.appending(path: "devices.json"))
         let notices = SystemNotices()
         let notifier = Notifier(model: model, center: notices)
         notices.onResponse = { [weak notifier] in await notifier?.respond($0, to: $1) }
@@ -26,9 +28,17 @@ struct RedcarApp: App {
         _devices = State(initialValue: devices)
         _shell = State(initialValue: shell)
         _notifier = State(initialValue: notifier)
-        Self.start(model)
-        // The demo's made-up work shouldn't ask for permission or reach the notification centre.
-        if LaunchOptions.current.demo == nil { notifier.start() }
+        _link = State(initialValue: link)
+        let options = LaunchOptions.current
+        guard !options.isTesting else { return }
+        if let demo = options.demo {
+            // The demo's made-up work shouldn't ask for permission or reach the notification centre.
+            Self.show(demo, options, in: model)
+        } else {
+            Self.start(model, devices: devices, link: link)
+            notifier.start()
+        }
+        if let screen = options.screen { model.screen = screen }
     }
 
     var body: some Scene {
@@ -61,19 +71,41 @@ struct RedcarApp: App {
             .environment(shell)
     }
 
-    private static func start(_ model: AppModel) {
-        let options = LaunchOptions.current
-        // Until the engine is wired in, everything runs on the demo.
-        let demo = options.demo == .empty ? DemoHost.empty() : DemoHost()
-        model.add(HostModel(info: DemoHost.sampleState().host, isLocal: true, client: demo))
-        if let screen = options.screen { model.screen = screen }
+    private static func start(_ model: AppModel, devices: DevicesModel, link: LinkController) {
+        #if os(macOS)
+        let engine = LocalEngine.start()
+        model.add(HostModel(info: engine.info, isLocal: true, client: engine.client(deviceName: nil)))
+        link.start(app: model, devices: devices, localClient: { EngineViewer(deviceName: $0) }, info: engine.info)
+        #else
+        let info = HostInfo(id: UUID(), name: UIDevice.current.name, appVersion: Bundle.main.version)
+        link.start(app: model, devices: devices, localClient: nil, info: info)
+        #endif
+    }
+
+    private static func show(_ demo: LaunchOptions.Demo, _ options: LaunchOptions, in model: AppModel) {
+        let client = demo == .empty ? DemoHost.empty() : DemoHost()
+        model.add(HostModel(info: DemoHost.sampleState().host, isLocal: true, client: client))
         if options.opensAgent { model.open(DemoHost.reviewAgent, on: DemoHost.sampleState().host.id) }
     }
+}
+
+extension Bundle {
+    var version: String { infoDictionary?["CFBundleShortVersionString"] as? String ?? "" }
 }
 
 #if os(macOS)
 /// Redcar keeps watching with its window closed.
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    /// Agents are told to stop and everything is written down before Redcar goes.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard LocalEngine.isRunning else { return .terminateNow }
+        Task {
+            await LocalEngine.shutdown()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
 }
 #endif

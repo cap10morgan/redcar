@@ -96,9 +96,6 @@ private struct AgentPage: View {
         .background { shortcuts }
         .environment(\.openURL, OpenURLAction(handler: openLink))
         .background { TranscriptFeed(host: host, agentID: agent.id, model: transcript) }
-        .onChange(of: agent.isUnread, initial: true) { _, isUnread in
-            if isUnread { host.run(.markRead(agent.id)) }
-        }
         .onAppear(perform: loadDraft)
         .onDisappear {
             saveDraft()
@@ -114,7 +111,7 @@ private struct AgentPage: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if case .lost = host.connection {
+            if host.trouble != nil {
                 Label("Not connected to \(host.state.host.name). This is the last Redcar heard.", systemImage: "wifi.slash")
                     .font(.callout)
                     .foregroundStyle(.secondary)

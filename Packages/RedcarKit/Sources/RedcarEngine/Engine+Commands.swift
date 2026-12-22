@@ -185,6 +185,17 @@ extension Engine {
         note(client, "resumed \(session.agent.title)", agent: id)
     }
 
+    /// Carries on with agents whose usage limit has ended, if the user wants that.
+    func resumeAfterLimits() {
+        guard state.settings.resumesAfterLimit, !isShuttingDown else { return }
+        let date = now()
+        for session in sessions.values where session.agent.state == .stopped && !removing.contains(session.agent.id) {
+            guard let until = session.agent.limitedUntil, until <= date, session.canContinue else { continue }
+            try? session.resume(by: .redcar)
+        }
+        startQueued()
+    }
+
     private func remove(_ id: Agent.ID, deletingWorktree: Bool, by client: EngineClient) async throws {
         let session = try session(id)
         guard session.agent.state != .working else { throw HostError("\(session.agent.title) is still working. Stop it first.") }
@@ -281,12 +292,14 @@ extension Engine {
         settings.maxWorkingAgents = min(max(settings.maxWorkingAgents, 1), 32)
         settings.checkEverySeconds = max(settings.checkEverySeconds, 15)
         settings.claudePath = settings.claudePath.trimmed
+        settings.reviewSearch = settings.reviewSearch.trimmed
         let old = state.settings
         publish(.settings(settings))
         disk.save(settings, "settings.json")
         if settings.checkEverySeconds != old.checkEverySeconds { watchTriggers() }
         if settings.claudePath != old.claudePath { checkServices() }
         startQueued()
+        resumeAfterLimits()
     }
 
     /// One check at a time; asking again while one runs starts another after it.

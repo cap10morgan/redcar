@@ -127,6 +127,12 @@ private struct ClaudeForm: View {
                 Text("Agents use your own Claude Code, with its sign-in, settings, skills and MCP servers.")
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            Section {
+                Toggle(isOn: host.setting(\.resumesAfterLimit)) {
+                    Text("Carry on after a usage limit")
+                    Text("Agents stopped by Claude’s usage limit resume by themselves when it ends.")
+                }
+            }
             Section("New agents start with") {
                 ModelField(model: host.setting(\.defaultModel))
                 EffortField(effort: host.setting(\.defaultEffort))
@@ -166,6 +172,20 @@ private struct ClaudeForm: View {
 
 private struct GitHubForm: View {
     let host: HostModel
+    @State private var reviewSearch: String
+    @FocusState private var isEditing: Bool
+
+    init(host: HostModel) {
+        self.host = host
+        _reviewSearch = State(initialValue: host.state.settings.reviewSearch)
+    }
+
+    private func save() {
+        guard reviewSearch != host.state.settings.reviewSearch else { return }
+        var settings = host.state.settings
+        settings.reviewSearch = reviewSearch
+        host.run(.saveSettings(settings))
+    }
 
     var body: some View {
         Form {
@@ -173,6 +193,18 @@ private struct GitHubForm: View {
                 ServiceStatusRow(host: host, service: .github)
             } footer: {
                 Text("Redcar uses the account that the GitHub CLI, gh, is signed in to. It keeps no GitHub password or token of its own.")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Section {
+                TextField("Waiting for my review", text: $reviewSearch, prompt: Text(verbatim: "review-requested:@me"))
+                    .autocorrectionDisabled()
+                    .onSubmit(save)
+                    .focused($isEditing)
+                    .onChange(of: isEditing) { if !isEditing { save() } }
+            } header: {
+                Text("Morning summary")
+            } footer: {
+                Text("A GitHub search for the pull requests you should review. Change it if your team doesn’t request reviews, for example to “repo:my-org/my-repo review:required -author:@me”.")
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             Section("In Terminal") {

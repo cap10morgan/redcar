@@ -63,6 +63,7 @@ private final class RunningProcess: Sendable {
     }
 
     private let state: Mutex<State>
+    private let ended = Atomic(false)
 
     init(_ process: sending Process) { state = Mutex(State(process: process)) }
 
@@ -70,11 +71,12 @@ private final class RunningProcess: Sendable {
         state.withLock { state in
             state.killed = true
             guard state.process.isRunning else { return }
+            // Foundation gives every child a process group of its own, so this reaches what it started too.
             let pid = state.process.processIdentifier
-            state.process.terminate()
+            Darwin.kill(-pid, SIGTERM)
             // Some tools ignore SIGTERM; don't leave them behind.
             DispatchQueue.global().asyncAfter(deadline: .now() + 2) { [self] in
-                self.state.withLock { if $0.process.isRunning { Darwin.kill(pid, SIGKILL) } }
+                self.state.withLock { if $0.process.isRunning { Darwin.kill(-pid, SIGKILL) } }
             }
         }
     }
@@ -87,11 +89,15 @@ private final class RunningProcess: Sendable {
             state.process.standardOutput = out
             state.process.standardError = err
             state.process.standardInput = input == nil ? FileHandle.nullDevice : stdin
-            state.process.terminationHandler = { exit.continuation.yield($0.terminationStatus); exit.continuation.finish() }
+            state.process.terminationHandler = { [self] process in
+                ended.store(true, ordering: .releasing)
+                exit.continuation.yield(process.terminationStatus)
+                exit.continuation.finish()
+            }
             try state.process.run()
         }
-        async let stdout = Self.drain(out.fileHandleForReading)
-        async let stderr = Self.drain(err.fileHandleForReading)
+        async let stdout = drain(out.fileHandleForReading)
+        async let stderr = drain(err.fileHandleForReading)
         if let input {
             // The child may exit without reading everything; that must not kill us.
             _ = fcntl(stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
@@ -106,11 +112,31 @@ private final class RunningProcess: Sendable {
         return Shell.Output(status: status, stdout: await stdout, stderr: await stderr)
     }
 
+    /// Reads until the command closes its output. Something it left running in the background may
+    /// never do that, so once the command itself has ended, a quiet second is taken for the end.
     /// Blocking reads belong on their own thread, not in the shared pool.
-    private static func drain(_ handle: FileHandle) async -> Data {
+    private func drain(_ handle: FileHandle) async -> Data {
         await withCheckedContinuation { continuation in
-            Thread.detachNewThread {
-                continuation.resume(returning: (try? handle.readToEnd()) ?? Data())
+            Thread.detachNewThread { [self] in
+                var data = Data(), quiet = 0
+                var buffer = [UInt8](repeating: 0, count: 65_536)
+                let descriptor = handle.fileDescriptor
+                while quiet < 10 {
+                    var waiting = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
+                    let ready = poll(&waiting, 1, 100)
+                    if ready < 0, errno == EINTR { continue }
+                    if ready == 0 {
+                        quiet = ended.load(ordering: .acquiring) ? quiet + 1 : 0
+                        continue
+                    }
+                    let count = read(descriptor, &buffer, buffer.count)
+                    if count < 0, errno == EINTR { continue }
+                    guard count > 0 else { break }
+                    data.append(contentsOf: buffer[..<count])
+                    quiet = 0
+                }
+                try? handle.close()
+                continuation.resume(returning: data)
             }
         }
     }

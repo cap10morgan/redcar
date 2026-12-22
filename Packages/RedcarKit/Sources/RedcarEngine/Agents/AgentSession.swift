@@ -7,6 +7,8 @@ enum Requester: Hashable, Sendable {
     /// `device` is nil for someone at this Mac.
     case person(device: String?)
     case trigger(id: Trigger.ID, name: String)
+    /// Redcar itself, when a usage limit has ended.
+    case redcar
 
     /// Starts a sentence: "You stopped …", "Sam’s iPhone stopped …".
     var name: String {
@@ -14,6 +16,7 @@ enum Requester: Hashable, Sendable {
         case .person(nil): "You"
         case .person(let device?): device
         case .trigger(_, let name): "“\(name)”"
+        case .redcar: "Redcar"
         }
     }
 
@@ -136,6 +139,7 @@ final class AgentSession {
     /// question can be answered, only by a different road (see `answerAfterRestart`).
     private func recover() {
         syncQueuedMessages()
+        update(touching: false) { $0.request?.isBeingChecked = false }
         guard agent.state == .working else { return }
         update {
             $0.state = .stopped
@@ -189,6 +193,11 @@ final class AgentSession {
     func markRead() { update(touching: false) { $0.isUnread = false } }
     func setChanges(_ changes: Agent.ChangeCount?) { update(touching: false) { $0.changes = changes } }
     func setPullRequest(_ pull: Agent.PullRequest?) { update(touching: false) { $0.pullRequest = pull } }
+
+    func setBeingChecked(_ isChecked: Bool, requestID: String) {
+        guard agent.request?.id == requestID else { return }
+        update(touching: false) { $0.request?.isBeingChecked = isChecked }
+    }
 
     func countAutomaticAnswer() { work.automaticAnswers += 1; save() }
     func note(_ text: String) { transcript.add(.note(text), at: now()) }

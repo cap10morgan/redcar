@@ -87,7 +87,8 @@ struct NoticePlanner {
 
     /// Changes exactly when there is something new to say. A second question is news; a new title isn't.
     private static func stage(_ agent: Agent) -> String {
-        agent.state == .waiting ? "waiting " + (agent.request?.id ?? "") : agent.state.rawValue
+        guard agent.state == .waiting, let request = agent.request else { return agent.state.rawValue }
+        return request.isBeingChecked ? "checking " + request.id : "waiting " + request.id
     }
 
     static func id(_ agent: Agent.ID) -> String { "agent-\(agent.uuidString)" }
@@ -104,6 +105,8 @@ struct NoticePlanner {
         case .waiting:
             notice.makesSound = true
             guard let request = agent.request else { break }
+            // It may be answered in a moment without anyone. If not, that is when to say so.
+            if request.isBeingChecked { return nil }
             notice.body = request.summary
             switch request.kind {
             case .message: notice.takesReply = true

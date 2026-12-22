@@ -20,6 +20,7 @@ struct HostScope<Content: View>: View {
                     content(host).id(host.id)
                 }
             }
+            .onChange(of: model.shownTrigger, initial: true) { _, ref in if let ref { chosen = ref.host.uuidString } }
             .toolbar {
                 if model.hosts.count > 1 {
                     ToolbarItem(placement: .automatic) { picker(host) }

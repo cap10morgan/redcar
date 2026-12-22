@@ -7,7 +7,7 @@ extension Engine {
 
     func watchTriggers() {
         guard !isShuttingDown else { return }
-        watcher.watch(state.triggers.map(\.trigger).filter(\.isOn), everySeconds: state.settings.checkEverySeconds)
+        watcher.watch(state.triggers.map(\.trigger), everySeconds: state.settings.checkEverySeconds)
     }
 
     /// The watcher knows how checking goes; the engine knows the trigger itself and when it last did something.
@@ -143,9 +143,13 @@ extension Engine {
         let candidates = candidates(for: moment, session)
         guard !candidates.isEmpty else { return }
         let agent = session.agent, turn = session.turnNumber
+        if let requestID { session.setBeingChecked(true, requestID: requestID) }
         Task { [weak self] in
-            guard let self, let match = await self.watcher.match(moment, text: text, agent: agent, among: candidates),
-                  !self.isShuttingDown, self.sessions[agent.id] === session,
+            guard let self else { return }
+            let match = await self.watcher.match(moment, text: text, agent: agent, among: candidates)
+            // Whatever comes of it, the question is the person's again unless it is answered right here.
+            defer { if let requestID { session.setBeingChecked(false, requestID: requestID) } }
+            guard let match, !self.isShuttingDown, self.sessions[agent.id] === session,
                   // Deciding can take seconds. It may have been turned off or changed meanwhile.
                   let trigger = self.state.triggers.first(where: { $0.id == match.id })?.trigger, trigger.isOn, trigger == match
             else { return }
@@ -228,7 +232,8 @@ extension Engine {
             do {
                 var written = try await self.summaryWriter.write(since: summary.since, agents: self.state.agents, recent: self.state.recent)
                 written.id = summary.id
-                written.since = summary.since
+                // After time off it may go back further than the last working day.
+                written.since = min(written.since, summary.since)
                 written.date = self.now()
                 written.state = .ready
                 summary = written

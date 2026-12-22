@@ -10,11 +10,30 @@ struct TriggersScreen: View {
 
 private struct TriggerList: View {
     let host: HostModel
+    @Environment(AppModel.self) private var model
     @State private var editing: TriggerEditing?
+    @State private var highlighted: Trigger.ID?
 
     private var triggers: [TriggerStatus] { host.state.triggers }
 
     var body: some View {
+        ScrollViewReader { proxy in form.onChange(of: model.shownTrigger, initial: true) { _, ref in show(ref, proxy) } }
+    }
+
+    private func show(_ ref: AppModel.TriggerRef?, _ proxy: ScrollViewProxy) {
+        guard let ref, ref.host == host.id else { return }
+        model.shownTrigger = nil
+        highlighted = ref.trigger
+        Task {
+            // The rows have to exist before one can be scrolled to.
+            try? await Task.sleep(for: .milliseconds(150))
+            withAnimation { proxy.scrollTo(ref.trigger, anchor: .center) }
+            try? await Task.sleep(for: .seconds(1.5))
+            withAnimation { highlighted = nil }
+        }
+    }
+
+    private var form: some View {
         Form {
             Section {
                 TriggerComposer(host: host, showsExamples: triggers.count < 8) { draft in
@@ -42,7 +61,11 @@ private struct TriggerList: View {
                 let members = triggers.filter { $0.trigger.group == group }
                 if !members.isEmpty {
                     Section {
-                        ForEach(members) { TriggerRow(host: host, status: $0) { editing = $0 } }
+                        ForEach(members) { status in
+                            TriggerRow(host: host, status: status) { editing = $0 }
+                                .id(status.id)
+                                .listRowBackground(highlighted == status.id ? Color.accentColor.opacity(0.15) : nil)
+                        }
                     } header: {
                         Text(group.title)
                     } footer: {

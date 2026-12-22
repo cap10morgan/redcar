@@ -66,6 +66,11 @@ private struct RequestForm: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            if request.isBeingChecked {
+                Label("Checking whether you have a standing answer for this…", systemImage: "bolt")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
             Group {
                 switch request.kind {
                 case .start(let prompt):
@@ -151,7 +156,9 @@ private struct QuestionsRequest: View {
                         }
                     }
                 }
-                TextField(question.options.isEmpty ? "Your answer" : "Or in your own words", text: words(for: question), axis: .vertical)
+                let hint = question.options.isEmpty ? "Your answer" : "Or in your own words"
+                TextField(hint, text: words(for: question), prompt: Text(hint), axis: .vertical)
+                    .labelsHidden()
                     .textFieldStyle(.roundedBorder)
                     .lineLimit(1...5)
             }

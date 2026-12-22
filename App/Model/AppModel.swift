@@ -17,11 +17,18 @@ final class AppModel {
         var agent: Agent.ID
     }
 
+    struct TriggerRef: Hashable {
+        var host: UUID
+        var trigger: Trigger.ID
+    }
+
     /// This Mac first, then other Macs in the order they were paired.
     private(set) var hosts: [HostModel] = []
     var screen: Screen = .overview
     var selectedAgent: AgentRef?
     var isStartingAgent = false
+    /// A trigger to show in the list, until the list has shown it.
+    var shownTrigger: TriggerRef?
 
     func add(_ host: HostModel) {
         guard !hosts.contains(where: { $0.id == host.id }) else { return }
@@ -49,6 +56,11 @@ final class AppModel {
     func open(_ agent: Agent.ID, on host: UUID) {
         screen = .agents
         selectedAgent = AgentRef(host: host, agent: agent)
+    }
+
+    func open(trigger: Trigger.ID, on host: UUID) {
+        screen = .triggers
+        shownTrigger = TriggerRef(host: host, trigger: trigger)
     }
 
     /// Cycles through waiting agents, longest-waiting first.

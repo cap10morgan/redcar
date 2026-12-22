@@ -44,7 +44,7 @@ struct AgentDraft: Codable, Equatable, Sendable {
 struct DraftStorage: Sendable {
     var folder: URL
 
-    static let standard = DraftStorage(folder: URL.applicationSupportDirectory.appending(path: "io.github.cap10morgan.Redcar/Drafts", directoryHint: .isDirectory))
+    static let standard = DraftStorage(folder: LaunchOptions.current.supportFolder.appending(path: "Drafts", directoryHint: .isDirectory))
 
     func load(host: UUID, agent: Agent.ID) -> AgentDraft {
         guard let data = try? Data(contentsOf: url(host, agent)) else { return AgentDraft() }

@@ -93,10 +93,13 @@ public struct Agent: Codable, Hashable, Identifiable, Sendable {
         /// Changes with every request, so a late answer can't land on a newer question.
         public var id: String
         public var kind: Kind
+        /// Redcar is finding out whether a standing answer covers it. Nobody needs to be called yet.
+        public var isBeingChecked: Bool
 
-        public init(id: String = UUID().uuidString, kind: Kind) {
+        public init(id: String = UUID().uuidString, kind: Kind, isBeingChecked: Bool = false) {
             self.id = id
             self.kind = kind
+            self.isBeingChecked = isBeingChecked
         }
 
         /// The request as one line of text.

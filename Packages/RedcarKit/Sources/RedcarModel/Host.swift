@@ -132,8 +132,13 @@ public struct HostSettings: Codable, Hashable, Sendable {
     public var checkEverySeconds: Int
     /// Let paired devices connect to this Mac.
     public var allowsDevices: Bool
+    /// Let agents that hit Claude's usage limit carry on by themselves when it ends.
+    public var resumesAfterLimit: Bool
+    /// The GitHub search for pull requests waiting for the user's review, for the morning summary.
+    /// Empty means those that ask for it.
+    public var reviewSearch: String
 
-    public init(maxWorkingAgents: Int = 4, claudePath: String = "", defaultModel: String? = nil, defaultEffort: Effort? = nil, defaultPermissionMode: PermissionMode = .acceptEdits, defaultUsesWorktree: Bool = true, checkEverySeconds: Int = 60, allowsDevices: Bool = false) {
+    public init(maxWorkingAgents: Int = 4, claudePath: String = "", defaultModel: String? = nil, defaultEffort: Effort? = nil, defaultPermissionMode: PermissionMode = .acceptEdits, defaultUsesWorktree: Bool = true, checkEverySeconds: Int = 60, allowsDevices: Bool = false, resumesAfterLimit: Bool = false, reviewSearch: String = "") {
         self.maxWorkingAgents = maxWorkingAgents
         self.claudePath = claudePath
         self.defaultModel = defaultModel
@@ -142,6 +147,8 @@ public struct HostSettings: Codable, Hashable, Sendable {
         self.defaultUsesWorktree = defaultUsesWorktree
         self.checkEverySeconds = checkEverySeconds
         self.allowsDevices = allowsDevices
+        self.resumesAfterLimit = resumesAfterLimit
+        self.reviewSearch = reviewSearch
     }
 }
 

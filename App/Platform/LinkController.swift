@@ -51,10 +51,7 @@ final class LinkController {
         var isRefused = false
     }
 
-    /// Next to the engine's own files.
-    static let standardFile = URL.applicationSupportDirectory.appending(path: "io.github.cap10morgan.Redcar/devices.json")
-
-    init(identityStore: any IdentityStore = KeychainIdentityStore(), file: URL = LinkController.standardFile) {
+    init(identityStore: any IdentityStore = KeychainIdentityStore(), file: URL) {
         self.identityStore = identityStore
         trust = TrustStore(file: file)
     }
@@ -68,6 +65,8 @@ final class LinkController {
         self.app = app
         self.devices = devices
         self.info = info
+        devices.setLookingForMacs = { [weak self] in self?.setLookingForMacs($0) }
+        devices.setAcceptingDevices = { [weak self] in self?.setAcceptingDevices($0) }
         devices.pair = { [weak self] in self?.pair(with: $0) }
         devices.pairWithAddress = { [weak self] in self?.pair(withAddress: $0) }
         devices.confirmCode = { [weak self] in self?.confirmCode() }
@@ -114,13 +113,14 @@ final class LinkController {
         guard let devices else { return }
         devices.macs = trust.macs.map { .init(id: $0.id, name: $0.name, address: $0.address ?? $0.knownAddresses.first) }
         devices.found = findings.macs.map { mac in
-            .init(id: mac.id.uuidString, name: mac.name, isPaired: remotes[mac.id].map { !$0.isRefused } ?? false)
+            .init(id: mac.id.uuidString, name: mac.name, isPaired: remotes[mac.id].map { !$0.isRefused } ?? false, acceptsPairing: mac.acceptsPairing)
         }
         let connected = server?.connectedDevices ?? []
         devices.allowed = trust.devices.map { .init(id: $0.id, name: $0.name, lastSeen: $0.lastSeen, isConnected: connected.contains($0.id)) }
         // Someone who types an address needs the port only if it isn't the usual one.
         let port = pairingPort.flatMap { $0 == LinkPort.pairing ? nil : $0 }
         devices.addresses = places.all.map { MacAddress(host: $0, port: port).description }
+        devices.isAcceptingDevices = isAcceptingDevices
         devices.problem = serverProblem ?? trust.problem ?? findings.problem
     }
 
@@ -166,7 +166,8 @@ final class LinkController {
                 switch connection {
                 case .connecting: model.connection = .connecting
                 case .connected: model.connection = .connected
-                case .lost(let why), .notAllowed(let why): model.connection = .lost(why)
+                case .lost(let why): model.connection = .lost(why)
+                case .notAllowed(let why): model.connection = .notAllowed(why)
                 }
                 if case .notAllowed = connection { self.remotes[mac.id]?.isRefused = true } else { self.remotes[mac.id]?.isRefused = false }
                 self.refresh()
@@ -285,6 +286,7 @@ final class LinkController {
         }
         serverProblem = nil
         isAcceptingDevices = true
+        refresh()
         let places = places
         let host = PairingHost(identity: identity, trust: trust, info: info, reach: { (server.port ?? LinkPort.link, places.away) }, confirm: { [weak self] code, name in
             let id = UUID(), decision = Decision()

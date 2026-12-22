@@ -54,10 +54,27 @@ targets:
       path: App/Info.plist
       properties:
         NSLocalNetworkUsageDescription: Redcar looks for your Macs on this network so you can see and answer their agents.
-        NSBonjourServices: [_redcar._tcp]
+        NSBonjourServices: [_redcar._tcp, _redcar-pair._tcp]
+  RedcarTests:
+    type: bundle.unit-test
+    supportedDestinations: [macOS]
+    sources:
+      - path: Tests/AppTests
+        type: syncedFolder
+    dependencies:
+      - target: Redcar
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.cap10morgan.RedcarTests
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Redcar.app/Contents/MacOS/Redcar"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        GENERATE_INFOPLIST_FILE: YES
+        "CODE_SIGN_IDENTITY[sdk=macosx*]": "-"
 schemes:
   Redcar:
     build:
       targets: {Redcar: all}
     run:
       config: Debug
+    test:
+      targets: [RedcarTests]
