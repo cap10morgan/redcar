@@ -76,5 +76,10 @@ schemes:
       targets: {Redcar: all}
     run:
       config: Debug
+      # Off, because Run is also how Redcar gets onto an iPhone. Tick one under Product > Scheme > Edit Scheme.
+      commandLineArguments:
+        "--demo": false
+        "--demo-empty": false
+        "--data /tmp/redcar-trial": false
     test:
       targets: [RedcarTests]

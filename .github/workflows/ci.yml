@@ -9,17 +9,22 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    runs-on: macos-26
+  package:
+    # macos-26 has no Xcode 27.
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v5
       - run: swift test
         working-directory: Packages/RedcarKit
-  build:
-    runs-on: macos-26
+  app:
+    runs-on: xcode-27
     strategy:
       matrix:
-        destination: ["platform=macOS", "generic/platform=iOS Simulator"]
+        include:
+          - action: test
+            destination: platform=macOS
+          - action: build
+            destination: generic/platform=iOS Simulator
     steps:
       - uses: actions/checkout@v5
-      - run: xcodebuild -project Redcar.xcodeproj -scheme Redcar -destination "${{ matrix.destination }}" build CODE_SIGNING_ALLOWED=NO
+      - run: xcodebuild ${{ matrix.action }} -project Redcar.xcodeproj -scheme Redcar -destination "${{ matrix.destination }}"
