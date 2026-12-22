@@ -37,6 +37,8 @@ public struct Agent: Codable, Hashable, Identifiable, Sendable {
     public var isUnread: Bool
     public var costUSD: Double?
     public var changes: ChangeCount?
+    /// Work in its folder that is on no remote. Nil if that isn't known, or if it isn't a git repository.
+    public var unpushed: Unpushed?
     /// The pull request for `branch`, once there is one.
     public var pullRequest: PullRequest?
     /// How full Claude's context window is, 0 to 1.
@@ -48,7 +50,7 @@ public struct Agent: Codable, Hashable, Identifiable, Sendable {
     /// `claude --resume` id, once known.
     public var claudeSession: String?
 
-    public init(id: UUID = UUID(), title: String, reason: Reason, state: State, activity: String, request: Request? = nil, outcome: String? = nil, projectPath: String, workingPath: String? = nil, branch: String? = nil, model: String? = nil, effort: Effort? = nil, permissionMode: PermissionMode = .acceptEdits, createdAt: Date = .now, updatedAt: Date = .now, isUnread: Bool = false, costUSD: Double? = nil, changes: ChangeCount? = nil, pullRequest: PullRequest? = nil, contextUsed: Double? = nil, limitedUntil: Date? = nil, queuedMessages: [String] = [], claudeSession: String? = nil) {
+    public init(id: UUID = UUID(), title: String, reason: Reason, state: State, activity: String, request: Request? = nil, outcome: String? = nil, projectPath: String, workingPath: String? = nil, branch: String? = nil, model: String? = nil, effort: Effort? = nil, permissionMode: PermissionMode = .acceptEdits, createdAt: Date = .now, updatedAt: Date = .now, isUnread: Bool = false, costUSD: Double? = nil, changes: ChangeCount? = nil, unpushed: Unpushed? = nil, pullRequest: PullRequest? = nil, contextUsed: Double? = nil, limitedUntil: Date? = nil, queuedMessages: [String] = [], claudeSession: String? = nil) {
         self.id = id
         self.title = title
         self.reason = reason
@@ -67,6 +69,7 @@ public struct Agent: Codable, Hashable, Identifiable, Sendable {
         self.isUnread = isUnread
         self.costUSD = costUSD
         self.changes = changes
+        self.unpushed = unpushed
         self.pullRequest = pullRequest
         self.contextUsed = contextUsed
         self.limitedUntil = limitedUntil
@@ -194,6 +197,24 @@ public struct Agent: Codable, Hashable, Identifiable, Sendable {
             self.review = review
         }
     }
+
+    /// What would be lost with this folder.
+    public struct Unpushed: Codable, Hashable, Sendable {
+        /// Not committed, new files included.
+        public var files: Int
+        public var commits: Int
+        /// Whether there is anywhere to push to.
+        public var hasRemote: Bool
+        public init(files: Int, commits: Int, hasRemote: Bool = true) {
+            self.files = files
+            self.commits = commits
+            self.hasRemote = hasRemote
+        }
+
+        public var isEmpty: Bool { files == 0 && commits == 0 }
+    }
+
+    public var hasUnpushedWork: Bool { unpushed?.isEmpty == false }
 
     public struct ChangeCount: Codable, Hashable, Sendable {
         public var files: Int

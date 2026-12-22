@@ -252,6 +252,7 @@ extension Engine {
             }
         }
         sessions[id] = nil
+        forgetFolder(of: id)
         disk.remove("agents/\(id.uuidString)")
         publish(.agentRemoved(id))
         for feed in feeds.values { feed.viewer.openTranscripts.remove(id) }

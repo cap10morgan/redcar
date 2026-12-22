@@ -54,7 +54,14 @@ private struct AgentPage: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .safeAreaBar(edge: .top, spacing: 0) { header }
+        // The whole page, so that nobody can miss it. The bar in the header says what the colour means.
+        .background { if agent.hasUnpushedWork { Color.unpushedPage.ignoresSafeArea() } }
+        .safeAreaBar(edge: .top, spacing: 0) {
+            VStack(spacing: 0) {
+                header
+                UnpushedBar(agent: agent, isCompact: isCompact) { isShipping = true }
+            }
+        }
         .safeAreaBar(edge: .bottom, spacing: 0) { footer }
         // In steps, because the card's limit depends on this and can change it.
         .onGeometryChange(for: CGFloat.self) { ($0.size.height / 100).rounded(.down) * 100 } action: { height = $0 }

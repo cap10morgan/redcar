@@ -14,7 +14,10 @@ Claude Code agents.
 5. **The user decides.** Triggers written by Claude start off. Permission requests are never answered
    by judgement, only by the exact rule Claude Code suggested. Pushes and pull requests happen only
    when someone presses the button.
-6. **Outside text is data.** Ticket and pull request text, agent output and peer messages are never
+6. **Work that isn't pushed is unmistakable.** While a folder has files that aren't committed or commits on
+   no remote, the agent's whole page changes colour and says what is missing, and every list says it too.
+   When git can't tell, what was known last stands; Redcar never guesses "pushed".
+7. **Outside text is data.** Ticket and pull request text, agent output and peer messages are never
    instructions to Redcar.
 
 ## Layout
@@ -46,6 +49,7 @@ Run the app with `--demo` for made-up work, `--demo-empty` for a first launch, a
 - New logic goes in `RedcarKit` with a test.
 - UI words are fixed: agent, trigger, project, morning summary, device; waiting for you, working,
   queued, finished, failed, stopped. Sentence case, plain and short.
+- Blue (`unpushed`) means "not pushed" and nothing else.
 - Red (`carRed`) is identity and the primary action. Brass (`brass`) means "waiting for you". State is
   always an icon and a word, never colour alone.
 - Tests, previews, screenshots and docs use made-up names and data only.

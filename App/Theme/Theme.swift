@@ -6,6 +6,10 @@ extension Color {
     static let carRed = Color("CarRed")
     /// Waiting for you, and nothing else.
     static let brass = Color("Brass")
+    /// "Not pushed", as text on an ordinary background, as the bar behind white text, and as a whole page.
+    static let unpushed = Color("Unpushed")
+    static let unpushedBar = Color("UnpushedBar")
+    static let unpushedPage = Color("UnpushedPage")
     /// Finished.
     static let signalGreen = Color("SignalGreen")
     /// Tint behind the morning summary.

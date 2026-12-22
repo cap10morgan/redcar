@@ -22,14 +22,14 @@ final class TestHost {
     init(
         starters: [Trigger] = [], idleLimit: Duration = .seconds(60), stopPatience: Duration = .seconds(5),
         claude: ClaudeLauncher? = nil, now: @escaping @Sendable () -> Date = { .now }, starting: Bool = true,
-        reusing old: TestHost? = nil
+        reusing old: TestHost? = nil, realGit box: GitSandbox? = nil
     ) throws {
         let root = old?.root ?? FileManager.default.temporaryDirectory.appending(path: "redcar-engine-tests-\(UUID().uuidString)", directoryHint: .isDirectory)
         self.root = root
-        project = root.appending(path: "shop").path
-        try FileManager.default.createDirectory(atPath: project, withIntermediateDirectories: true)
+        project = box?.shop ?? root.appending(path: "shop").path
+        for folder in [root.path, project] { try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true) }
         let launcher = try claude ?? Self.fakeClaude(in: root)
-        let git = git, watcher = watcher, writer = writer, summaries = summaries, services = services
+        let git: any GitWorking = box?.worker ?? git, watcher = watcher, writer = writer, summaries = summaries, services = services
         build = {
             Engine(
                 storage: Storage(root: root.appending(path: "store")), git: git, watcher: watcher, writer: writer, summaries: summaries, services: services,
@@ -171,6 +171,9 @@ final class FakeGit: GitWorking {
         /// What was pushed, committed or opened, as the person saw it.
         var shipped: [ShipPlan] = []
         var pulls: [String: Agent.PullRequest] = [:]
+        /// Nil when git can't tell.
+        var unpushed: Agent.Unpushed? = .init(files: 0, commits: 0)
+        var foldersToWatch: [String] = []
         var pullCalls = 0
         /// What each folder brings, and what of that is new on its branch.
         var runnable: (all: [RunnableFile], changed: [RunnableFile]) = ([], [])
@@ -202,6 +205,11 @@ final class FakeGit: GitWorking {
     func runnableFiles(in folder: String, changedOnly: Bool) async -> [RunnableFile] { changedOnly ? behaviour.runnable.changed : behaviour.runnable.all }
     func repositories(at path: String) async -> [String] { behaviour.repositories[path] ?? [] }
     func changeCount(at path: String) async -> Agent.ChangeCount? { .init(files: 1, added: 2, removed: 3) }
+    func unpushed(at path: String, branch: String?) async throws -> Agent.Unpushed? {
+        guard let unpushed = behaviour.unpushed else { throw HostError("Another git process seems to be running.") }
+        return unpushed
+    }
+    func foldersToWatch(for path: String) async -> [String] { behaviour.foldersToWatch }
     func changes(at path: String, scope: Changes.Scope) async throws -> Changes { Changes(base: path) }
     func shipPlan(for agent: Agent) async throws -> ShipPlan { ShipPlan(branch: agent.branch ?? "") }
     func commit(at path: String, message: String, asShown plan: ShipPlan) async throws { set { $0.shipped.append(plan) } }

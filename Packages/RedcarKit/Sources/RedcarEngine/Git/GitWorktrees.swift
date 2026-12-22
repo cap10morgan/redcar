@@ -237,7 +237,7 @@ extension GitWorker {
     }
 
     /// Whether a squash or rebase already brought the branch's work to `base` under other commits.
-    private func isSquashed(_ ref: String, into base: String, in main: Git) async -> Bool {
+    func isSquashed(_ ref: String, into base: String, in main: Git) async -> Bool {
         guard let fork = try? await main.text(["merge-base", base, ref]),
               let tree = try? await main.text(["rev-parse", ref + "^{tree}"]),
               tree != (try? await main.text(["rev-parse", fork + "^{tree}"])) else { return false }

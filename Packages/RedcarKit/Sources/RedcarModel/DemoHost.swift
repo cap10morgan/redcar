@@ -64,8 +64,9 @@ public actor DemoHost: HostClient {
         case .unqueueMessage(let id, let text): try change(id) { $0.queuedMessages.removeAll { $0 == text } }; return .done
         case .loadShipPlan(let id):
             let agent = try agent(id)
-            return .shipPlan(ShipPlan(branch: agent.branch ?? "main", base: "main", remote: "git@example.com:sam/corner-shop.git", uncommittedFiles: Self.sampleChanges.files.map(\.path), unpushedCommits: ["Apply gift cards before the total"], suggestedMessage: "Take gift cards off the cart total", suggestedTitle: agent.title, suggestedBody: "Gift cards now come off the subtotal, and the total can't go below zero.", pullRequest: agent.pullRequest))
-        case .commit(let id, _), .push(let id): try change(id) { _ in }; return .done
+            return .shipPlan(ShipPlan(branch: agent.branch ?? "main", base: "main", remote: "git@example.com:sam/corner-shop.git", uncommittedFiles: Array(Self.sampleChanges.files.map(\.path).prefix(agent.unpushed?.files ?? 0)), unpushedCommits: Array(repeating: "Apply gift cards before the total", count: agent.unpushed?.commits ?? 0), suggestedMessage: "Take gift cards off the cart total", suggestedTitle: agent.title, suggestedBody: "Gift cards now come off the subtotal, and the total can't go below zero.", pullRequest: agent.pullRequest))
+        case .commit(let id, _): try change(id) { $0.unpushed = .init(files: 0, commits: ($0.unpushed?.commits ?? 0) + 1) }; return .done
+        case .push(let id): try change(id) { $0.unpushed?.commits = 0 }; return .done
         case .openPullRequest(let id, _, _, let draft):
             try change(id) { $0.pullRequest = .init(number: 214, url: URL(string: "https://example.com/corner-shop/pull/214")!, state: draft ? .draft : .open, checks: .running, review: .none) }
             return .done
@@ -179,11 +180,11 @@ extension DemoHost {
                       projectPath: shop, createdAt: ago(18), updatedAt: ago(2), costUSD: 0.84),
                 Agent(id: permissionAgent, title: "Update the payment library", reason: .person(device: "Sam’s iPhone"), state: .waiting, activity: "Wants to run a command",
                       request: .init(id: "demo-permission", kind: .permission(.init(tool: "Bash", detail: "npm install payments@5.2.0 --save-exact", alwaysRule: "Bash(npm install *)"))),
-                      projectPath: site, workingPath: site + "-update-payments", branch: "redcar/update-payments", createdAt: ago(9), updatedAt: ago(1), costUSD: 0.21, changes: .init(files: 2, added: 14, removed: 9)),
+                      projectPath: site, workingPath: site + "-update-payments", branch: "redcar/update-payments", createdAt: ago(9), updatedAt: ago(1), costUSD: 0.21, changes: .init(files: 2, added: 14, removed: 9), unpushed: .init(files: 2, commits: 0)),
                 Agent(id: ticketAgent, title: "SHOP-148 Cart total ignores gift cards", reason: .trigger(id: ticketTrigger, name: ticket, event: "SHOP-148 moved to In Progress", url: issue), state: .working, activity: "Running the checkout tests",
-                      projectPath: shop, workingPath: shop + "-shop-148", branch: "redcar/shop-148", createdAt: ago(31), updatedAt: ago(0.2), costUSD: 1.37, changes: .init(files: 5, added: 122, removed: 38)),
+                      projectPath: shop, workingPath: shop + "-shop-148", branch: "redcar/shop-148", createdAt: ago(31), updatedAt: ago(0.2), costUSD: 1.37, changes: .init(files: 5, added: 122, removed: 38), unpushed: .init(files: 2, commits: 1)),
                 Agent(title: "SHOP-151 Speed up product search", reason: .trigger(id: ticketTrigger, name: ticket, event: "SHOP-151 moved to In Progress", url: issue), state: .working, activity: "Reading Search/ProductIndex.swift",
-                      projectPath: shop, workingPath: shop + "-shop-151", branch: "redcar/shop-151", createdAt: ago(6), updatedAt: ago(0.1), costUSD: 0.12),
+                      projectPath: shop, workingPath: shop + "-shop-151", branch: "redcar/shop-151", createdAt: ago(6), updatedAt: ago(0.1), costUSD: 0.12, unpushed: .init(files: 0, commits: 0)),
                 Agent(id: finishedAgent, title: "Explain the nightly import", reason: .person(device: nil), state: .finished, activity: "Wrote a one-page explanation", outcome: "The import runs at 2:00 and retries three times.", projectPath: shop, createdAt: ago(140), updatedAt: ago(122), isUnread: true, costUSD: 0.33),
                 Agent(id: failedAgent, title: "Review: Bump the linter", reason: .trigger(id: reviewTrigger, name: review, event: "Alex asked for your review on #209", url: pull), state: .failed, activity: "Claude Code lost its connection", outcome: "Claude Code lost its connection.", projectPath: site, createdAt: ago(300), updatedAt: ago(290), costUSD: 0.05),
             ],

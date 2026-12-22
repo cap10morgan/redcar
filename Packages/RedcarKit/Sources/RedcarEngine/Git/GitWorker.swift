@@ -7,6 +7,7 @@ public struct GitWorker: GitWorking {
     let environment: [String: String]
     let turns = GitTurns()
     let fileLists = FileLists()
+    let heads = RemoteHeads()
 
     /// `environment` is added to the user's own for every command.
     public init(environment: [String: String] = [:]) {
