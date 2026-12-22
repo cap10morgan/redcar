@@ -1,0 +1,11 @@
+{"data":{"repository":{
+"b0":{"nodes":[{"number":12,"url":"https://github.com/sam/corner-shop/pull/12","state":"OPEN","isDraft":true,"headRefOid":"1111111111111111111111111111111111111111","isCrossRepository":false,"headRepositoryOwner":{"login":"Sam"},"reviewDecision":"REVIEW_REQUIRED","reviewRequests":{"totalCount":1},"latestOpinionatedReviews":{"nodes":[]},"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"PENDING"}}}]}}]},
+"b1":{"nodes":[
+{"number":21,"url":"https://github.com/sam/corner-shop/pull/21","state":"OPEN","isDraft":false,"headRefOid":"2222222222222222222222222222222222222222","isCrossRepository":true,"headRepositoryOwner":{"login":"someone-else"},"reviewDecision":null,"reviewRequests":{"totalCount":0},"latestOpinionatedReviews":{"nodes":[]},"commits":{"nodes":[{"commit":{"statusCheckRollup":null}}]}},
+{"number":20,"url":"https://github.com/sam/corner-shop/pull/20","state":"CLOSED","isDraft":false,"headRefOid":"3333333333333333333333333333333333333333","isCrossRepository":false,"headRepositoryOwner":{"login":"sam"},"reviewDecision":null,"reviewRequests":{"totalCount":0},"latestOpinionatedReviews":{"nodes":[]},"commits":{"nodes":[{"commit":{"statusCheckRollup":null}}]}},
+{"number":19,"url":"https://github.com/sam/corner-shop/pull/19","state":"OPEN","isDraft":false,"headRefOid":"4444444444444444444444444444444444444444","isCrossRepository":false,"headRepositoryOwner":{"login":"sam"},"reviewDecision":null,"reviewRequests":{"totalCount":0},"latestOpinionatedReviews":{"nodes":[{"state":"APPROVED"}]},"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"SUCCESS"}}}]}}]},
+"b2":{"nodes":[{"number":"not a number","url":""},{"number":7,"url":"https://github.com/sam/corner-shop/pull/7","state":"MERGED","isDraft":false,"headRefOid":"5555555555555555555555555555555555555555","isCrossRepository":false,"headRepositoryOwner":{"login":"sam"},"reviewDecision":"CHANGES_REQUESTED","reviewRequests":{"totalCount":0},"latestOpinionatedReviews":{"nodes":[{"state":"CHANGES_REQUESTED"}]},"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"ERROR"}}}]}}]},
+"b3":{"nodes":[]},
+"b4":{"nodes":[{"number":8,"url":"https://github.com/sam/corner-shop/pull/8","state":"OPEN","isDraft":false,"headRefOid":null,"isCrossRepository":false,"headRepositoryOwner":null}]},
+"b5":null
+}}}

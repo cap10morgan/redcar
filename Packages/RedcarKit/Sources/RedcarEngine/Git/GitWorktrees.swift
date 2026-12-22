@@ -1,0 +1,216 @@
+#if os(macOS)
+import Foundation
+import RedcarModel
+
+extension GitWorker {
+    /// Redcar only ever removes checkouts of branches that start with this.
+    static let branchPrefix = "redcar/"
+
+    public func makeWorktree(for project: Project, name: String) async throws -> Worktree {
+        guard let top = try await git(project.path).topLevel() else {
+            throw HostError("“\(project.name)” isn't a git repository, so an agent can't have its own worktree there.")
+        }
+        let main = git(top)
+        // Offline is fine: start from what the last fetch brought.
+        let fetchProblem = await turns.fetch(main)
+        guard let base = await main.base(), let start = await main.commit(base.ref) else {
+            throw HostError(fetchProblem ?? "“\(project.name)” has no commits yet, so there is nothing to base a worktree on. Make a first commit, then try again.")
+        }
+
+        let worktree = try await turns.take(main) { try await addWorktree(to: main, slug: Self.slug(name), at: start) }
+        do {
+            try await copyIncludedFiles(from: main, to: worktree.path)
+            try await runSetup(project.setupScript, in: worktree.path)
+            return worktree
+        } catch {
+            // Runs to the end even if the agent was stopped meanwhile.
+            await Task { try? await turns.take(main) { await discard(worktree, of: main, at: start) } }.value
+            throw error
+        }
+    }
+
+    /// Lowercase letters, digits and single hyphens: safe as a folder and as a branch.
+    static func slug(_ name: String) -> String {
+        let latin = name.applyingTransform(.toLatin, reverse: false)?.applyingTransform(.stripDiacritics, reverse: false) ?? name
+        let words = latin.lowercased().split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }
+        let slug = words.joined(separator: "-").prefix(40)
+        return slug.isEmpty ? "agent" : slug.trimmingCharacters(in: ["-"])
+    }
+
+    private func addWorktree(to main: Git, slug: String, at start: String) async throws -> Worktree {
+        let top = main.folder as NSString
+        for attempt in 1...100 {
+            let name = attempt == 1 ? slug : "\(slug)-\(attempt)"
+            let worktree = Worktree(path: (top.deletingLastPathComponent as NSString).appendingPathComponent("\(top.lastPathComponent)-\(name)"), branch: Self.branchPrefix + name)
+            // Creating the folder first claims the name, even against another agent starting right now.
+            guard mkdir(worktree.path, 0o755) == 0 else {
+                if errno == EEXIST { continue }
+                throw HostError("Couldn't create “\(worktree.path)”: \(String(cString: strerror(errno))).")
+            }
+            // A branch left on origin counts too: pushing a new one with its name would be refused.
+            guard await main.existing(["refs/heads/" + worktree.branch, "refs/remotes/origin/" + worktree.branch]).isEmpty else {
+                rmdir(worktree.path)
+                continue
+            }
+            do {
+                let result = try await main.change(["worktree", "add", "--no-track", "-b", worktree.branch, worktree.path, start], timeout: .seconds(600))
+                // The user's post-checkout hook can fail after a perfectly good checkout.
+                guard result.succeeded || FileManager.default.fileExists(atPath: worktree.path + "/.git") else {
+                    throw HostError("Git couldn't create a worktree.\(result.output.asDetail)")
+                }
+                return worktree
+            } catch {
+                await Task { await discard(worktree, of: main, at: start) }.value
+                throw error
+            }
+        }
+        throw HostError("There are already 100 worktrees named “\(slug)”. Remove some, then try again.")
+    }
+
+    /// Takes back a worktree made a moment ago.
+    private func discard(_ worktree: Worktree, of main: Git, at start: String) async {
+        _ = try? await main.change(["worktree", "remove", "--force", worktree.path], timeout: .seconds(120))
+        try? FileManager.default.removeItem(atPath: worktree.path)
+        // Deletes the branch only if it still points where we made it.
+        _ = try? await main.change(["update-ref", "-d", "refs/heads/" + worktree.branch, start], timeout: .seconds(60))
+    }
+
+    /// Copies files that git ignores and `.worktreeinclude` lists, such as `.env`.
+    private func copyIncludedFiles(from main: Git, to folder: String) async throws {
+        let files = FileManager.default
+        guard files.fileExists(atPath: main.folder + "/.worktreeinclude") else { return }
+        let listed = try await main.list(["ls-files", "-z", "--others", "--ignored", "--exclude-from=.worktreeinclude"])
+        guard !listed.isEmpty else { return }
+        // Exit status 1 means that none of them is ignored.
+        let ignored = try await main.run(["check-ignore", "-z", "--stdin"], input: Data(listed.joined(separator: "\0").utf8))
+        for path in ignored.stdout.split(separator: 0).map({ String(decoding: $0, as: UTF8.self) }) {
+            let source = main.folder + "/" + path, target = folder + "/" + path
+            guard let type = try? files.attributesOfItem(atPath: source)[.type] as? FileAttributeType,
+                  type == .typeRegular || type == .typeSymbolicLink,
+                  (try? files.attributesOfItem(atPath: target)) == nil else { continue }
+            let parent = (target as NSString).deletingLastPathComponent
+            do {
+                try files.createDirectory(atPath: parent, withIntermediateDirectories: true)
+                // The branch may have a link where the main checkout has a folder. Don't write through it.
+                guard (parent.realPath + "/").hasPrefix(folder.realPath + "/") else { continue }
+                try files.copyItem(atPath: source, toPath: target)
+            } catch {
+                throw HostError("Couldn't copy “\(path)” into the new worktree: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func runSetup(_ script: String, in folder: String) async throws {
+        guard !script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let result = try await CommandGroup.run(["/bin/bash", "-e", "-c", script], in: folder, environment: environment, timeout: .seconds(1_800), name: "The project's setup script")
+        guard result.succeeded else {
+            throw HostError("The project's setup script failed, so the agent didn't start.\(result.output.asDetail)")
+        }
+    }
+
+    public func removeWorktree(at path: String, project: String) async throws {
+        let main = try await checkout(project)
+        try await turns.take(main) { try await removeWorktree(at: path, of: main) }
+    }
+
+    private func removeWorktree(at path: String, of main: Git) async throws {
+        let name = "“\((path as NSString).lastPathComponent)”"
+        let wanted = path.realPath
+        guard let entry = try await main.worktrees().dropFirst().first(where: { $0.path.realPath == wanted }) else {
+            throw HostError("\(name) isn't a worktree of “\((main.folder as NSString).lastPathComponent)”, so Redcar won't remove it.")
+        }
+        guard let branch = entry.branch, branch.hasPrefix(Self.branchPrefix) else {
+            throw HostError("\(name) isn't on a branch Redcar made, so Redcar won't remove it.")
+        }
+        if let reason = entry.lockReason {
+            throw HostError("\(name) is locked\(reason.isEmpty ? "" : " (\(reason))"), so Redcar won't remove it.")
+        }
+        // Someone may have deleted the folder by hand; then only git's record of it is left.
+        if FileManager.default.fileExists(atPath: entry.path) {
+            let uncommitted = try await main.at(entry.path).status().count
+            guard uncommitted == 0 else {
+                throw HostError("\(name) has \(uncommitted == 1 ? "1 file that isn't" : "\(uncommitted) files that aren't") committed. Commit or discard \(uncommitted == 1 ? "it" : "them") first.")
+            }
+        }
+        let base = await main.base()
+        let unsaved = try await commitsOnly(on: branch, base: base, in: main)
+        guard unsaved == 0 else {
+            let commits = unsaved == 1 ? "1 commit that isn't" : "\(unsaved) commits that aren't"
+            guard await main.remoteURL() != nil else {
+                throw HostError("\(name) has \(commits) in \(base?.name ?? "another branch") yet. Merge \(unsaved == 1 ? "it" : "them") first.")
+            }
+            throw HostError("\(name) has \(commits) pushed. Push \(unsaved == 1 ? "it" : "them") first.")
+        }
+        // Without --force, so git checks once more that nothing changed since.
+        let removed = try await main.change(["worktree", "remove", entry.path], timeout: .seconds(300))
+        guard removed.succeeded else { throw HostError("Git couldn't remove \(name).\(removed.output.asDetail)") }
+        _ = try? await main.change(["branch", "-D", branch], timeout: .seconds(60))
+    }
+
+    /// How many commits would be lost with this branch: neither on origin nor merged.
+    private func commitsOnly(on branch: String, base: GitBase?, in main: Git) async throws -> Int {
+        let ref = "refs/heads/" + branch
+        var saved = ["--remotes=origin"]
+        if let base { saved += [base.ref] + (await main.existing(["refs/heads/" + base.name])) }
+        let count = try await main.countCommits(on: ref, notOn: saved)
+        guard count > 0, let base else { return count }
+        return await isSquashed(ref, into: base.ref, in: main) ? 0 : count
+    }
+
+    /// Whether a squash or rebase already brought the branch's work to `base` under other commits.
+    private func isSquashed(_ ref: String, into base: String, in main: Git) async -> Bool {
+        guard let fork = try? await main.text(["merge-base", base, ref]),
+              let tree = try? await main.text(["rev-parse", ref + "^{tree}"]),
+              tree != (try? await main.text(["rev-parse", fork + "^{tree}"])) else { return false }
+        // Merging would change nothing...
+        if let merged = try? await main.text(["merge-tree", "--write-tree", "--no-messages", base, ref]),
+           merged == (try? await main.text(["rev-parse", base + "^{tree}"])) { return true }
+        // ...or `base` has one commit with exactly this change, even if later ones touched it again.
+        let author = ["GIT_AUTHOR_NAME": "Redcar", "GIT_AUTHOR_EMAIL": "redcar@localhost", "GIT_COMMITTER_NAME": "Redcar", "GIT_COMMITTER_EMAIL": "redcar@localhost"]
+        guard let squashed = try? await main.run(["commit-tree", tree, "-p", fork, "-m", "Squashed"], extra: author), squashed.succeeded,
+              let cherry = try? await main.text(["cherry", base, squashed.text.trimmingCharacters(in: .whitespacesAndNewlines)]) else { return false }
+        return cherry.hasPrefix("-")
+    }
+}
+
+/// Keeps work on one repository's worktrees apart. Git reads the records of every worktree while adding
+/// one, and fails if it meets another that is only half made. Fetches trip over each other as well.
+actor GitTurns {
+    private var last: [String: Task<Void, Never>] = [:]
+    private var fetching: [String: Task<String?, Never>] = [:]
+
+    /// Does `work` once everything asked for earlier in the same repository is over.
+    func take<T: Sendable>(_ git: Git, _ work: @escaping @Sendable () async throws -> T) async throws -> T {
+        let previous = last[git.folder]
+        let task = Task {
+            await previous?.value
+            try Task.checkCancellation()
+            return try await work()
+        }
+        last[git.folder] = Task { _ = await task.result }
+        return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+    }
+
+    /// Brings origin's branches up to date. Returns what went wrong, if anything did.
+    /// Agents that start together share one fetch.
+    func fetch(_ git: Git) async -> String? {
+        if let task = fetching[git.folder] { return await task.value }
+        let task = Task { await Self.fetchOrigin(git, in: self) }
+        fetching[git.folder] = task
+        defer { fetching[git.folder] = nil }
+        return await task.value
+    }
+
+    private static func fetchOrigin(_ git: Git, in turns: GitTurns) async -> String? {
+        guard await git.remoteURL() != nil else { return nil }
+        do {
+            let result = try await turns.take(git) {
+                try await git.change(["fetch", "--no-write-fetch-head", "--no-recurse-submodules", "origin"], timeout: .seconds(120))
+            }
+            return result.succeeded ? nil : "Couldn't fetch from origin.\(result.output.asDetail)"
+        } catch {
+            return error.localizedDescription
+        }
+    }
+}
+#endif

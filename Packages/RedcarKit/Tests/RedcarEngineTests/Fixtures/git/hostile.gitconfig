@@ -1,0 +1,59 @@
+[user]
+	name = Sam
+	email = sam@example.com
+[init]
+	defaultBranch = main
+[advice]
+	detachedHead = true
+[core]
+	pager = /usr/bin/false
+	editor = /usr/bin/false
+	quotePath = true
+	askPass = /usr/bin/false
+[pager]
+	diff = true
+	log = true
+	status = true
+[color]
+	ui = always
+	diff = always
+	status = always
+	branch = always
+[column]
+	ui = always
+[diff]
+	external = /usr/bin/false
+	noprefix = true
+	mnemonicPrefix = true
+	renames = false
+	context = 0
+	relative = true
+	suppressBlankEmpty = true
+	wsErrorHighlight = all
+	colorMoved = zebra
+	submodule = log
+	orderFile = /etc/hosts
+	ignoreSubmodules = all
+[status]
+	showUntrackedFiles = no
+	short = true
+	branch = true
+	relativePaths = true
+[log]
+	showSignature = true
+	decorate = full
+[format]
+	pretty = fuller
+[commit]
+	cleanup = strip
+	verbose = true
+	template = /no/such/template
+[push]
+	default = nothing
+	followTags = true
+[worktree]
+	guessRemote = true
+[branch]
+	autoSetupMerge = always
+[merge]
+	conflictStyle = zdiff3

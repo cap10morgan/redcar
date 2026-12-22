@@ -1,0 +1,201 @@
+#if os(macOS)
+import Foundation
+import RedcarModel
+
+extension GitWorker {
+    /// Runs `gh` without prompts or colour.
+    private func gh(_ arguments: [String], in folder: String, input: Data? = nil) async throws -> Shell.Output {
+        let environment = await Git.environment(adding: [
+            "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "GH_SPINNER_DISABLED": "1",
+            "NO_COLOR": "1", "CLICOLOR_FORCE": "0", "GH_FORCE_TTY": "", "GH_DEBUG": "",
+        ].merging(environment) { _, new in new })
+        guard UserEnvironment.find("gh", in: await UserEnvironment.shared.values.merging(environment) { _, new in new }) != nil else {
+            throw HostError("Pull requests need the GitHub command line tool. Install it with “brew install gh”, then run “gh auth login” in Terminal.")
+        }
+        return try await Shell.run("gh", arguments, in: folder, environment: environment, input: input, timeout: .seconds(60))
+    }
+
+    public func openPullRequest(at path: String, title: String, body: String, draft: Bool) async throws -> Agent.PullRequest {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { throw HostError("Give the pull request a title first.") }
+        let git = try await checkout(path)
+        guard let branch = await git.currentBranch() else { throw HostError("No branch is checked out here, so there is nothing to open a pull request for.") }
+        guard let base = await git.base(), await git.remoteURL() != nil else { throw HostError("This repository has no remote called origin to open a pull request on.") }
+        guard branch != base.name else { throw HostError("This is “\(branch)” itself. A pull request needs a branch of its own.") }
+        let pushed = await git.existing(["refs/remotes/origin/" + branch])
+        guard !pushed.isEmpty, try await git.countCommits(on: "HEAD", notOn: pushed) == 0 else {
+            throw HostError("Push the branch first, so the pull request has everything in it.")
+        }
+
+        let output = try await gh(["pr", "create", "--base=" + base.name, "--title=" + title, "--body-file=-"] + (draft ? ["--draft"] : []), in: git.folder, input: Data(body.utf8))
+        if output.succeeded, let created = Self.createdPullRequest(output.text, draft: draft) { return created }
+        // It may exist already, or `gh` may have worded its answer in a new way.
+        if output.succeeded || output.errorText.contains("already exists"),
+           let existing = await pullRequests(project: git.folder, branches: [branch])[branch] { return existing }
+        if output.succeeded { throw HostError("The pull request was created, but Redcar couldn't read its address. Look for it on GitHub.") }
+        if output.errorText.contains("gh auth login") {
+            throw HostError("Sign in to GitHub first: run “gh auth login” in Terminal.")
+        }
+        throw HostError("GitHub didn't create the pull request.\(output.errorText.tidiedOutput.asDetail)")
+    }
+
+    /// `gh pr create` prints the new pull request's address.
+    static func createdPullRequest(_ output: String, draft: Bool) -> Agent.PullRequest? {
+        output.split(whereSeparator: \.isWhitespace).reversed().lazy.compactMap { word -> Agent.PullRequest? in
+            guard word.hasPrefix("https://"), let url = URL(string: String(word)),
+                  url.pathComponents.dropLast().last == "pull", let number = Int(url.lastPathComponent) else { return nil }
+            return Agent.PullRequest(number: number, url: url, state: draft ? .draft : .open)
+        }.first
+    }
+
+    public func pullRequests(project: String, branches: [String]) async -> [String: Agent.PullRequest] {
+        guard !branches.isEmpty, let git = try? await checkout(project), let remote = await git.remoteURL() else { return [:] }
+        // Pull requests from the default branch are releases and the like, never an agent's.
+        let base = await git.base()?.name
+        let branches = Array(Set(branches).subtracting([base ?? "", ""])).sorted().prefix(100)
+        guard !branches.isEmpty else { return [:] }
+
+        let origin = GitHubAddress(remote)
+        var arguments = ["api", "graphql", "-F", "owner={owner}", "-F", "name={repo}", "-f", "query=" + PullRequestQuery.text(count: branches.count)]
+        for (index, branch) in branches.enumerated() { arguments += ["-f", "b\(index)=\(branch)"] }
+        if let host = origin?.enterpriseHost { arguments += ["--hostname", host] }
+        guard let output = try? await gh(arguments, in: git.folder) else { return [:] }
+
+        var found: [String: Agent.PullRequest] = [:]
+        for (index, candidates) in PullRequestQuery.parse(output.stdout) where branches.indices.contains(index) {
+            let branch = branches[index]
+            let own = candidates.filter { $0.isFrom(owner: origin?.owner) }
+            if let open = own.first(where: { $0.state == "OPEN" }) {
+                found[branch] = open.model
+            } else if let latest = own.first, await !isStale(latest, branch: branch, in: git) {
+                found[branch] = latest.model
+            }
+        }
+        return found
+    }
+
+    /// Whether a closed or merged pull request leaves out work that is on the branch now. It then belongs to
+    /// an earlier branch of the same name, or to a round of work that is over.
+    private func isStale(_ pullRequest: PullRequestQuery.PullRequest, branch: String, in git: Git) async -> Bool {
+        guard let head = pullRequest.headRefOid else { return false }
+        // Status 1 is a plain no. Others mean git doesn't know the commit or the branch, which proves nothing.
+        return (try? await git.run(["merge-base", "--is-ancestor", "refs/heads/" + branch, head]))?.status == 1
+    }
+}
+
+/// One question to GitHub for any number of branches.
+enum PullRequestQuery {
+    static func text(count: Int) -> String {
+        let variables = (0..<count).map { ",$b\($0):String!" }.joined()
+        let fields = "number url state isDraft headRefOid isCrossRepository headRepositoryOwner{login} reviewDecision reviewRequests{totalCount} latestOpinionatedReviews(first:20){nodes{state}} commits(last:1){nodes{commit{statusCheckRollup{state}}}}"
+        let branches = (0..<count).map { "b\($0):pullRequests(headRefName:$b\($0),first:10,orderBy:{field:CREATED_AT,direction:DESC}){nodes{\(fields)}}" }.joined(separator: " ")
+        return "query($owner:String!,$name:String!\(variables)){repository(owner:$owner,name:$name){\(branches)}}"
+    }
+
+    /// Pull requests by the branch's place in the question, newest first. Skips anything it can't read.
+    static func parse(_ data: Data) -> [Int: [PullRequest]] {
+        guard let answer = try? JSONDecoder().decode(Answer.self, from: data), let branches = answer.data?.repository else { return [:] }
+        return branches.reduce(into: [:]) { result, branch in
+            guard let index = Int(branch.key.dropFirst()) else { return }
+            result[index] = branch.value?.nodes?.compactMap(\.value) ?? []
+        }
+    }
+
+    private struct Answer: Decodable {
+        struct Content: Decodable { var repository: [String: Nodes<PullRequest>?]? }
+        var data: Content?
+    }
+
+    struct Nodes<Element: Decodable>: Decodable { var nodes: [Lenient<Element>]? }
+
+    /// Nil instead of an error, so that one odd entry doesn't lose the rest.
+    struct Lenient<Value: Decodable>: Decodable {
+        var value: Value?
+        init(from decoder: any Decoder) { value = try? Value(from: decoder) }
+    }
+
+    struct PullRequest: Decodable {
+        struct Owner: Decodable { var login: String }
+        struct Count: Decodable { var totalCount: Int }
+        struct Review: Decodable { var state: String }
+        struct Commit: Decodable {
+            struct Details: Decodable {
+                struct Rollup: Decodable { var state: String }
+                var statusCheckRollup: Rollup?
+            }
+            var commit: Details
+        }
+
+        var number: Int
+        var url: URL
+        var state: String
+        var isDraft: Bool
+        var headRefOid: String?
+        var isCrossRepository: Bool?
+        var headRepositoryOwner: Owner?
+        var reviewDecision: String?
+        var reviewRequests: Count?
+        var latestOpinionatedReviews: Nodes<Review>?
+        var commits: Nodes<Commit>?
+
+        /// Someone else's fork can have a branch of the same name.
+        func isFrom(owner: String?) -> Bool {
+            // Not comparing names here also covers an origin address from before the owner was renamed.
+            guard isCrossRepository == true, let owner else { return isCrossRepository != true }
+            return headRepositoryOwner?.login.lowercased() == owner.lowercased()
+        }
+
+        var model: Agent.PullRequest {
+            Agent.PullRequest(number: number, url: url, state: modelState, checks: checks, review: review)
+        }
+
+        private var modelState: Agent.PullRequest.State {
+            switch state {
+            case "MERGED": .merged
+            case "CLOSED": .closed
+            default: isDraft ? .draft : .open
+            }
+        }
+
+        private var checks: Agent.PullRequest.Checks {
+            switch commits?.nodes?.last?.value?.commit.statusCheckRollup?.state {
+            case "SUCCESS": .passed
+            case "FAILURE", "ERROR": .failed
+            case "PENDING", "EXPECTED": .running
+            default: .none
+            }
+        }
+
+        private var review: Agent.PullRequest.Review {
+            let states = latestOpinionatedReviews?.nodes?.compactMap(\.value?.state) ?? []
+            switch reviewDecision {
+            case "APPROVED": return .approved
+            case "CHANGES_REQUESTED": return .changesRequested
+            // GitHub makes no decision when the repository doesn't require reviews.
+            case nil where states.contains("CHANGES_REQUESTED"): return .changesRequested
+            case nil where states.contains("APPROVED"): return .approved
+            case nil where (reviewRequests?.totalCount ?? 0) == 0: return .none
+            default: return .waiting
+            }
+        }
+    }
+}
+
+/// Host and owner from any form a remote's address can take.
+struct GitHubAddress: Equatable {
+    var host: String
+    var owner: String
+
+    init?(_ remote: String) {
+        // https://host/owner/repo.git, ssh://git@host:22/owner/repo.git or git@host:owner/repo.git
+        let match = remote.firstMatch(of: /^(?:[a-z+]+:\/\/)?(?:[^\/@]+@)?([^\/:@]+)(?::[0-9]+(?=\/))?[\/:]\/?([^\/]+)\/[^\/]+\/?$/)
+        guard let match else { return nil }
+        (host, owner) = (String(match.output.1).lowercased(), String(match.output.2))
+    }
+
+    /// Nil for github.com, and for an alias from the ssh configuration, which `gh` can't use.
+    var enterpriseHost: String? {
+        host.contains(".") && host != "github.com" && !host.hasSuffix(".github.com") ? host : nil
+    }
+}
+#endif
