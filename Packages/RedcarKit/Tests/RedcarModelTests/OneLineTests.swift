@@ -36,6 +36,20 @@ import Testing
     @Test func aDescribedTriggerFitsAndSaysItIsMadeUp() async throws {
         guard case .draft(let draft) = try await DemoHost().perform(.draftTrigger("When a Jira ticket is mine, implement it", revising: nil)) else { Issue.record("No draft"); return }
         guard case .jira = draft.trigger.when else { Issue.record("Not about Jira"); return }
+        guard case .draft(let answer) = try await DemoHost().perform(.draftTrigger("When an agent finishes a review and asks what to do next, post the findings", revising: nil)) else { Issue.record("No draft"); return }
+        guard case .agent = answer.trigger.when, case .reply = answer.trigger.then else { Issue.record("Not a standing answer"); return }
         #expect(draft.notes.contains { $0.contains("demo") })
+    }
+
+    @Test func aMessageToABusyAgentWaitsAndCanBeTakenBack() async throws {
+        let demo = DemoHost()
+        func queued() async -> [String]? {
+            for await case .state(let state) in await demo.updates() { return state.agents.first { $0.id == DemoHost.ticketAgent }?.queuedMessages }
+            return nil
+        }
+        _ = try await demo.perform(.reply(DemoHost.ticketAgent, .text("Also the empty cart"), requestID: nil))
+        #expect(await queued() == ["Also the empty cart"])
+        guard case .message("Also the empty cart", _) = try await demo.perform(.unqueueMessage(DemoHost.ticketAgent, "Also the empty cart")) else { Issue.record("Words lost"); return }
+        #expect(await queued() == [])
     }
 }

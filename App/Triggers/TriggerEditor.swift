@@ -240,7 +240,8 @@ struct SentenceField: View {
                     .labelStyle(.iconOnly)
                     .font(.title2)
             }
-            .buttonStyle(.plain)
+            .quietButton()
+            .reachingOut()
             .foregroundStyle(text.withoutPadding.isEmpty ? AnyShapeStyle(.tertiary) : AnyShapeStyle(Color.carRed))
             .disabled(text.withoutPadding.isEmpty)
             .help("Send to Claude")

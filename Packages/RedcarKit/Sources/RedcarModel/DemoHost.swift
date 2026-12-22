@@ -151,6 +151,9 @@ public actor DemoHost: HostClient {
     /// The sample that is nearest to what was asked for.
     private static func trigger(for text: String) -> Trigger {
         func has(_ words: String...) -> Bool { words.contains { text.localizedCaseInsensitiveContains($0) } }
+        if has("an agent", "the agent", "agents") {
+            return Trigger(name: "After a review, post the top findings", when: .agent(.init(moment: .asks, about: "what to do next after reviewing a pull request")), then: .reply(text: "Post the six most important findings as concise questions."))
+        }
         if has("jira", "ticket", "issue") {
             return Trigger(name: "Implement tickets assigned to me", when: .jira(query: "assignee = currentUser() AND status = \"In Progress\""), then: .startAgent(AgentPlan(prompt: "Implement {{key}}: {{title}}\n{{url}}\n\n{{details}}", projectPath: shop)))
         }

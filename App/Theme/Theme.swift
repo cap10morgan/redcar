@@ -31,7 +31,16 @@ extension View {
         #endif
     }
 
-    /// The same for the label of a menu.
+    /// Lets what is finger sized reach into the empty space around it, so that it sits where its drawing would.
+    func reachingOut(_ edges: Edge.Set = .all) -> some View {
+        #if os(iOS)
+        padding(edges, -11)
+        #else
+        self
+        #endif
+    }
+
+    /// As `quietButton`, for the label of a menu.
     func fingerSized() -> some View {
         #if os(iOS)
         frame(minWidth: 44, minHeight: 44).contentShape(.rect)

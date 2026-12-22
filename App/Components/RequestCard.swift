@@ -35,7 +35,7 @@ struct RequestCard: View {
             CopyButton(text: text)
             Button("Dismiss", systemImage: "xmark") { host.leftovers[agent.id] = nil }
                 .labelStyle(.iconOnly)
-                .buttonStyle(.plain)
+                .quietButton()
                 .foregroundStyle(.secondary)
         }
         .font(.callout)

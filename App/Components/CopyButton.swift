@@ -28,7 +28,8 @@ struct CopyButton: View {
                 .font(.caption)
                 .contentTransition(.symbolEffect(.replace))
                 .frame(minWidth: 24, minHeight: 24)
-                .contentShape(.rect)
+                // Larger than it is drawn, for fingers. Nothing else to press is this close.
+                .contentShape(.rect.inset(by: -10))
         }
         .buttonStyle(.plain)
         .foregroundStyle(.secondary)
