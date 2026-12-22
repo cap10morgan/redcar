@@ -43,3 +43,58 @@ import Testing
         #expect(!state(isOn: false).runs("echo a", for: id))
     }
 }
+
+/// Answers a request to write a trigger only when told to.
+private actor SlowWriter: HostClient {
+    private var waiting: CheckedContinuation<HostResult, any Error>?
+    var isAsked: Bool { waiting != nil }
+    func updates() -> AsyncStream<HostUpdate> { AsyncStream { _ in } }
+    func perform(_ command: HostCommand) async throws -> HostResult { try await withCheckedThrowingContinuation { waiting = $0 } }
+    func finish(_ result: Result<HostResult, any Error>) {
+        waiting?.resume(with: result)
+        waiting = nil
+    }
+}
+
+@Suite @MainActor struct TriggerDescriptionTests {
+    private let writer = SlowWriter()
+    private let written = TriggerDraft(trigger: Trigger(name: "Checks", when: .github(query: "is:pr"), then: .notify(text: "t")))
+
+    private func start(_ description: TriggerDescription) async -> HostModel {
+        let host = HostModel(info: HostInfo(id: UUID(), name: "Studio", appVersion: "1"), isLocal: true, client: writer)
+        description.text = "Tell me when checks fail"
+        description.write(on: host)
+        while await !writer.isAsked { await Task.yield() }
+        return host
+    }
+
+    private func settle(_ description: TriggerDescription) async { while description.isWriting { await Task.yield() } }
+
+    @Test func aDraftWaitsUntilItIsTaken() async {
+        let shell = ShellModel()
+        let host = HostModel(info: HostInfo(id: UUID(), name: "Studio", appVersion: "1"), isLocal: true, client: writer)
+        let description = shell.description(for: host)
+        _ = await start(description)
+        await writer.finish(.success(.draft(written)))
+        await settle(description)
+        #expect(shell.description(for: host) === description)
+        #expect(description.text == "Tell me when checks fail")
+        #expect(description.takeDraft() == written)
+        #expect(description.takeDraft() == nil && description.text.isEmpty)
+    }
+
+    @Test func aFailureOrCancellingKeepsTheSentence() async {
+        let description = TriggerDescription()
+        _ = await start(description)
+        await writer.finish(.failure(HostError("No.")))
+        await settle(description)
+        #expect(description.problem == "No." && description.draft == nil && !description.text.isEmpty)
+
+        _ = await start(description)
+        description.cancel()
+        #expect(!description.isWriting && description.problem == nil)
+        await writer.finish(.success(.draft(written)))
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(description.draft == nil && !description.text.isEmpty)
+    }
+}

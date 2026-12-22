@@ -4,12 +4,9 @@ import SwiftUI
 /// "Describe a trigger": one sentence in, a draft to review out.
 struct TriggerComposer: View {
     let host: HostModel
+    @Bindable var description: TriggerDescription
     let showsExamples: Bool
-    let review: (TriggerDraft) -> Void
 
-    @State private var text = ""
-    @State private var writing: Task<Void, Never>?
-    @State private var problem: String?
     @FocusState private var isFocused: Bool
 
     private static let examples: [(title: String, sentence: String)] = [
@@ -20,27 +17,27 @@ struct TriggerComposer: View {
     ]
 
     var body: some View {
-        if writing == nil {
-            SentenceField(prompt: "Describe a trigger", label: "Describe a trigger", text: $text, submit: write)
+        if !description.isWriting {
+            SentenceField(prompt: "Describe a trigger", label: "Describe a trigger", text: $description.text) { description.write(on: host) }
                 .font(.title3)
                 .focused($isFocused)
                 .padding(.vertical, 4)
         } else {
             VStack(alignment: .leading, spacing: 6) {
-                Text(text)
+                Text(description.text)
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text("Claude is writing it. Nothing is on until you say so.").foregroundStyle(.secondary)
                     Spacer()
-                    Button("Cancel") { writing?.cancel(); writing = nil }
+                    Button("Cancel") { description.cancel() }
                 }
             }
             .padding(.vertical, 4)
         }
-        if let problem {
+        if let problem = description.problem {
             ProblemLabel(problem)
         }
-        if showsExamples, text.isEmpty {
+        if showsExamples, description.text.isEmpty {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) { examples(0..<4) }
                 VStack(alignment: .leading, spacing: 8) {
@@ -63,32 +60,11 @@ struct TriggerComposer: View {
     private func examples(_ range: Range<Int>) -> some View {
         ForEach(Self.examples[range], id: \.title) { example in
             Button(example.title) {
-                text = example.sentence
+                description.text = example.sentence
                 isFocused = true
             }
-            .fixedSize()
             .accessibilityHint("Fills in the description so you can change it")
             .help(example.sentence)
-        }
-    }
-
-    private func write() {
-        let sentence = text.withoutPadding
-        guard !sentence.isEmpty else { return }
-        problem = nil
-        writing = Task {
-            do {
-                let result = try await host.perform(.draftTrigger(sentence, revising: nil))
-                guard !Task.isCancelled else { return }
-                if case .draft(let draft) = result {
-                    review(draft)
-                    text = ""
-                }
-            } catch {
-                guard !Task.isCancelled else { return }
-                problem = error.localizedDescription
-            }
-            writing = nil
         }
     }
 }

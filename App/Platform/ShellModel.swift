@@ -12,10 +12,22 @@ final class ShellModel {
     var isAddingProject = false
     /// The agent someone asked to remove, until they confirm.
     var removing: AppModel.AgentRef?
-    /// What was typed into New Agent, so closing the sheet by accident loses nothing.
+    /// What was put into New Agent, so closing the sheet by accident loses nothing.
     var newAgentPrompt = ""
+    var newAgentImages: [PickedImage] = []
+    /// The trigger being reviewed or changed. It belongs to the window, so it stays open when the screen behind it changes.
+    var editing: TriggerEditing?
+    @ObservationIgnored private var descriptions: [HostModel.ID: TriggerDescription] = [:]
     /// Brings the main window back after it was closed. Set by the window when it first appears.
     @ObservationIgnored var showWindow: () -> Void = {}
+
+    /// The trigger being described for one Mac, kept while other screens are open.
+    func description(for host: HostModel) -> TriggerDescription {
+        if let known = descriptions[host.id] { return known }
+        let new = TriggerDescription()
+        descriptions[host.id] = new
+        return new
+    }
 }
 
 extension AppModel.Screen {

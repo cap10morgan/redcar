@@ -5,8 +5,8 @@ import SwiftUI
 struct TriggerRow: View {
     let host: HostModel
     let status: TriggerStatus
-    let edit: (TriggerEditing) -> Void
 
+    @Environment(ShellModel.self) private var shell
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var isChecking = false
     @State private var isDeleting = false
@@ -36,7 +36,7 @@ struct TriggerRow: View {
     }
 
     private var words: some View {
-        Button { edit(TriggerEditing(draft: TriggerDraft(trigger: trigger), isNew: false)) } label: {
+        Button { edit() } label: {
             VStack(alignment: .leading, spacing: 3) {
                 Text(trigger.name).font(.headline)
                 Text(trigger.sentence(among: host.state.triggers))
@@ -77,10 +77,10 @@ struct TriggerRow: View {
 
     @ViewBuilder private var actions: some View {
         if canCheck { Button("Check Now", systemImage: "arrow.clockwise", action: checkNow).disabled(isChecking) }
-        Button("Edit…", systemImage: "pencil") { edit(TriggerEditing(draft: TriggerDraft(trigger: trigger), isNew: false)) }
+        Button("Edit…", systemImage: "pencil") { edit() }
         Button("Duplicate…", systemImage: "plus.square.on.square") {
             let copy = Trigger(name: "\(trigger.name) copy", when: trigger.when, then: trigger.then)
-            edit(TriggerEditing(draft: TriggerDraft(trigger: copy), isNew: true))
+            shell.editing = TriggerEditing(host: host, draft: TriggerDraft(trigger: copy), isNew: true)
         }
         Divider()
         Button("Delete…", systemImage: "trash", role: .destructive) { isDeleting = true }
@@ -92,12 +92,14 @@ struct TriggerRow: View {
             changed.isOn = isOn
             if isOn, changed.missing != nil {
                 // Something is needed first: ask for it instead of failing.
-                edit(TriggerEditing(draft: TriggerDraft(trigger: trigger), isNew: false))
+                edit()
             } else {
                 host.run(.saveTrigger(changed))
             }
         }
     }
+
+    private func edit() { shell.editing = TriggerEditing(host: host, draft: TriggerDraft(trigger: trigger), isNew: false) }
 
     /// Only things Redcar goes and looks at can be checked, and only while they are on.
     private var canCheck: Bool {

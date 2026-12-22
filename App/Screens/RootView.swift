@@ -21,6 +21,7 @@ struct RootView: View {
         frame
             .sheet(isPresented: $model.isStartingAgent) { NewAgentSheet() }
             .sheet(isPresented: $shell.isFinding, onDismiss: runChosen) { CommandPalette { chosen = $0 } }
+            .sheet(item: $shell.editing) { TriggerEditor($0) }
             .modifier(RemoveAgentDialog())
             .modifier(ProblemAlert())
             .onChange(of: devices.incoming) { _, incoming in
@@ -56,6 +57,7 @@ struct RootView: View {
         switch chosen {
         case .open(let ref): model.open(ref.agent, on: ref.host)
         case .show(let screen): model.screen = screen
+        case .showTrigger(let ref): model.open(trigger: ref.trigger, on: ref.host)
         case .newAgent: model.isStartingAgent = true
         case .addProject: shell.isAddingProject = true
         case .nextWaiting: model.openNextWaiting()

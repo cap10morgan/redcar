@@ -236,6 +236,10 @@ private actor FakeHost: HostClient {
         #expect(PaletteItem.matching("trig", in: items).first?.id == "screen-triggers")
         #expect(PaletteItem.matching("redcar/shop-148", in: items).first?.title.hasPrefix("SHOP-148") == true)
         #expect(PaletteItem.matching("qqq", in: items).isEmpty)
+        let trigger = DemoHost.sampleState().triggers[0]
+        let found = PaletteItem.matching(trigger.trigger.name, in: items).first
+        guard case .showTrigger(let ref)? = found?.action else { Issue.record("A trigger only opens \(String(describing: found))"); return }
+        #expect(ref == .init(host: DemoHost.sampleState().host.id, trigger: trigger.id))
         #expect(PaletteItem.matching("  ", in: items).map(\.id) == items.map(\.id))
     }
 }

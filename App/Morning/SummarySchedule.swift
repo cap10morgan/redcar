@@ -4,7 +4,7 @@ import SwiftUI
 /// When the summary is written. It is an ordinary trigger, so changing it opens the trigger.
 struct SummarySchedule: View {
     let host: HostModel
-    @State private var editing: TriggerEditing?
+    @Environment(ShellModel.self) private var shell
 
     private var status: TriggerStatus? {
         let all = host.state.triggers.filter { $0.trigger.then == .morningSummary }
@@ -16,7 +16,6 @@ struct SummarySchedule: View {
             HStack(spacing: 12) { words.fixedSize(); button }
             VStack(alignment: .leading, spacing: 8) { words; button }
         }
-        .sheet(item: $editing) { TriggerEditor($0, host: host) }
     }
 
     private var words: some View {
@@ -32,12 +31,12 @@ struct SummarySchedule: View {
     @ViewBuilder private var button: some View {
         if let status {
             Button(status.trigger.isOn ? "Change…" : "Schedule It…") {
-                editing = TriggerEditing(draft: TriggerDraft(trigger: status.trigger), isNew: false)
+                shell.editing = TriggerEditing(host: host, draft: TriggerDraft(trigger: status.trigger), isNew: false)
             }
         } else {
             Button("Schedule It…") {
                 let trigger = Trigger(name: "Morning summary", when: .schedule(.init(hour: 8, minute: 30)), then: .morningSummary)
-                editing = TriggerEditing(draft: TriggerDraft(trigger: trigger), isNew: true)
+                shell.editing = TriggerEditing(host: host, draft: TriggerDraft(trigger: trigger), isNew: true)
             }
         }
     }

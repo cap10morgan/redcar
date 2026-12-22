@@ -4,6 +4,7 @@ import SwiftUI
 /// What the trigger sheet is open for.
 struct TriggerEditing: Identifiable {
     let id = UUID()
+    let host: HostModel
     var draft: TriggerDraft
     var isNew: Bool
 }
@@ -28,14 +29,14 @@ struct TriggerEditor: View {
     @State private var problem: String?
     @State private var isDiscarding = false
 
-    init(_ editing: TriggerEditing, host: HostModel) {
-        self.host = host
+    init(_ editing: TriggerEditing) {
+        host = editing.host
         isNew = editing.isNew
         let trigger = editing.draft.trigger
         original = trigger
         _name = State(initialValue: trigger.name)
         _when = State(initialValue: ConditionParts(trigger.when))
-        _then = State(initialValue: ActionParts(trigger.then, settings: host.state.settings))
+        _then = State(initialValue: ActionParts(trigger.then, settings: editing.host.state.settings))
         _notes = State(initialValue: editing.draft.notes)
         needsProject = if case .startAgent(let plan) = trigger.then { plan.projectPath.isEmpty } else { false }
     }

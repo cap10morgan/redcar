@@ -5,20 +5,45 @@ import ServiceManagement
 import SwiftUI
 import UserNotifications
 
+enum SettingsTab: String {
+    static let key = "settingsTab"
+    case general, claude, github, jira, projects, devices
+}
+
+/// Opens the Settings window on one of its tabs.
+struct SettingsButton: View {
+    @Environment(\.openSettings) private var openSettings
+    @AppStorage(SettingsTab.key) private var shown = SettingsTab.general
+    let title: String
+    let tab: SettingsTab
+
+    init(_ title: String, tab: SettingsTab) {
+        self.title = title
+        self.tab = tab
+    }
+
+    var body: some View {
+        Button(title) {
+            shown = tab
+            openSettings()
+        }
+    }
+}
+
 /// The Mac's Settings window. It always changes this Mac, never a remote one.
 struct MacSettings: View {
     @Environment(AppModel.self) private var model
-    @AppStorage("settingsTab") private var tab = "general"
+    @AppStorage(SettingsTab.key) private var tab = SettingsTab.general
 
     var body: some View {
         if let host = model.localHost {
             TabView(selection: $tab) {
-                Tab("General", systemImage: "gearshape", value: "general") { GeneralForm(host: host) }
-                Tab("Claude", systemImage: "bubble.left.and.text.bubble.right", value: "claude") { ClaudeForm(host: host) }
-                Tab("GitHub", systemImage: "arrow.triangle.pull", value: "github") { GitHubForm(host: host) }
-                Tab("Jira", systemImage: "ticket", value: "jira") { JiraForm(host: host) }
-                Tab("Projects", systemImage: "folder", value: "projects") { ProjectsForm(host: host) }
-                Tab("Devices", systemImage: "laptopcomputer.and.iphone", value: "devices") { DevicesForm() }
+                Tab("General", systemImage: "gearshape", value: .general) { GeneralForm(host: host) }
+                Tab("Claude", systemImage: "bubble.left.and.text.bubble.right", value: .claude) { ClaudeForm(host: host) }
+                Tab("GitHub", systemImage: "arrow.triangle.pull", value: .github) { GitHubForm(host: host) }
+                Tab("Jira", systemImage: "ticket", value: .jira) { JiraForm(host: host) }
+                Tab("Projects", systemImage: "folder", value: .projects) { ProjectsForm(host: host) }
+                Tab("Devices", systemImage: "laptopcomputer.and.iphone", value: .devices) { DevicesForm() }
             }
             .frame(width: 560, height: 480)
             .showsProblem(of: host)
@@ -91,7 +116,7 @@ private struct GeneralForm: View {
         switch notifications {
         case .denied: "Off. You won’t be told when an agent needs you."
         case .authorized, .provisional: "On. You are told when an agent needs you, finishes or fails."
-        default: "Redcar asks the first time an agent needs you."
+        default: "Redcar asks when there is something to tell you about."
         }
     }
 
