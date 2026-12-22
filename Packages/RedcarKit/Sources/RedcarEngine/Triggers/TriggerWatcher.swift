@@ -62,11 +62,7 @@ public final class TriggerWatcher: TriggerWatching {
     private var interval: TimeInterval = 60
     private var loop: Task<Void, Never>?
 
-    public convenience init(storage: Storage = .standard, claude: any ClaudeAnswering = ClaudeOneShot()) {
-        self.init(storage: storage, claude: claude, jira: JiraClient(), github: GitHubClient(), scripts: ScriptSource())
-    }
-
-    init(storage: Storage, claude: any ClaudeAnswering, jira: any ItemSource, github: any ItemSource, scripts: ScriptSource, calendar: Calendar = .autoupdatingCurrent, now: @escaping () -> Date = { .now }) {
+    init(storage: Storage, claude: any ClaudeAnswering, jira: any ItemSource, github: any ItemSource = GitHubClient(), scripts: ScriptSource = ScriptSource(), calendar: Calendar = .autoupdatingCurrent, now: @escaping () -> Date = { .now }) {
         self.storage = storage
         self.jira = jira
         self.github = github

@@ -8,6 +8,7 @@ import Foundation
 ///       agents/<id>/agent.json       the Agent
 ///       agents/<id>/transcript.jsonl one TranscriptItem per line; the last line for an id wins
 ///       triggers/<id>.json           what each trigger has already seen
+///       jira-sign-in                 only outside the standard folder; there it is in the Keychain
 public struct Storage: Sendable {
     public var root: URL
     public init(root: URL) { self.root = root }

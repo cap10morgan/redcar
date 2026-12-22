@@ -5,7 +5,7 @@ import RedcarModel
 /// Reads GitHub and Jira for the summary. A service that can't be read becomes a gap.
 struct SummaryCollector: Sendable {
     var github = GitHubClient()
-    var jira = JiraClient()
+    var jira: JiraClient
 
     /// How long to give GitHub to work out what can be merged, and a Mac that just woke to get online.
     var pauses = (mergeability: Duration.seconds(3), network: Duration.seconds(30))

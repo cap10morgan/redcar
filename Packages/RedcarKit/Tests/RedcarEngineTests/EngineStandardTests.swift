@@ -10,18 +10,36 @@ import Testing
     @Test func theRealPartsFitTogether() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "redcar-standard-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
-        let engine = Engine.standard(storage: Storage(root: root), hostName: "Test Mac", appVersion: "1.0")
+        let engine = try Engine.standard(storage: Storage(root: root), hostName: "Test Mac", appVersion: "1.0")
         let id = engine.info.id
         #expect(engine.info.name == "Test Mac")
         // First launch: everything is there and nothing is on until Claude Code is found.
         #expect(engine.state.triggers.count == StarterTriggers.make().count)
         #expect(engine.state.triggers.allSatisfy { !$0.trigger.isOn })
+        // A second copy would write its own version of everything over this one's.
+        #expect(throws: HostError("Redcar is already open on this Mac.")) { try Engine.standard(storage: Storage(root: root), hostName: "Test Mac", appVersion: "1.0") }
         await engine.shutdown()
 
-        let again = Engine.standard(storage: Storage(root: root), hostName: "Test Mac", appVersion: "1.0")
+        let again = try Engine.standard(storage: Storage(root: root), hostName: "Test Mac", appVersion: "1.0")
         #expect(again.info.id == id)
         #expect(again.state.triggers.map(\.id) == engine.state.triggers.map(\.id))
         await again.shutdown()
+    }
+
+    @Test func aTrialKeepsItsSignInToItself() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "redcar-secret-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let engine = try Engine.standard(storage: Storage(root: root), hostName: "Test Mac", appVersion: "1.0")
+        let file = root.appending(path: "jira-sign-in"), secret = SecretFile(url: file)
+        #expect(try secret.read() == nil)
+        try secret.save(Data("x".utf8))
+        try secret.save(Data("not an account".utf8))
+        #expect(try secret.read() == Data("not an account".utf8))
+        #expect(try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int == 0o600)
+        // Signing out there reaches this file and not the Keychain.
+        _ = try await engine.services.signOutOfJira()
+        #expect(try secret.read() == nil)
+        await engine.shutdown()
     }
 
     @Test func promptsAreFilledInByWhatTheActionIs() {

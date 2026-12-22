@@ -10,11 +10,7 @@ public struct Services: ServiceChecking {
     private let github: GitHubClient
     private let jira: JiraClient
 
-    public init() {
-        self.init(run: { try await Shell.run($0, $1, timeout: .seconds(20)) }, github: GitHubClient(), jira: JiraClient())
-    }
-
-    init(run: @escaping Runner, github: GitHubClient, jira: JiraClient) {
+    init(run: @escaping Runner = { try await Shell.run($0, $1, timeout: .seconds(20)) }, github: GitHubClient = GitHubClient(), jira: JiraClient) {
         self.run = run
         self.github = github
         self.jira = jira

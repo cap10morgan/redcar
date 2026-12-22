@@ -65,7 +65,7 @@ struct JiraAccount: Codable, Hashable, Sendable {
 /// Jira Cloud over REST with the user's email and API token.
 struct JiraClient: Sendable {
     var http: any HTTPSending = PrivateHTTP()
-    var secrets: any SecretStoring = KeychainItem.jira
+    var secrets: any SecretStoring
 
     static let signedOut = "Not signed in to Jira. Sign in under Settings."
     static let rejected = "Jira no longer accepts your token. Sign in again under Settings."
