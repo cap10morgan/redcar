@@ -130,7 +130,7 @@ private struct AgentLink: View {
 private struct ServicesToSetUp: View {
     let hosts: [HostModel]
     /// Services the user said they don't use.
-    @AppStorage("ignoredServices") private var ignored = ""
+    @AppStorage("ignoredServices", store: .redcar) private var ignored = ""
 
     var body: some View {
         let rows = hosts.flatMap { host in host.state.services.map { Row(host: host, status: $0) } }.filter { row in
@@ -157,7 +157,6 @@ private struct ServicesToSetUp: View {
 }
 
 private struct ServiceRow: View {
-    @Environment(AppModel.self) private var model
     let host: HostModel
     let status: ServiceStatus
     var onIgnore: (() -> Void)?
@@ -223,7 +222,7 @@ private struct Watching: View {
                 Text("Watching")
             } footer: {
                 if off > 0 {
-                    Button(off == 1 ? "1 more trigger is off" : "\(off) more triggers are off") { model.screen = .triggers }
+                    Button(OverviewWords.off(off, besidesOthers: !on.isEmpty)) { model.screen = .triggers }
                         .buttonStyle(.plain)
                         .foregroundStyle(.secondary)
                 }

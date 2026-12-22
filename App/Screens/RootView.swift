@@ -22,6 +22,7 @@ struct RootView: View {
             .sheet(isPresented: $model.isStartingAgent) { NewAgentSheet() }
             .sheet(isPresented: $shell.isFinding, onDismiss: runChosen) { CommandPalette { chosen = $0 } }
             .sheet(item: $shell.editing) { TriggerEditor($0) }
+            .sheet(item: $shell.removingSeveral) { RemoveAgentsSheet(removal: $0) }
             .modifier(RemoveAgentDialog())
             .modifier(ProblemAlert())
             .onChange(of: devices.incoming) { _, incoming in
@@ -59,6 +60,7 @@ struct RootView: View {
         case .show(let screen): model.screen = screen
         case .showTrigger(let ref): model.open(trigger: ref.trigger, on: ref.host)
         case .newAgent: model.isStartingAgent = true
+        case .removeFinished: shell.removingSeveral = .finished
         case .addProject: shell.isAddingProject = true
         case .nextWaiting: model.openNextWaiting()
         case .run(let command, let host): host.run(command)
@@ -220,7 +222,7 @@ private struct ProblemAlert: ViewModifier {
     func body(content: Content) -> some View {
         let host = model.hosts.first { $0.problem != nil }
         content.alert(
-            host.flatMap(model.hostLabel).map { "\($0) couldn’t do that" } ?? "That didn’t work",
+            host.map { $0.isInDoubt ? HostModel.doubtTitle : model.hostLabel($0).map { "\($0) couldn’t do that" } ?? "That didn’t work" } ?? "",
             isPresented: Binding { host != nil } set: { if !$0 { host?.problem = nil } },
             presenting: host?.problem
         ) { _ in

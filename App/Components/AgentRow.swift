@@ -30,6 +30,12 @@ struct AgentRow: View {
                     .font(.footnote)
                     .foregroundStyle(quiet)
                     .lineLimit(lineLimit)
+                if agent.comesBack {
+                    Label(AgentRowWords.comesBack, systemImage: AgentRowWords.comesBackSymbol)
+                        .labelStyle(.titleAndIcon)
+                        .font(.footnote)
+                        .foregroundStyle(quiet)
+                }
                 UnpushedLabel(agent: agent)
                 if let pull = agent.pullRequest {
                     Label(AgentRowWords.pullRequest(pull), systemImage: AgentRowWords.pullRequestSymbol(pull))
@@ -55,7 +61,7 @@ struct AgentRow: View {
     }
 
     private var spoken: String {
-        [agent.title, agent.state.title, agent.isUnread ? "Unread" : nil, AgentRowWords.activity(agent), AgentWords.reason(agent.reason),
+        [agent.title, agent.state.title, agent.isUnread ? "Unread" : nil, AgentRowWords.activity(agent), agent.comesBack ? AgentRowWords.comesBack : nil, AgentWords.reason(agent.reason),
          AgentRowWords.place(agent, hostLabel: model.hostLabel(host)), UnpushedWords.what(agent.unpushed).map { "\(UnpushedWords.title(agent.unpushed)): \($0)" }, agent.pullRequest.map { "Pull request " + AgentRowWords.pullRequest($0) },
          TimeWords.ago(agent.updatedAt)]
             .compactMap(\.self).joined(separator: ", ")
@@ -126,7 +132,9 @@ struct AgentActions: View {
 }
 
 extension Agent {
-    var canStop: Bool { state == .waiting || state == .working || state == .queued }
+    var canStop: Bool { state == .waiting || state == .working || state == .queued || isScheduled == true }
+    /// Claude has arranged to carry on later. Not worth saying while it is working anyway.
+    var comesBack: Bool { isScheduled == true && state != .working }
     var canResume: Bool { state == .stopped || state == .failed }
     var hasOwnWorktree: Bool { workingPath != projectPath }
     var isAskingToStart: Bool { if case .start = request?.kind { true } else { false } }

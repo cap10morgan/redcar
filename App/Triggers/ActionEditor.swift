@@ -21,7 +21,7 @@ struct ActionEditor: View {
             case .startAgent: agent
             case .reply:
                 WideField("Answer", text: $parts.reply, prompt: "Post the six most important as concise questions.") {
-                    Text("Sent word for word. After three automatic answers in a row, the agent waits for you.")
+                    Text("Sent word for word. \(Trigger.answersOnce)")
                 }
             case .notify:
                 WideField("Message", text: $parts.notice, prompt: "Checks failed on {{title}}") { details($parts.notice) }

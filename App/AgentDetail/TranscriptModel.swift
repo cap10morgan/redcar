@@ -8,6 +8,10 @@ import RedcarModel
 final class TranscriptModel {
     /// Nil until the conversation has arrived.
     private(set) var rows: [TranscriptRow]?
+    /// Whether there is more before `rows`: on its way from another Mac, or not read yet.
+    private(set) var hasEarlier = false
+    /// The last change put rows before the others, so what is on screen has to be held by its distance to the end.
+    private(set) var growsUpwards = false
     private(set) var expanded: Set<String> = []
 
     // Find
@@ -20,12 +24,14 @@ final class TranscriptModel {
 
     @ObservationIgnored private let builder = TranscriptRowBuilder()
     @ObservationIgnored private var items: [TranscriptItem] = []
+    @ObservationIgnored private var isWhole = true
     @ObservationIgnored private var building: Task<Void, Never>?
     @ObservationIgnored private var searching: Task<Void, Never>?
     @ObservationIgnored private var version = 0
 
-    func show(_ items: [TranscriptItem]) {
+    func show(_ items: [TranscriptItem], isWhole: Bool = true) {
         self.items = items
+        self.isWhole = isWhole
         rebuild()
         if !query.isEmpty { search(keepingPlace: true) }
     }
@@ -46,7 +52,9 @@ final class TranscriptModel {
                 built = version
                 // Show the newest messages at once, then catch up on the rest.
                 let (rows, isComplete) = await builder.rows(for: items, expanded: expanded, budget: .milliseconds(rows == nil ? 40 : 250))
+                growsUpwards = self.rows?.first.map { $0.id != rows.first?.id } ?? false
                 self.rows = rows
+                hasEarlier = !isComplete || !isWhole
                 if !isComplete { built = -1 }
                 if built != version { try? await Task.sleep(for: .milliseconds(80)) }
             }

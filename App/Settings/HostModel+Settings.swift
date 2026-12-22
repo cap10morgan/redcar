@@ -4,7 +4,7 @@ import SwiftUI
 extension View {
     /// Shows a host's failed command here, for windows and sheets that cover the main window's alert.
     func showsProblem(of host: HostModel?) -> some View {
-        alert("That didn’t work", isPresented: Binding { host?.problem != nil } set: { if !$0 { host?.problem = nil } }) {
+        alert(host?.isInDoubt == true ? HostModel.doubtTitle : "That didn’t work", isPresented: Binding { host?.problem != nil } set: { if !$0 { host?.problem = nil } }) {
             Button("OK") {}
         } message: {
             Text(host?.problem ?? "")

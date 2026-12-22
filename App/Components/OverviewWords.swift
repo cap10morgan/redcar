@@ -22,6 +22,11 @@ enum OverviewWords {
         return parts.joined(separator: ", ")
     }
 
+    static func off(_ count: Int, besidesOthers: Bool) -> String {
+        let more = besidesOthers ? "more " : ""
+        return count == 1 ? "1 \(more)trigger is off" : "\(count) \(more)triggers are off"
+    }
+
     static func name(_ service: ServiceStatus.Service) -> String {
         switch service {
         case .claude: "Claude Code"

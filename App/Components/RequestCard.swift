@@ -22,17 +22,17 @@ struct RequestCard: View {
         .environment(\.linkFolder, LinkFolder(agent, on: host))
     }
 
-    private func leftoverNote(_ text: String) -> some View {
+    private func leftoverNote(_ leftover: HostModel.Leftover) -> some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
-                Label("This was answered or changed while you were writing.", systemImage: "info.circle")
-                Text("You wrote: “\(text)” It’s kept in the message box of this agent.")
+                Label(leftover.isUnconfirmed ? "Nobody can tell whether your answer arrived." : "This was answered or changed while you were writing.", systemImage: "info.circle")
+                Text("You wrote: “\(leftover.words)” It’s kept \(leftover.isUnconfirmed ? "beside" : "in") the message box of this agent.")
                     .foregroundStyle(.secondary)
                     .lineLimit(3)
                     .textSelection(.enabled)
             }
             Spacer(minLength: 8)
-            CopyButton(text: text)
+            CopyButton(text: leftover.words)
             Button("Dismiss", systemImage: "xmark") { host.leftovers[agent.id] = nil }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.plain)
@@ -99,7 +99,7 @@ private struct RequestForm: View {
             if answer.isSending {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
-                    Text("Sending…")
+                    Text(answer.isUnsure ? Unconfirmed.title : "Sending…")
                 }
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -212,6 +212,12 @@ private struct OptionRow: View {
     }
 }
 
+extension Agent.Permission {
+    /// About the commands and settings a project or branch brings along, asked before Claude Code starts there.
+    /// After a no there is no Claude to tell, so what is written with it is read at the next start.
+    var isForFolder: Bool { tool.hasSuffix("own Claude Code settings") }
+}
+
 private struct PermissionRequest: View {
     let permission: Agent.Permission
     @Binding var reason: String
@@ -231,7 +237,7 @@ private struct PermissionRequest: View {
         RequestParts(writing: writing.wrappedValue) {
             PermissionDetail(permission: permission)
             if isDenying {
-                AnswerField(prompt: "What should it do instead? (optional)", text: $reason, writing: writing, startsWriting: true) { send(.deny(reason: reason.nilIfBlank)) }
+                AnswerField(prompt: permission.isForFolder ? "Message for the next start (optional)" : "What should it do instead? (optional)", text: $reason, writing: writing, startsWriting: true) { send(.deny(reason: reason.nilIfBlank)) }
             }
         } actions: {
             if isDenying {

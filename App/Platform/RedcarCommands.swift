@@ -58,7 +58,7 @@ private struct ViewItems: View {
     let model: AppModel
     let shell: ShellModel
     #if os(macOS)
-    @AppStorage(MenuBarItem.isShownKey) private var showsMenuBarItem = true
+    @AppStorage(MenuBarItem.isShownKey, store: .redcar) private var showsMenuBarItem = true
     #endif
 
     var body: some View {
@@ -86,7 +86,9 @@ private struct AgentItems: View {
         Button("Show or Hide Info", systemImage: "info.circle") { shell.page?.toggleInfo() }
             .keyboardShortcut("i", modifiers: [.command, .option])
         Divider()
-        if model.screen == .agents, let (host, agent) = model.openAgent {
+        if model.screen == .agents, !shell.severalAgents.isEmpty {
+            RemoveSeveralButton().environment(shell)
+        } else if model.screen == .agents, let (host, agent) = model.openAgent {
             AgentActions(host: host, agent: agent).environment(shell)
         } else {
             Button("Stop", systemImage: "stop.circle") {}.disabled(true)
@@ -94,5 +96,6 @@ private struct AgentItems: View {
             Divider()
             Button("Remove…", systemImage: "trash") {}.disabled(true)
         }
+        Button("Remove Finished Agents…") { shell.show { shell.removingSeveral = .finished } }
     }
 }

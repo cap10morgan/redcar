@@ -74,16 +74,28 @@ struct DraftStorage: Sendable {
 
     /// Losing a draft is a pity, not a problem worth an alert.
     func save(_ draft: AgentDraft, host: UUID, agent: Agent.ID) {
-        let url = url(host, agent)
-        guard !draft.isEmpty || draft.unfinished != nil else {
+        write(draft.isEmpty && draft.unfinished == nil ? nil : draft, to: url(host, agent))
+    }
+
+    func loadUnconfirmed(host: UUID, agent: Agent.ID) -> [Unconfirmed] {
+        guard let data = try? Data(contentsOf: url(host, agent, "-unconfirmed")) else { return [] }
+        return (try? JSONDecoder().decode([Unconfirmed].self, from: data)) ?? []
+    }
+
+    func save(_ unconfirmed: [Unconfirmed], host: UUID, agent: Agent.ID) {
+        write(unconfirmed.isEmpty ? nil : unconfirmed, to: url(host, agent, "-unconfirmed"))
+    }
+
+    private func write(_ value: (some Encodable)?, to url: URL) {
+        guard let value else {
             try? FileManager.default.removeItem(at: url)
             return
         }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try? JSONEncoder().encode(draft).write(to: url, options: .atomic)
+        try? JSONEncoder().encode(value).write(to: url, options: .atomic)
     }
 
-    private func url(_ host: UUID, _ agent: Agent.ID) -> URL { folder.appending(path: "\(host)-\(agent).json") }
+    private func url(_ host: UUID, _ agent: Agent.ID, _ ending: String = "") -> URL { folder.appending(path: "\(host)-\(agent)\(ending).json") }
 }
 
 /// The `@file` or `/command` being typed.

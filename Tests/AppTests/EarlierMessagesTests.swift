@@ -1,0 +1,106 @@
+@testable import Redcar
+import AppKit
+import RedcarModel
+import SwiftUI
+import Testing
+
+private func entry(_ number: Int) -> TranscriptItem {
+    .init(id: "\(number)", date: .distantPast, kind: .assistant(text: "Message \(number). " + String(repeating: "Some more words. ", count: number % 7 * 8)))
+}
+
+/// A conversation on another Mac arrives newest first.
+@MainActor @Suite(.serialized) struct EarlierMessagesTests {
+    /// Answers once the test lets it, after the newest entries have come as an update.
+    private func arriving(_ gate: Gate) -> (Agent, ScriptedHost) {
+        let agent = testAgent()
+        return (agent, ScriptedHost([agent]) { command in
+            guard case .openTranscript = command else { return nil }
+            await gate.wait()
+            return .transcript((0..<400).map(entry))
+        })
+    }
+
+    @Test func itIsKnownWhetherAConversationIsWhole() async {
+        let gate = Gate(), (agent, client) = arriving(gate), host = await connected(client), model = TranscriptModel()
+        let opening = Task { await host.openTranscript(agent.id) }
+        await eventually { await client.commands.count == 1 }
+        #expect(!host.hasWholeTranscript(agent.id) && host.isLoadingTranscript(agent.id))
+        await client.send(.transcript(agent.id, (300..<400).map(entry)))
+        await eventually { host.transcripts[agent.id]?.count == 100 }
+        model.show(host.transcripts[agent.id] ?? [], isWhole: host.hasWholeTranscript(agent.id))
+        #expect(await eventually { model.rows != nil && model.hasEarlier })
+        await gate.open()
+        await opening.value
+        #expect(host.hasWholeTranscript(agent.id) && !host.isLoadingTranscript(agent.id))
+        model.show(host.transcripts[agent.id] ?? [], isWhole: host.hasWholeTranscript(agent.id))
+        #expect(await eventually { !model.hasEarlier && model.rows?.count == 400 })
+        host.closeTranscript(agent.id)
+        #expect(!host.hasWholeTranscript(agent.id))
+    }
+
+    @Test func aCutHalfwayIsSaidInTheConversationAndNotInAnAlert() async {
+        let agent = testAgent(), gate = Gate(), client = ScriptedHost([agent]) { command in
+            guard case .openTranscript = command else { return nil }
+            await gate.wait()
+            throw HostError("Not connected.")
+        }
+        let host = await connected(client), opening = Task { await host.openTranscript(agent.id) }
+        await eventually { await client.commands.count == 1 }
+        await client.send(.transcript(agent.id, [entry(9)]))
+        await eventually { host.transcripts[agent.id] != nil }
+        await gate.open()
+        await opening.value
+        #expect(host.problem == nil && !host.hasWholeTranscript(agent.id) && !host.isLoadingTranscript(agent.id))
+    }
+
+    @Test(arguments: [0, 700]) func theViewStaysPutWhenTheRestArrives(up: CGFloat) async throws {
+        let gate = Gate(), (agent, client) = arriving(gate)
+        let window = TestWindow(client) { AgentDetail(host: $0, agentID: agent.id) }
+        await eventually { await client.commands.contains(.openTranscript(agent.id)) }
+        await client.send(.transcript(agent.id, (300..<400).map(entry)))
+        await window.settle(1)
+        let scroll = try #require(window.views(NSScrollView.self).max { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) })
+        func toEnd() -> CGFloat { (scroll.documentView?.frame.height ?? 0) - scroll.contentView.bounds.maxY }
+        func height() -> CGFloat { scroll.documentView?.frame.height ?? 0 }
+        if up > 0 {
+            // What a trackpad does, as far as SwiftUI can tell.
+            NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: scroll)
+            for _ in 0..<Int(up / 70) {
+                scroll.contentView.scroll(to: .init(x: 0, y: scroll.contentView.bounds.minY - 70))
+                scroll.reflectScrolledClipView(scroll.contentView)
+                NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: scroll)
+                await window.settle(0.05)
+            }
+            NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: scroll)
+            await window.settle(0.3)
+        }
+        let before = toEnd(), short = height()
+        #expect(before > up - 100)
+        await gate.open()
+        var seen: [CGFloat] = []
+        for _ in 0..<400 {
+            try await Task.sleep(for: .milliseconds(4))
+            seen.append(toEnd())
+        }
+        #expect(height() > short + 2000)
+        #expect(seen.allSatisfy { abs($0 - before) < 10 })
+        window.close()
+    }
+
+    @Test func aPersonWhoScrollsMeanwhileIsNotHeldBack() {
+        var follower = BottomFollower()
+        /// Where the view has to go, after everything that hears of a position has.
+        func moved(_ offset: CGFloat, _ distance: CGFloat) -> CGFloat? {
+            let position = BottomFollower.Position(offset: offset, distanceToEnd: distance)
+            defer { _ = follower.moved(to: position) }
+            return follower.offsetAfterGrowth(to: position)
+        }
+        #expect(moved(1000, 0) == nil && moved(800, 200) == nil)
+        #expect(moved(800, 5200) == 5800)
+        // The rows there turn out to be higher.
+        #expect(moved(5800, 230) == 5830)
+        #expect(moved(5830, 200) == nil)
+        #expect(moved(5700, 330) == nil)
+        #expect(moved(5700, 340) == 5710)
+    }
+}

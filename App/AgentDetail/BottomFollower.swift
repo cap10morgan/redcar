@@ -7,6 +7,7 @@ struct BottomFollower: Equatable, Sendable {
         var offset: CGFloat
         /// Negative when scrolled past the end, as when the content has shrunk.
         var distanceToEnd: CGFloat
+        var topInset: CGFloat = 0
     }
 
     static let closeEnough: CGFloat = 40
@@ -15,6 +16,8 @@ struct BottomFollower: Equatable, Sendable {
     /// Until the person moves the view, growing content must not be taken for being back at the end.
     private var isHeld = false
     private var last: Position?
+    /// How far from the end the view stays while rows are put above it.
+    private var kept: CGFloat?
 
     /// Takes a new scroll position. Returns true if the view should scroll to the end now.
     /// `isScrolling` is true while a person's finger, or the bounce after it, moves the view.
@@ -34,6 +37,16 @@ struct BottomFollower: Equatable, Sendable {
         }
         if position.distanceToEnd <= Self.closeEnough, !isHeld { isFollowing = true }
         return isFollowing && !isScrolling && abs(position.distanceToEnd) > 1
+    }
+
+    /// For when rows are put above what is on screen: where the view has to go so that nothing seems to move. Nil if
+    /// it is right. Ask this before `moved`. Rows are measured only when they come near, so it takes several turns.
+    mutating func offsetAfterGrowth(to position: Position) -> CGFloat? {
+        guard !isFollowing, let last else { return nil }
+        let hasGrown = abs(position.offset + position.distanceToEnd - last.offset - last.distanceToEnd) > 1
+        let away = position.distanceToEnd - (kept ?? last.distanceToEnd)
+        if hasGrown { kept = kept ?? last.distanceToEnd } else if abs(away) > 1 { kept = nil }
+        return hasGrown && abs(away) > 1 ? position.offset + away : nil
     }
 
     /// For when something opens in place: what the person is looking at must stay put.

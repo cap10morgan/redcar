@@ -87,24 +87,40 @@ final class Notifier {
     }
 
     func respond(_ response: Response, to link: Notice.Link) async {
-        let reply: Reply
+        let reply: Reply, words: String
         switch response {
         case .open: return open(link)
         case .option(let index):
             guard let question = link.question, link.options.indices.contains(index) else { return open(link) }
-            reply = .answers([question: [link.options[index]]])
+            words = link.options[index]
+            reply = .answers([question: [words]])
         case .text(let text):
-            let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty else { return open(link) }
-            reply = link.question.map { .answers([$0: [text]]) } ?? .text(text)
+            words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !words.isEmpty else { return open(link) }
+            reply = link.question.map { .answers([$0: [words]]) } ?? .text(words)
         }
         guard let agent = link.agent else { return open(link) }
         do {
             guard let host = await connectedHost(link.host) else { throw HostError("Redcar couldn’t reach that Mac.") }
-            _ = try await host.perform(.reply(agent, reply, requestID: link.request))
+            do { _ = try await host.perform(.reply(agent, reply, requestID: link.request)) } catch let error as UnconfirmedError {
+                tell("Not known yet whether your answer arrived", "Redcar finds out as soon as \(host.state.host.name) is back.", about: agent, on: link.host)
+                // The system doesn't wait that long for this to return.
+                Task {
+                    let problem = await host.message(to: agent).settle(Unconfirmed(draft: AgentDraft(text: words)), on: host, outcome: error.outcome)
+                    if problem is UnconfirmedError {
+                        tell("Nobody can tell whether your answer arrived", "It is kept with the agent’s message in Redcar.", about: agent, on: link.host)
+                    } else if let problem {
+                        tell("Your answer wasn’t sent", problem.localizedDescription, about: agent, on: link.host)
+                    }
+                }
+            }
         } catch {
-            center.post(Notice(id: NoticePlanner.id(agent), title: "Your answer wasn’t sent", body: error.localizedDescription, link: .init(place: .agent, host: link.host, agent: agent), makesSound: true))
+            tell("Your answer wasn’t sent", error.localizedDescription, about: agent, on: link.host)
         }
+    }
+
+    private func tell(_ title: String, _ body: String, about agent: Agent.ID, on host: UUID) {
+        center.post(Notice(id: NoticePlanner.id(agent), title: title, body: body, link: .init(place: .agent, host: host, agent: agent), makesSound: true))
     }
 
     private func open(_ link: Notice.Link) {

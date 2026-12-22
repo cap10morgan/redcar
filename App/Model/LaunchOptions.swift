@@ -19,6 +19,13 @@ struct LaunchOptions {
         return URL.applicationSupportDirectory.appending(path: "io.github.cap10morgan.Redcar", directoryHint: .isDirectory)
     }
 
+    /// Trying Redcar out changes none of the real one's choices, such as the Mac chosen last.
+    var defaultsName: String? {
+        if isTesting { return "io.github.cap10morgan.Redcar.tests" }
+        if demo != nil { return "io.github.cap10morgan.Redcar.demo" }
+        return dataFolder == nil ? nil : "io.github.cap10morgan.Redcar.data"
+    }
+
     static let current: LaunchOptions = {
         var options = LaunchOptions(arguments: ProcessInfo.processInfo.arguments)
         options.isTesting = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
@@ -32,4 +39,15 @@ struct LaunchOptions {
         if let i = arguments.firstIndex(of: "--data"), arguments.indices.contains(i + 1) { dataFolder = URL(filePath: arguments[i + 1], directoryHint: .isDirectory) }
         opensAgent = arguments.contains("--agent")
     }
+}
+
+extension UserDefaults {
+    /// Where every `AppStorage` of Redcar keeps its value.
+    @MainActor static let redcar: UserDefaults = {
+        let options = LaunchOptions.current
+        guard let name = options.defaultsName, let own = UserDefaults(suiteName: name) else { return .standard }
+        // The demo looks the same each time.
+        if options.demo != nil || options.isTesting { own.removePersistentDomain(forName: name) }
+        return own
+    }()
 }

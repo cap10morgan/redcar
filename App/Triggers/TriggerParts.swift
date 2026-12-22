@@ -90,6 +90,10 @@ struct ActionParts: Hashable {
 }
 
 extension Trigger {
+    // What the host does about an agent's questions, said wherever a trigger for them is made.
+    static let asksYouFirst = "Permission requests and plans always come to you."
+    static let answersOnce = "The trigger answers each agent once, then leaves its questions to you until you have answered one or written to it."
+
     /// Whether an agent without a project works in the one that the pull request or issue belongs to.
     var findsProject: Bool { if case .github = when { true } else { false } }
 

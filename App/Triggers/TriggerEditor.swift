@@ -25,7 +25,9 @@ struct TriggerEditor: View {
     @State private var notes: [String]
     @State private var change = ""
     @State private var changing: Task<Void, Never>?
-    @State private var isSaving = false
+    @State private var saving: Task<Void, Never>?
+    /// The connection went, and nobody knows yet whether it was saved.
+    @State private var isUnsure = false
     @State private var problem: String?
     @State private var isDiscarding = false
 
@@ -60,7 +62,7 @@ struct TriggerEditor: View {
                 #endif
             }
             .formStyle(.grouped)
-            .disabled(isSaving)
+            .disabled(saving != nil)
             .navigationTitle(isNew ? "New Trigger" : "Edit Trigger")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -74,7 +76,10 @@ struct TriggerEditor: View {
         .confirmationDialog(isNew ? "Discard this trigger?" : "Discard your changes?", isPresented: $isDiscarding, titleVisibility: .visible) {
             Button("Discard", role: .destructive) { dismiss() }
         }
-        .onDisappear { changing?.cancel() }
+        .onDisappear {
+            changing?.cancel()
+            saving?.cancel()
+        }
         #if os(macOS)
         .frame(minWidth: 520, idealWidth: 600, minHeight: 480, idealHeight: 720)
         #else
@@ -122,7 +127,9 @@ struct TriggerEditor: View {
             } else if let obstacle {
                 Label(obstacle, systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
             }
-            if let problem {
+            if isUnsure {
+                Label("\(Unconfirmed.title). Redcar asks \(host.state.host.name) as soon as it is back.", systemImage: "questionmark.circle")
+            } else if let problem {
                 ProblemLabel(problem)
             }
             refine
@@ -179,7 +186,7 @@ struct TriggerEditor: View {
         ToolbarItem(placement: .confirmationAction) {
             Button(isOnAlready ? "Save" : "Turn On") { save(turnedOn: true) }
                 .tint(.carRedFill)
-                .disabled(obstacle != nil || isSaving || changing != nil)
+                .disabled(obstacle != nil || saving != nil || changing != nil)
                 .help(obstacle ?? "")
                 .accessibilityHint(obstacle ?? "")
         }
@@ -191,22 +198,25 @@ struct TriggerEditor: View {
 
     private var secondary: (some View)? {
         isOnAlready ? nil : Button(isNew ? "Save Turned Off" : "Save") { save(turnedOn: false) }
-            .disabled(isSaving || changing != nil)
+            .disabled(saving != nil || changing != nil)
     }
 
     private func save(turnedOn: Bool) {
         var trigger = trigger
         trigger.isOn = turnedOn
         problem = nil
-        isSaving = true
-        Task {
+        saving = Task {
             do {
-                _ = try await host.perform(.saveTrigger(trigger))
-                dismiss()
+                _ = try await host.perform(.saveTrigger(trigger)) { isUnsure = true }
+                // By now this may be closed and another one open.
+                if !Task.isCancelled { dismiss() }
+            } catch is UnconfirmedError {
+                problem = "The connection was lost, and nobody can tell whether this was saved. Save it again to be sure."
             } catch {
                 problem = error.localizedDescription
             }
-            isSaving = false
+            isUnsure = false
+            saving = nil
         }
     }
 }

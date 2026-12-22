@@ -144,7 +144,7 @@ private struct Refused: Error, LocalizedError { var errorDescription: String? { 
         agent.state = .working
         await client.send(.agent(agent))
         await eventually { host.leftovers[agent.id] != nil }
-        #expect(host.leftovers[agent.id] == "Green")
+        #expect(host.leftovers[agent.id]?.words == "Green")
         #expect(host.message(to: agent.id).draft.text == "Green")
     }
 

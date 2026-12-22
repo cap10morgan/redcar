@@ -193,6 +193,25 @@ private actor FakeHost: HostClient {
         #expect(center.posted.first?.body == "That question was already answered.")
     }
 
+    @Test func anAnswerThatMayHaveArrivedIsNotCalledUnsent() async throws {
+        let asking = agent(.waiting, request: .init(id: "q", kind: .questions([question]))), gate = Gate(), refusal = HostError("That question was already answered.")
+        let client = ScriptedHost([asking]) { command in
+            guard case .reply = command else { return nil }
+            throw UnconfirmedError("Lost.") { await gate.wait(); throw refusal }
+        }
+        let center = FakeCenter(), model = AppModel(), notifier = Notifier(model: model, center: center, isLooking: { false })
+        model.add(HostModel(info: client.info, isLocal: true, client: client))
+        let link = try #require(NoticePlanner.notice(for: asking, host: client.info.id, hostLabel: nil)).link
+        await notifier.respond(.text("Green"), to: link)
+        #expect(center.posted.map(\.title) == ["Not known yet whether your answer arrived"])
+        let message = model.hosts[0].message(to: asking.id)
+        #expect(await eventually { message.unconfirmed.map(\.draft.text) == ["Green"] })
+        await gate.open()
+        #expect(await eventually { center.posted.count == 2 })
+        #expect(center.posted.last?.title == "Your answer wasn’t sent" && center.posted.last?.body == refusal.message)
+        #expect(message.draft.text == "Green")
+    }
+
     @Test func clickingOpensTheAgent() async {
         let model = AppModel(), one = UUID()
         let notifier = Notifier(model: model, center: FakeCenter(), isLooking: { false })

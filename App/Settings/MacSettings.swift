@@ -12,7 +12,7 @@ enum SettingsTab: String {
 /// Opens the Settings window on one of its tabs.
 struct SettingsButton: View {
     @Environment(\.openSettings) private var openSettings
-    @AppStorage(SettingsTab.key) private var shown = SettingsTab.general
+    @AppStorage(SettingsTab.key, store: .redcar) private var shown = SettingsTab.general
     let title: String
     let tab: SettingsTab
 
@@ -32,7 +32,7 @@ struct SettingsButton: View {
 /// The Mac's Settings window. It always changes this Mac, never a remote one.
 struct MacSettings: View {
     @Environment(AppModel.self) private var model
-    @AppStorage(SettingsTab.key) private var tab = SettingsTab.general
+    @AppStorage(SettingsTab.key, store: .redcar) private var tab = SettingsTab.general
 
     var body: some View {
         if let host = model.localHost {
@@ -132,7 +132,6 @@ private struct GeneralForm: View {
 
 private struct ClaudeForm: View {
     let host: HostModel
-    @State private var path = ""
     @State private var isChoosing = false
 
     var body: some View {

@@ -50,6 +50,7 @@ private struct AgentPage: View {
     @State private var height: CGFloat = 600
     @State private var headerHeight: CGFloat = 60
     @State private var composerHeight: CGFloat = 90
+    @State private var asideHeight: CGFloat = 0
     /// Someone is writing on the card, or a comment on the changes.
     @State private var isAnswering = false
     @State private var isCommenting = false
@@ -133,10 +134,10 @@ private struct AgentPage: View {
             if shell.page?.agent == agent.id { shell.page = nil }
         }
         .onChange(of: scenePhase) { _, phase in if phase != .active { message.save() } }
-        .onChange(of: host.leftovers[agent.id], initial: true) { _, words in
-            guard words != nil else { return }
+        .onChange(of: host.leftovers[agent.id], initial: true) { _, leftover in
+            guard let leftover else { return }
             host.leftovers[agent.id] = nil
-            isComposing = true
+            if !leftover.isUnconfirmed { isComposing = true }
         }
     }
 
@@ -282,6 +283,10 @@ private struct AgentPage: View {
 
     private var footer: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if showsAsides {
+                FittingScrollView(maxHeight: asideLimit) { asides }
+                    .onGeometryChange(for: CGFloat.self, of: \.size.height) { asideHeight = $0 }
+            }
             if agent.limitedUntil != nil || agent.state == .stopped || agent.state == .failed {
                 // Checked again every minute, for when the limit passes.
                 TimelineView(.everyMinute) { context in notice(at: context.date) }
@@ -302,6 +307,36 @@ private struct AgentPage: View {
         .readingColumn()
         .padding(.top, 6)
         .padding(.bottom, 12)
+    }
+
+    /// What is good to know, but must never push the bar about work that isn't pushed off the page.
+    private var asides: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if agent.comesBack { comesBack }
+            ForEach(message.unconfirmed) { one in
+                UnconfirmedNote(unconfirmed: one, advice: "It wasn’t found in the conversation. Look there before you send it again.") {
+                    message.putBack(one)
+                    isComposing = true
+                } discard: {
+                    message.discard(one.id)
+                }
+            }
+        }
+    }
+
+    private var showsAsides: Bool { (agent.comesBack || !message.unconfirmed.isEmpty) && asideLimit >= 40 }
+    private var asideLimit: CGFloat { min(180, roomBelowHeader - (showsCard ? 140 : 40)) }
+
+    private var comesBack: some View {
+        HStack {
+            Label(AgentRowWords.comesBack, systemImage: AgentRowWords.comesBackSymbol).foregroundStyle(.secondary)
+            Spacer(minLength: 8)
+            // While it waits for an answer, Stop would drop its question too. The menu has it.
+            if agent.state == .finished || agent.canResume {
+                Button("Stop") { host.run(.stop(agent.id)) }.buttonStyle(.bordered)
+            }
+        }
+        .font(.callout)
     }
 
     @ViewBuilder private func notice(at now: Date) -> some View {
@@ -341,9 +376,11 @@ private struct AgentPage: View {
 
     /// The conversation keeps some room, unless there is little or the keyboard is there for the card.
     private var cardLimit: CGFloat {
-        let left = height - headerHeight - (showsComposer ? composerHeight + 10 : 0) - 18
+        let left = roomBelowHeader - (showsAsides ? asideHeight + 10 : 0)
         return max(60, isShort || (isAnswering && !showsComposer) ? left : min(left, height * 0.55))
     }
+
+    private var roomBelowHeader: CGFloat { height - headerHeight - (showsComposer ? composerHeight + 10 : 0) - 18 }
 
     // MARK: Toolbar
 
@@ -363,10 +400,10 @@ private struct AgentPage: View {
         Section {
             switch agent.state {
             case .working: Button("Stop", systemImage: "stop.fill") { host.run(.interrupt(agent.id)) }
-            case .waiting, .queued: Button("Stop", systemImage: "stop.fill") { host.run(.stop(agent.id)) }
-            case .stopped, .failed: Button("Resume", systemImage: "play.fill") { host.run(.resume(agent.id)) }
-            case .finished: EmptyView()
+            case _ where agent.canStop: Button("Stop", systemImage: "stop.fill") { host.run(.stop(agent.id)) }
+            default: EmptyView()
             }
+            if agent.canResume { Button("Resume", systemImage: "play.fill") { host.run(.resume(agent.id)) } }
             Button("Commit and Push…", systemImage: "arrow.up.doc") { isShipping = true }
         }
         Section {
@@ -442,7 +479,10 @@ private struct TranscriptFeed: View {
         Color.clear
             .task { await host.openTranscript(agentID) }
             .onChange(of: host.transcripts[agentID], initial: true) { _, items in
-                if let items { model.show(items) }
+                if let items { model.show(items, isWhole: host.hasWholeTranscript(agentID)) }
+            }
+            .onChange(of: host.hasWholeTranscript(agentID)) { _, isWhole in
+                if let items = host.transcripts[agentID] { model.show(items, isWhole: isWhole) }
             }
             .onDisappear { host.closeTranscript(agentID) }
     }
