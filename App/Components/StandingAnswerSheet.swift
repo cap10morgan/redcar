@@ -42,7 +42,7 @@ struct StandingAnswerSheet: View {
                 }
                 Section {
                     LabeledField("When an agent asks") {
-                        TextField("What the question is about", text: $about, prompt: Text("What to do after a review"), axis: .vertical)
+                        TextField("What the question is about", text: $about, prompt: Text("what to do after a review"), axis: .vertical)
                             .lineLimit(1...5)
                     }
                     if isDrafting {
@@ -106,7 +106,7 @@ struct StandingAnswerSheet: View {
     private func part(_ text: String, placeholder: String, isQuestion: Bool = false) -> Text {
         let words = text.trimmed
         guard !words.isEmpty else { return Text(placeholder).foregroundStyle(.tertiary) }
-        return Text(isQuestion ? words.prefix(1).lowercased() + words.dropFirst() : "“\(words)”").fontWeight(.semibold)
+        return Text(isQuestion ? Trigger.AgentCondition.asked(words) : "“\(words)”").fontWeight(.semibold)
     }
 
     private var sameTrigger: (id: Trigger.ID, name: String)? {

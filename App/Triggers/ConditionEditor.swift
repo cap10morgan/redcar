@@ -67,7 +67,7 @@ struct ConditionEditor: View {
 
     private var aboutTitle: String {
         switch parts.agent.moment {
-        case .asks: "Only questions about"
+        case .asks: "Only when it asks"
         case .finishes: "Only when its answer is about"
         case .fails: "Only when the reason is"
         }

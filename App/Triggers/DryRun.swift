@@ -31,6 +31,8 @@ struct DryRun: View {
             case .finishes: Text("It fires the next time an agent finishes. Agents that already finished don’t count.")
             case .fails: Text("It fires the next time an agent fails. Agents that already failed don’t count.")
             }
+        } else if case .command(let script, _) = trigger.when, !trigger.missingSearch, !host.state.runs(script, for: trigger.id) {
+            Text("Redcar runs this script only once you turn the trigger on, so read it first.")
         } else if needsAsking, result == nil, !isChecking {
             LabeledContent("Run the script once to see what it finds. Nothing will fire.") {
                 Button("Run Script", action: runScript)
@@ -115,6 +117,14 @@ struct DryRun: View {
             result = .failure(error)
         }
         isChecking = false
+    }
+}
+
+extension HostState {
+    /// Whether a script is one that a person has read and turned on. The Mac runs no other, not even to try it.
+    func runs(_ script: String, for id: Trigger.ID) -> Bool {
+        guard let trigger = triggers.first(where: { $0.id == id })?.trigger, trigger.isOn, case .command(script, _) = trigger.when else { return false }
+        return true
     }
 }
 
