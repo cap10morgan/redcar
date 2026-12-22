@@ -89,6 +89,9 @@ final class AgentSession {
     private var reportsSentMessages = false
     /// Everything Claude Code is waiting for an answer to. The first is the agent's `request`.
     private var prompts: [ClaudeMessage.ToolRequest] = []
+    /// A yes to something Claude Code asked before it was restarted. It asks again, and if that is exactly the
+    /// same, the person has answered it already.
+    private var givenYes: (permission: Agent.Permission, always: Bool)?
     /// When each block of text that is being written began. The text itself is in the transcript.
     private var drafts: [ClaudeMessage.DraftKey: Date] = [:]
     private var openTools: [String: TranscriptItem] = [:]
@@ -570,6 +573,7 @@ final class AgentSession {
         work.outbox.append(.init(text: answer.repeating(request), images: answer.images, answeredBy: actor.triggerName, isInTranscript: true))
         transcript.add(.user(text: answer.words, answeredBy: actor.triggerName, imageCount: answer.images.count), at: now())
         setWorking("Starting Claude Code")
+        if case .permission(let permission) = request.kind, case .yes(let always) = answer { givenYes = (permission, always) }
         wake()
     }
 
@@ -814,6 +818,11 @@ final class AgentSession {
         case .textDelta(let key, let text): extendDraft(key, with: text)
         case .toolRequest(let request):
             openTurn()
+            defer { givenYes = nil }
+            if let givenYes, stopping == nil, AgentWords.permission(for: request) == givenYes.permission {
+                process?.send(ClaudeInput.allow(request, adding: givenYes.always ? AgentWords.alwaysRule(in: request) : nil))
+                return
+            }
             prompts.append(request)
             if stopping == nil { showNextRequest(otherwise: "Thinking") }
         case .requestCancelled(let id):
@@ -1101,6 +1110,7 @@ final class AgentSession {
     private func closeTurn(tools: TranscriptItem.ToolUse.Status) {
         isTurnOpen = false
         lastResult = nil
+        givenYes = nil
         stopping?.timer?.cancel()
         stopping = nil
         finishDrafts()

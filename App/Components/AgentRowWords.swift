@@ -20,6 +20,8 @@ enum AgentRowWords {
         if let until = agent.limitedUntil, until > now {
             return "Limited until \(until.formatted(date: .omitted, time: .shortened))"
         }
+        // The host names the file or the command, where a request's own summary only says "a file".
+        if case .permission = agent.request?.kind { return agent.activity }
         return if let request = agent.request { request.summary } else { agent.activity }
     }
 

@@ -59,6 +59,8 @@ sub act { my $c = shift;
     if ($c =~ /^say (.*)/s) { result(text($1)) }
     elsif ($c =~ /^askmany/) { request('AskUserQuestion', { questions => [map { { question => $_, header => 'H', multiSelect => JSON::PP::false, options => [{ label => 'Yes', description => '' }, { label => 'No', description => '' }] } } 'First?', 'Second?'] }) }
     elsif ($c =~ /^ask ?(.*)/s) { request('AskUserQuestion', { questions => [{ question => $1 || 'Which color?', header => 'Color', multiSelect => JSON::PP::false, options => [{ label => 'Red', description => 'warm' }, { label => 'Blue', description => 'cool' }] }] }) }
+    # Asks again after a restart, as Claude does: for the same with "again", for something else with "other".
+    elsif ($c =~ /^You asked to use Bash:\n\n(again|other)\b/) { act('permit ' . ($1 eq 'again' ? 'again' : 'rm -rf everything')) }
     elsif ($c =~ /^permit (.*)/s) { my $p = $1; request('Bash', { command => $p, description => 'Create a folder' },
         { type => 'addRules', behavior => 'allow', destination => 'localSettings', rules => [{ toolName => 'Bash', ruleContent => "$p *" }] },
         { type => 'addDirectories', directories => ['/'], destination => 'session' }, { type => 'setMode', mode => 'acceptEdits', destination => 'session' }) }

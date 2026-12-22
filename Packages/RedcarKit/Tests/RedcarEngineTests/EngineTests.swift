@@ -461,6 +461,25 @@ import Testing
         }
     }
 
+    /// Claude has to ask again, but the person has already said yes to exactly that.
+    @Test func aYesAfterARestartIsNotAskedForTwice() async throws {
+        let before = try TestHost()
+        let same = try await before.start("permit again")
+        let different = try await before.start("permit other")
+        try await before.wait(same, .waiting)
+        try await before.wait(different, .waiting)
+        try await withHost(before.restarted()) { host in
+            try await host.reply(same, .allow)
+            try await host.wait(same, .finished)
+            #expect(host.decisions.map { $0["behavior"] } == ["allow"])
+            try await host.reply(different, .allow)
+            try await host.wait("the other question") {
+                if case .permission(let permission)? = host.agent(different).request?.kind { permission.detail == "rm -rf everything" } else { false }
+            }
+            #expect(host.agent(different).state == .waiting && host.decisions.count == 1)
+        }
+    }
+
     @Test func aClaudeThatDiesWhileAskingCanStillBeAnswered() async throws {
         try await withHost(TestHost()) { host in
             let id = try await host.start("ask Which color?")
