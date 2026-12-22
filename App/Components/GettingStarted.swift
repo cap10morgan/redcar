@@ -3,9 +3,10 @@ import SwiftUI
 
 extension HostModel {
     /// Until there is a project and something for Redcar to do, Overview shows how to begin.
+    /// Never in place of an agent: it may be waiting for an answer.
     var needsGettingStarted: Bool {
-        guard connection == .connected else { return false }
-        return state.projects.isEmpty || (state.agents.isEmpty && !state.hasOwnTrigger)
+        guard connection == .connected, state.agents.isEmpty else { return false }
+        return state.projects.isEmpty || !state.hasOwnTrigger
     }
 
     fileprivate var claude: ServiceStatus.Condition { state.services.first { $0.service == .claude }?.condition ?? .checking }
@@ -21,9 +22,6 @@ struct GettingStarted: View {
     @Environment(AppModel.self) private var model
     @Environment(ShellModel.self) private var shell
     @Environment(\.openURL) private var openURL
-    #if os(macOS)
-    @Environment(\.openSettings) private var openSettings
-    #endif
     let host: HostModel
 
     var body: some View {
@@ -113,7 +111,7 @@ struct GettingStarted: View {
         if OverviewWords.problem(status) != nil {
             #if os(macOS)
             if status.service == .jira, host.isLocal {
-                Button("Sign In…") { openSettings() }
+                SettingsButton("Sign In…", tab: .jira)
             } else {
                 Button("Check Again") { host.run(.refreshServices) }
             }

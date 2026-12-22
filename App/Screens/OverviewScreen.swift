@@ -17,6 +17,7 @@ struct OverviewScreen: View {
             } else {
                 NeedsYou(headline: OverviewWords.headline(loaded.map(\.state)), waiting: waiting)
                 WorkingNow(working: working)
+                NewResults(agents: (model.agents(in: .failed) + model.agents(in: .finished)).filter(\.agent.isUnread))
             }
             ServicesToSetUp(hosts: loaded.filter { !$0.needsGettingStarted })
             Watching(hosts: loaded)
@@ -83,6 +84,25 @@ private struct WorkingNow: View {
     }
 }
 
+/// What ended while nobody was looking, failures first. An agent leaves when it is opened.
+private struct NewResults: View {
+    let agents: [(host: HostModel, agent: Agent)]
+    @State private var showsAll = false
+    private static let limit = 6
+
+    var body: some View {
+        if !agents.isEmpty {
+            Section("New results") {
+                ForEach(showsAll ? agents[...] : agents.prefix(Self.limit), id: \.agent.id) { host, agent in AgentLink(host: host, agent: agent) }
+                if agents.count > Self.limit {
+                    Button(showsAll ? "Show Fewer" : "Show All \(agents.count)") { withAnimation { showsAll.toggle() } }
+                        .buttonStyle(.borderless)
+                }
+            }
+        }
+    }
+}
+
 /// An agent's row that opens its conversation.
 private struct AgentLink: View {
     @Environment(AppModel.self) private var model
@@ -133,9 +153,6 @@ private struct ServicesToSetUp: View {
 
 private struct ServiceRow: View {
     @Environment(AppModel.self) private var model
-    #if os(macOS)
-    @Environment(\.openSettings) private var openSettings
-    #endif
     let host: HostModel
     let status: ServiceStatus
     var onIgnore: (() -> Void)?
@@ -144,10 +161,10 @@ private struct ServiceRow: View {
         if let problem = OverviewWords.problem(status) {
             LabeledContent {
                 HStack {
-                    if let onIgnore { Button("Not Now", action: onIgnore) }
+                    if let onIgnore { Button("I Don’t Use This", action: onIgnore) }
                     #if os(macOS)
                     if status.service == .jira, host.isLocal {
-                        Button("Sign In…") { openSettings() }
+                        SettingsButton("Sign In…", tab: .jira)
                     } else {
                         checkAgain
                     }

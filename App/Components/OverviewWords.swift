@@ -9,9 +9,14 @@ enum OverviewWords {
         let waiting = agents.count { $0.state == .waiting }
         let watching = hosts.flatMap(\.triggers).count { $0.trigger.isOn }
 
+        let failed = agents.count { $0.isUnread && $0.state == .failed }
+        let finished = agents.count { $0.isUnread && $0.state == .finished }
+
         var parts: [String] = []
-        if working > 0 { parts.append("\(working) \(working == 1 ? "agent" : "agents") working") }
-        if waiting > 0 { parts.append(working > 0 ? "\(waiting) waiting for you" : "\(waiting) \(waiting == 1 ? "agent" : "agents") waiting for you") }
+        for (count, what) in [(working, "working"), (waiting, "waiting for you"), (failed, "failed"), (finished, "finished")] where count > 0 {
+            parts.append(parts.isEmpty ? "\(count) \(count == 1 ? "agent" : "agents") \(what)" : "\(count) \(what)")
+        }
+        if failed + finished > 0 { parts[parts.count - 1] += " since you last looked" }
         if parts.isEmpty { parts.append("No agents working") }
         parts.append(watching > 0 ? "watching \(watching) \(watching == 1 ? "trigger" : "triggers")" : "no triggers on")
         return parts.joined(separator: ", ")

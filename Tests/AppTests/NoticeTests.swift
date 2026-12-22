@@ -196,9 +196,22 @@ private actor FakeHost: HostClient {
 
 @Suite @MainActor struct WordsTests {
     @Test func headline() {
-        #expect(OverviewWords.headline([DemoHost.sampleState()]) == "2 agents working, 2 waiting for you, watching 4 triggers")
+        #expect(OverviewWords.headline([DemoHost.sampleState()]) == "2 agents working, 2 waiting for you, 1 finished since you last looked, watching 4 triggers")
         #expect(OverviewWords.headline([state([agent(.waiting)])]) == "1 agent waiting for you, no triggers on")
         #expect(OverviewWords.headline([state()]) == "No agents working, no triggers on")
+        let unseen = [agent(.failed, unread: true), agent(.finished, unread: true), agent(.finished, unread: true), agent(.failed)]
+        #expect(OverviewWords.headline([state(unseen)]) == "1 agent failed, 2 finished since you last looked, no triggers on")
+    }
+
+    @Test func firstStepsNeverHideAnAgent() async {
+        func startsWith(_ agents: [Agent]) async -> Bool? {
+            let host = HostModel(info: HostInfo(id: hostID, name: "Studio", appVersion: "1"), isLocal: true, client: FakeHost(state(agents)))
+            host.start()
+            defer { host.stop() }
+            return await eventually { host.connection == .connected } ? host.needsGettingStarted : nil
+        }
+        #expect(await startsWith([]) == true)
+        #expect(await startsWith([agent(.waiting)]) == false)
     }
 
     @Test func ages() {
