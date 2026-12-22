@@ -1,0 +1,169 @@
+import RedcarModel
+import SwiftUI
+
+/// One agent in a list: what it's doing, why it exists and where.
+struct AgentRow: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.backgroundProminence) private var prominence
+    let host: HostModel
+    let agent: Agent
+    /// Off where the agent's question is shown right below.
+    var showsActivity = true
+
+    var body: some View {
+        IconRow {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(agent.title)
+                        .fontWeight(agent.isUnread || agent.state == .waiting ? .semibold : .medium)
+                        .lineLimit(lineLimit)
+                        .layoutPriority(1)
+                    Spacer(minLength: 4)
+                    if agent.isUnread { UnreadDot() }
+                    AgeText(date: agent.updatedAt).font(.footnote).foregroundStyle(quiet)
+                }
+                if showsActivity {
+                    Text(AgentRowWords.activity(agent)).font(.callout).lineLimit(lineLimit)
+                }
+                Text(whyAndWhere)
+                    .font(.footnote)
+                    .foregroundStyle(quiet)
+                    .lineLimit(lineLimit)
+                if let pull = agent.pullRequest {
+                    Label(AgentRowWords.pullRequest(pull), systemImage: AgentRowWords.pullRequestSymbol(pull))
+                        .labelStyle(.titleAndIcon)
+                        .font(.footnote)
+                        .foregroundStyle(quiet)
+                }
+            }
+        } icon: {
+            StateIcon(state: agent.state)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(spoken)
+    }
+
+    private var lineLimit: Int? { typeSize.isAccessibilitySize ? nil : 2 }
+    /// Secondary text is too faint on a selected row's red.
+    private var quiet: AnyShapeStyle { prominence == .increased ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.secondary) }
+
+    private var whyAndWhere: String {
+        "\(AgentRowWords.why(agent)) · \(AgentRowWords.place(agent, hostLabel: model.hostLabel(host)))"
+    }
+
+    private var spoken: String {
+        [agent.title, agent.state.title, agent.isUnread ? "Unread" : nil, AgentRowWords.activity(agent), AgentRowWords.why(agent),
+         AgentRowWords.place(agent, hostLabel: model.hostLabel(host)), agent.pullRequest.map { "Pull request " + AgentRowWords.pullRequest($0) },
+         AgeText.spoken(from: agent.updatedAt, to: .now)]
+            .compactMap(\.self).joined(separator: ", ")
+    }
+}
+
+/// An icon beside text that may run to several lines, level with the first one.
+struct IconRow<Content: View, Icon: View>: View {
+    @ScaledMetric(relativeTo: .body) private var iconWidth = 22
+    @ViewBuilder let content: Content
+    @ViewBuilder let icon: Icon
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            icon.frame(width: iconWidth)
+            content
+        }
+    }
+}
+
+/// The icon half of a state. Always next to the state's name, in the row or its section header.
+struct StateIcon: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.backgroundProminence) private var prominence
+    let state: Agent.State
+
+    var body: some View {
+        Image(systemName: state.symbol)
+            // On a selected row the background is already red.
+            .foregroundStyle(prominence == .increased ? .white : state.color)
+            .symbolEffect(.rotate.byLayer, options: .repeat(.continuous).speed(0.3), isActive: state == .working && !reduceMotion)
+            .accessibilityLabel(state.title)
+    }
+}
+
+private struct UnreadDot: View {
+    @Environment(\.backgroundProminence) private var prominence
+
+    var body: some View {
+        Circle().fill(prominence == .increased ? .white : .carRed).frame(width: 7, height: 7)
+    }
+}
+
+/// Everything that can be done to an agent from outside its conversation. Used in row menus,
+/// the menu bar's Agent menu and swipe actions.
+struct AgentActions: View {
+    @Environment(ShellModel.self) private var shell
+    @Environment(\.openURL) private var openURL
+    let host: HostModel
+    let agent: Agent
+
+    var body: some View {
+        if agent.canStop {
+            Button("Stop", systemImage: "stop.circle") { host.run(.stop(agent.id)) }
+        }
+        if agent.canResume {
+            Button("Resume", systemImage: "play.circle") { host.run(.resume(agent.id)) }
+        }
+        if agent.isUnread {
+            Button("Mark as Read", systemImage: "envelope.open") { host.run(.markRead(agent.id)) }
+        }
+        if let pull = agent.pullRequest {
+            Button("Open Pull Request", systemImage: "arrow.triangle.pull") { openURL(pull.url) }
+        }
+        Divider()
+        Button("Remove…", systemImage: "trash", role: .destructive) { shell.removing = .init(host: host.id, agent: agent.id) }
+    }
+}
+
+extension Agent {
+    var canStop: Bool { state == .waiting || state == .working || state == .queued }
+    var canResume: Bool { state == .stopped || state == .failed }
+    var hasOwnWorktree: Bool { workingPath != projectPath }
+}
+
+/// Asks before an agent is removed, and what to do with its worktree.
+struct RemoveAgentDialog: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @Environment(ShellModel.self) private var shell
+
+    func body(content: Content) -> some View {
+        let removing = shell.removing.flatMap(model.resolve)
+        content.confirmationDialog(
+            removing.map { "Remove “\($0.agent.title)”?" } ?? "",
+            isPresented: Binding { removing != nil } set: { if !$0 { shell.removing = nil } },
+            titleVisibility: .visible,
+            presenting: removing
+        ) { host, agent in
+            if agent.hasOwnWorktree {
+                Button("Remove and Keep Worktree") { remove(agent, on: host, deletingWorktree: false) }
+                Button("Remove and Delete Worktree", role: .destructive) { remove(agent, on: host, deletingWorktree: true) }
+            } else {
+                Button("Remove", role: .destructive) { remove(agent, on: host, deletingWorktree: false) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { _, agent in
+            Text(message(agent))
+        }
+    }
+
+    private func message(_ agent: Agent) -> String {
+        let stops = agent.canStop ? "It will be stopped. " : ""
+        guard agent.hasOwnWorktree else { return stops + "Its conversation goes away. Files it changed stay as they are." }
+        return stops + "Its conversation goes away. Its worktree is \((agent.workingPath as NSString).lastPathComponent). A worktree with uncommitted or unpushed work is never deleted."
+    }
+
+    private func remove(_ agent: Agent, on host: HostModel, deletingWorktree: Bool) {
+        Task {
+            guard await host.attempt(.remove(agent.id, deletingWorktree: deletingWorktree)) != nil else { return }
+            if model.selectedAgent?.agent == agent.id { model.selectedAgent = nil }
+        }
+    }
+}
