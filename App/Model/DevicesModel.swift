@@ -36,6 +36,8 @@ final class DevicesModel {
         /// Both screens show `code`; the person checks that they match.
         case compare(name: String, code: String)
         case waitingForMac(name: String)
+        /// There was nothing to do.
+        case alreadyConnected(name: String)
         case failed(String)
     }
 
@@ -49,6 +51,8 @@ final class DevicesModel {
     var found: [FoundMac] = []
     var macs: [PairedMac] = []
     var pairing: Pairing?
+    /// What someone is typing to add a Mac. Emptied once it has led to one.
+    var address = ""
     // Only on a Mac:
     var allowed: [AllowedDevice] = []
     var incoming: Incoming?
@@ -58,6 +62,23 @@ final class DevicesModel {
     var isAcceptingDevices = false
     // Everywhere:
     var problem: String?
+    /// Set while nothing works until the person agrees to try again.
+    var tryAgain: (() -> Void)?
+
+    /// The screens showing all this. A Mac can have two: its window and Settings.
+    @ObservationIgnored private var screens: Set<UUID> = []
+
+    func appeared(_ screen: UUID) {
+        screens.insert(screen)
+        setLookingForMacs(true)
+    }
+
+    func disappeared(_ screen: UUID) {
+        screens.remove(screen)
+        guard screens.isEmpty else { return }
+        setLookingForMacs(false)
+        setAcceptingDevices(false)
+    }
 
     // Set by `LinkController`; the demo leaves them doing nothing.
     /// True while a screen shows `found`.

@@ -41,6 +41,11 @@ public final class TrustStore: Sendable {
             self.lastSeen = lastSeen
         }
 
+        /// Whether it is known under this name or address.
+        public func isAt(_ host: String) -> Bool {
+            places.contains { $0.host.caseInsensitiveCompare(host) == .orderedSame }
+        }
+
         /// Where to try, best first. Without the ones that make no sense, whoever they came from.
         var places: [MacAddress] {
             var seen = Set<MacAddress>()

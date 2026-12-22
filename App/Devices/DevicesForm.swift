@@ -6,22 +6,29 @@ import SwiftUI
 struct DevicesForm: View {
     @Environment(AppModel.self) private var model
     @Environment(DevicesModel.self) private var devices
-    @State private var address = ""
+    @State private var id = UUID()
+    @State private var isLookingLong = false
     @State private var forgetting: DevicesModel.PairedMac?
     @State private var removing: DevicesModel.AllowedDevice?
 
     var body: some View {
+        @Bindable var devices = devices
         Form {
             if let problem = devices.problem {
-                Section { ProblemLabel(problem) }
+                Section {
+                    ProblemLabel(problem)
+                    if let tryAgain = devices.tryAgain { Button("Try Again", action: tryAgain) }
+                }
             }
-            #if os(macOS)
-            if let incoming = devices.incoming { Section { IncomingPairing(incoming: incoming) } }
-            if let host = model.localHost { thisMac(host) }
-            #endif
-            if !devices.macs.isEmpty { pairedMacs }
-            nearby
-            byAddress
+            if devices.tryAgain == nil {
+                #if os(macOS)
+                if let incoming = devices.incoming { Section { IncomingPairing(incoming: incoming) } }
+                if let host = model.localHost { thisMac(host) }
+                #endif
+                if !devices.macs.isEmpty { pairedMacs }
+                nearby
+                byAddress($devices.address)
+            }
         }
         .formStyle(.grouped)
         .sheet(isPresented: Binding { devices.pairing != nil } set: { if !$0, devices.pairing != nil { devices.cancelPairing() } }) {
@@ -34,12 +41,9 @@ struct DevicesForm: View {
         }
         .onAppear {
             if LaunchOptions.current.demo == .full { devices.fillWithDemo() }
-            devices.setLookingForMacs(true)
+            devices.appeared(id)
         }
-        .onDisappear {
-            devices.setLookingForMacs(false)
-            devices.setAcceptingDevices(false)
-        }
+        .onDisappear { devices.disappeared(id) }
     }
 
     // MARK: This Mac
@@ -156,9 +160,19 @@ struct DevicesForm: View {
         Section {
             let macs = devices.found.filter { !$0.isPaired }
             if macs.isEmpty {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("Looking for Macs…").foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("Looking for Macs…")
+                    }
+                    if isLookingLong, devices.found.isEmpty {
+                        Text("None found yet. Check that Redcar is on in \(localNetworkSetting), or add the Mac by address.").font(.callout)
+                    }
+                }
+                .foregroundStyle(.secondary)
+                .task {
+                    isLookingLong = false
+                    isLookingLong = (try? await Task.sleep(for: .seconds(8))) != nil
                 }
             }
             ForEach(macs) { mac in
@@ -174,22 +188,22 @@ struct DevicesForm: View {
         } header: {
             Text("Nearby")
         } footer: {
-            footer("A Mac appears here when it is on the same network, Redcar is open on it, and “Let my other devices connect” is on. \(permission)")
+            footer("Macs on this network with Redcar open and “Let my other devices connect” turned on.")
         }
     }
 
-    private var permission: String {
+    private var localNetworkSetting: String {
         #if os(macOS)
-        "If yours doesn’t, check that Redcar is on in System Settings › Privacy & Security › Local Network, or add it by address."
+        "System Settings › Privacy & Security › Local Network"
         #else
-        "If yours doesn’t, check that Local Network is on in Settings › Apps › Redcar, or add it by address."
+        "Settings › Privacy & Security › Local Network"
         #endif
     }
 
-    private var byAddress: some View {
+    private func byAddress(_ address: Binding<String>) -> some View {
         Section {
             HStack {
-                TextField("Name or address", text: $address, prompt: Text(verbatim: "my-mac.example.ts.net"))
+                TextField("Name or address", text: address, prompt: Text(verbatim: "my-mac.example.ts.net"))
                     .labelsHidden()
                     .autocorrectionDisabled()
                     #if os(iOS)
@@ -197,7 +211,7 @@ struct DevicesForm: View {
                     .keyboardType(.URL)
                     #endif
                     .onSubmit(connect)
-                Button("Connect", action: connect).disabled(address.withoutPadding.isEmpty)
+                Button("Connect", action: connect).disabled(devices.address.withoutPadding.isEmpty)
             }
         } header: {
             Text("Add by address")
@@ -207,8 +221,8 @@ struct DevicesForm: View {
     }
 
     private func connect() {
-        guard !address.withoutPadding.isEmpty else { return }
-        devices.pairWithAddress(address.withoutPadding)
+        guard !devices.address.withoutPadding.isEmpty else { return }
+        devices.pairWithAddress(devices.address.withoutPadding)
     }
 
     private func footer(_ text: String) -> some View {

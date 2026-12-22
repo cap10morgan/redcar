@@ -26,6 +26,16 @@ struct PairingTests {
         return false
     }
 
+    @Test func aConnectedMacIsNotPairedWithAgain() async throws {
+        let asked = Log<String>()
+        let (host, endpoint) = try await host { code, _ in asked.add(code); return true }
+        defer { host.stop() }
+        let client = PairingClient(identity: phone, name: "Phone", connected: [mac.fingerprint.id])
+        let error = await failure { try await client.pair(with: endpoint) { code, _ in asked.add(code); return true } }
+        #expect(error == .alreadyConnected(mac.fingerprint.id))
+        #expect(asked.all.isEmpty && trust.devices.isEmpty)
+    }
+
     @Test func bothEndsShowTheSameCodeAndPinEachOther() async throws {
         let hostSaw = Log<[String]>(), phoneSaw = Log<[String]>()
         let (host, endpoint) = try await host { hostSaw.add([$0, $1]); return true }
