@@ -45,7 +45,7 @@ struct MenuBarContent: View {
                     VStack(alignment: .leading, spacing: 16) {
                         ForEach(waiting, id: \.agent.id) { host, agent in
                             VStack(alignment: .leading, spacing: 8) {
-                                open(host, agent)
+                                open(host, agent, showsActivity: false)
                                 RequestCard(host: host, agent: agent)
                             }
                         }
@@ -70,9 +70,9 @@ struct MenuBarContent: View {
         .frame(width: 380)
     }
 
-    private func open(_ host: HostModel, _ agent: Agent) -> some View {
+    private func open(_ host: HostModel, _ agent: Agent, showsActivity: Bool = true) -> some View {
         Button { model.open(agent.id, on: host.id); showWindow() } label: {
-            AgentRow(host: host, agent: agent).contentShape(.rect)
+            AgentRow(host: host, agent: agent, showsActivity: showsActivity).contentShape(.rect)
         }
         .buttonStyle(.plain)
     }
