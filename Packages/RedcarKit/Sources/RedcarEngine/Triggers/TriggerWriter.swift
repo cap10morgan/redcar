@@ -58,7 +58,7 @@ public struct TriggerWriter: TriggerWriting {
             """, schema: """
             {"type":"object","additionalProperties":false,"required":["name","about"],"properties":{"name":{"type":"string","minLength":1,"maxLength":60},"about":{"type":"string","minLength":1,"maxLength":240}}}
             """, quality: .careful)
-            let about = PromptTemplate.oneLine(written.about), name = PromptTemplate.oneLine(written.name, limit: 60)
+            let about = WrittenTrigger.phrase(written.about), name = PromptTemplate.oneLine(written.name, limit: 60)
             guard !about.isEmpty, !name.isEmpty else { throw HostError("Claude’s answer was empty.") }
             condition.about = about
             return draft(name)
@@ -109,7 +109,7 @@ public struct TriggerWriter: TriggerWriting {
 
     - jira: `query` is JQL. "Assigned to me and moved to In Progress" is `assignee = currentUser() AND status = "In Progress"`. Put names and values in double quotes. Never use CHANGED, WAS, ORDER BY, or relative dates such as `updated > -1d`. Use a project key only if the sentence gives one; then `project = KEY`.
     - github: `query` is a GitHub search, for issues and pull requests only. Always say `is:pr` or `is:issue`, and `is:open` unless it is about closed or merged ones. Useful: `review-requested:@me`, `author:@me`, `assignee:@me`, `mentions:@me`, `-author:@me`, `draft:false`, `status:failure`, `status:success`, `review:approved`, `review:changes_requested`, `is:merged`, `label:"needs triage"`, `repo:owner/name`, `org:name`. Values are exact: no wildcards. Use `repo:` only with an owner. If the sentence names a repository without its owner, leave it out and say so in a note.
-    - agentAsks, agentFinishes, agentFails: something happens to an agent Redcar runs. An agent that stops to ask its user something, also "what should I do next?" after finishing its work, is agentAsks. agentFinishes is ending without a question. `about` describes in one plain sentence what the agent said or needs, for example "The agent has finished reviewing a pull request and asks what to do next." Null means every such moment, so only use null if the sentence says any or every. `fromTrigger` limits it to agents that one existing trigger started. Set it if the sentence names that trigger, or if exactly one existing trigger starts the kind of agent it describes.
+    - agentAsks, agentFinishes, agentFails: something happens to an agent Redcar runs. An agent that stops to ask its user something, also "what should I do next?" after finishing its work, is agentAsks. agentFinishes is ending without a question. `about` is a phrase, not a sentence: no capital letter, no full stop. For agentAsks it completes "When an agent asks …", for example "what to do next after reviewing a pull request" or "whether to run the full tests before committing". For agentFinishes and agentFails it says what the agent’s last message is about, for example "a review that found nothing serious". Null means every such moment, so only use null if the sentence says any or every. `fromTrigger` limits it to agents that one existing trigger started. Set it if the sentence names that trigger, or if exactly one existing trigger starts the kind of agent it describes.
     - schedule: `time` is 24-hour "HH:MM" and `weekdays` lists the days. Every day is all seven, "weekday" or "every morning before work" is mon to fri. Once a day is the most it can do.
     - script: a last resort, for things the others can’t see. `script` is for /bin/sh and prints one JSON object per line for each thing that matches now: {"id": "...", "title": "...", "url": "...", "details": "..."}; `id` must stay the same for the same thing. `everyMinutes` is how often it runs. It must only read, never change anything, contain no secrets, and use only tools a Mac with Homebrew has, such as gh, git, curl and jq. Build the JSON with jq or gh --jq (use `tojson` or `@json`) so quotes in titles can’t break it. Exit with an error if a step fails. To do something several times a day, print one line whose id is the current time slot, for example: date '+{"id":"%Y-%m-%d %H","title":"Hourly"}'. Add a note that says in a few words what the script does.
 
@@ -137,8 +137,8 @@ public struct TriggerWriter: TriggerWriting {
     static let standingAnswerInstructions = """
     A coding agent asked its user a question. The user answered, and wants the same answer given automatically whenever an agent asks this kind of question again. Describe that kind of question, so that another reader can recognise it. Reply only through the structured output.
 
-    - `about`: one plain sentence starting with "The agent", for example "The agent has finished reviewing a pull request and asks what to do next." or "The agent asks whether to run the full test suite before committing." Say what situation it is in and what decision it wants.
-    - Leave out what is particular to this one time: ticket keys, numbers, names of files, branches and people, and how the work turned out, such as what a review found.
+    - `about`: a phrase that completes the sentence "When an agent asks …", for example "whether a discount should be a percentage or a fixed amount", "what to do next after reviewing a pull request" or "whether to run the full test suite before committing". Start with whether, what, which, how, if, for or to. No capital letter at the start, no full stop, nothing about "the agent" and at most 20 words. Say what decision it wants, and the situation only if the decision depends on it.
+    - It must fit the same question about another piece of work. Leave out what is particular to this one time: ticket keys, numbers, names of files, functions, modules, branches and people, and how the work turned out, such as what a review found.
     - Keep what makes this answer right. It must not cover a different decision for which this answer would be wrong or risky. If in doubt, describe it more narrowly.
     - If the agent asked several things, name them all.
     - Don’t mention the answer in `about`.
@@ -331,10 +331,10 @@ struct WrittenTrigger: Codable, Hashable, Sendable {
     }
 
     private func agentCondition(_ moment: Trigger.AgentCondition.Moment, _ old: Trigger?, _ context: Context) -> Trigger.AgentCondition {
-        var condition = Trigger.AgentCondition(moment: moment, about: about.map(Self.trimmed).flatMap { $0.isEmpty ? nil : $0 }, fromTrigger: context.trigger(fromTrigger)?.id)
+        var condition = Trigger.AgentCondition(moment: moment, about: about.map(Self.phrase).flatMap { $0.isEmpty ? nil : $0 }, fromTrigger: context.trigger(fromTrigger)?.id)
         guard case .agent(let before)? = old?.when else { return condition }
         // The question a standing answer came from still fits as long as what it is about does.
-        if before.moment == moment, before.about == condition.about { condition.example = before.example }
+        if before.moment == moment, before.about.map(Self.phrase) == condition.about { condition.example = before.example }
         // Claude can't name a trigger that has been deleted. Dropping it would widen this to every agent.
         if condition.fromTrigger == nil, let source = before.fromTrigger, !context.triggers.contains(where: { $0.id == source }) { condition.fromTrigger = source }
         return condition
@@ -345,6 +345,17 @@ struct WrittenTrigger: Codable, Hashable, Sendable {
         let minutes = min(max(everyMinutes ?? 5, 1), 24 * 60)
         if case .command(_, let before)? = old?.when, max(1, before / 60) == minutes { return before }
         return minutes * 60
+    }
+
+    /// Words that fit after "When an agent asks", even if Claude repeats those or ends with a full stop.
+    static func phrase(_ about: String) -> String {
+        var phrase = PromptTemplate.oneLine(about).replacing(/^(?:when )?(?:an|the) agent asks (?:(?:you|me|the user) )?/.ignoresCase(), with: "")
+        while phrase.last == "." { phrase.removeLast() }
+        let words = phrase.split(separator: " ", maxSplits: 1)
+        if let first = words.first, ["Whether", "What", "Which", "How", "If", "For", "To", "Where", "When", "Who"].contains(first) {
+            phrase = phrase.prefix(1).lowercased() + phrase.dropFirst()
+        }
+        return phrase
     }
 
     private static func trimmed(_ text: String?) -> String { (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }

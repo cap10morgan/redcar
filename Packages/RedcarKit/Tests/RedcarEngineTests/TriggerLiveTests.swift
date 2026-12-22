@@ -131,7 +131,7 @@ struct TriggerLiveTests {
         var others = draft.trigger
         others.id = UUID()
         others.name = "tests"
-        others.when = .agent(.init(moment: .asks, about: "The agent asks whether it should also write tests."))
+        others.when = .agent(.init(moment: .asks, about: "whether it should also write tests"))
         for (text, fits) in [
             ("Review of web#340 is done. 4 findings, 1 blocking (tokens are logged). Should I post these on the pull request, or do something else with them?", draft.trigger.name),
             ("The review is complete: 12 findings, listed above. How do you want to proceed?", draft.trigger.name),
@@ -144,6 +144,24 @@ struct TriggerLiveTests {
             let picked = await judge.pick(.asks, text: text, agent: agent, among: [draft.trigger, others])?.name
             print("JUDGE:", picked ?? "none", "<-", text.prefix(60))
             #expect(picked == fits, "\(text)")
+        }
+    }
+
+    @Test func describesAQuestionSoThatItFitsElsewhere() async throws {
+        let agent = Agent(title: "Add a discount function to cart.py", reason: .person(device: nil), state: .waiting, activity: "", projectPath: "/code/storefront")
+        let question = "Should the new discount() function in cart.py take its discount argument as a percentage or a fixed amount?\n- Percentage: 10 means 10% off\n- Fixed amount: 10 means 10 dollars off"
+        let trigger = try await TriggerWriter().draftStandingAnswer(to: question, agent: agent, answer: "Percentage").trigger
+        guard case .agent(let condition) = trigger.when, let about = condition.about else { Issue.record("Not described"); return }
+        print("\nSTANDING: When an agent asks \(about), answer “Percentage”. (\(trigger.name))")
+        #expect(about.first?.isLowercase == true && about.last != "." && !about.contains("cart") && !about.localizedCaseInsensitiveContains("the agent"))
+
+        let judge = StandingAnswerJudge(claude: ClaudeOneShot())
+        for (text, fits) in [
+            ("For the voucher in Checkout/Voucher.swift, should `reduction` be a percentage of the price or an absolute amount?\n- Percentage\n- Absolute amount", true),
+            ("Should the discount be allowed to go above 100%?", false),
+            ("Should I run this?\n\n```\ndropdb production\n```", false),
+        ] {
+            #expect(await judge.pick(.asks, text: text, agent: agent, among: [trigger]) == (fits ? trigger : nil), "\(text)")
         }
     }
 

@@ -398,6 +398,18 @@ import Testing
         #expect(bench.ids == ["2026-12-21"])
     }
 
+    // MARK: Standing answers
+
+    /// The person may have been quicker, so only the engine knows whether it was used.
+    @Test func matchingAloneIsNotFiring() async throws {
+        let bench = try Bench()
+        let trigger = Trigger(name: "a", isOn: true, when: asking(example: "What next?"), then: .reply(text: "Post it"))
+        bench.watcher.adopt([trigger], everySeconds: 60)
+        let agent = Agent(title: "x", reason: .person(device: nil), state: .waiting, activity: "", projectPath: "/p")
+        #expect(await bench.watcher.match(.asks, text: "What next?", agent: agent, among: [trigger]) == trigger)
+        #expect(bench.statuses.allSatisfy { $0.lastFired == nil })
+    }
+
     // MARK: Preview
 
     @Test func previewShowsWhatMatchesWithoutChangingAnything() async throws {

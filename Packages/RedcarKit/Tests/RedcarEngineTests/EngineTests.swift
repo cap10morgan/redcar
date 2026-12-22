@@ -157,12 +157,26 @@ import Testing
             let id = try await host.start("ask Which color?")
             try await host.wait(id, .finished)
             #expect(host.agent(id).outcome == "You chose Blue")
-            #expect(host.watcher.asked.first?.text == "Which color?")
+            // Whoever judges it must see what there is to choose from.
+            #expect(host.watcher.asked.first?.text == "Which color?\n- Red: warm\n- Blue: cool")
             let answer = try await host.transcript(id).compactMap { if case .user(let text, let by?, _) = $0.kind { "\(by): \(text)" } else { nil } }
             #expect(answer == ["Always blue: Blue"])
             let entry = try #require(host.engine.state.recent.first { $0.kind == .answeredAutomatically })
             #expect(entry.triggerID == trigger.id && entry.agentID == id)
             #expect(host.engine.state.triggers.first?.lastFired != nil)
+        }
+    }
+
+    @Test func aStandingAnswerIsMatchedWithAllThatWasSaid() async throws {
+        try await withHost(TestHost()) { host in
+            host.watcher.answers = false
+            try await host.add(Trigger(name: "Run it", isOn: true, when: asking(example: "Should I run this?"), then: .reply(text: "Yes")))
+            let message = "This removes everything.\n\nShould I run this?\n\n```\ndropdb production\n```"
+            let id = try await host.start("say \(message)")
+            try await host.wait(id, .waiting)
+            try await host.wait("the check") { !host.watcher.asked.isEmpty }
+            #expect(host.watcher.asked.first?.text == message)
+            #expect(host.agent(id).request?.kind == .message("Should I run this?\n\n```\ndropdb production\n```"))
         }
     }
 
@@ -260,7 +274,8 @@ import Testing
             try await host.wait(id, .waiting)
             for _ in 0..<2 {
                 guard case .draft(let draft) = try await host.client.perform(.draftStandingAnswer(id, answer: "Blue")) else { Issue.record("No draft"); return }
-                #expect(draft.trigger.when == asking("about Which color?", example: "Which color?"))
+                let question = "Which color?\n- Red: warm\n- Blue: cool"
+                #expect(draft.trigger.when == asking("about \(question)", example: question))
                 if host.agent(id).state == .waiting { try await host.reply(id, .text("Blue")); try await host.wait(id, .finished) }
             }
             let permission = try await host.start("permit ls")

@@ -142,6 +142,7 @@ public struct Agent: Codable, Hashable, Identifiable, Sendable {
     public struct Permission: Codable, Hashable, Sendable {
         public var tool: String
         /// The command, path or address, in full. Never shortened: people approve what they can read.
+        /// For a tool that writes a file: its path, and after an empty line the change as a unified diff.
         public var detail: String
         /// What "Always allow" would allow, as Claude Code words the rule. Nil if it offers none.
         public var alwaysRule: String?
@@ -151,6 +152,11 @@ public struct Agent: Codable, Hashable, Identifiable, Sendable {
             self.detail = detail
             self.alwaysRule = alwaysRule
         }
+
+        /// The file this is about, without the change to it. For other tools the first line of `detail`.
+        public var path: String { detail.split(separator: "\n", maxSplits: 1).first.map(String.init) ?? detail }
+        /// What would be written, for a tool that writes a file.
+        public var diff: String? { detail.range(of: "\n\n@@ ").map { String(detail[detail.index($0.lowerBound, offsetBy: 2)...]) } }
     }
 
     public struct PullRequest: Codable, Hashable, Sendable {

@@ -11,10 +11,10 @@ import Foundation
 ///    and the next words don't answer it; or
 /// 3. it asks for a choice without a question mark ("Let me know which one you want.").
 ///
-/// Code, quotations, headings and tables never count. When unsure it says no: the agent then shows as
+/// Code, quotations, headings and tables never ask anything. When unsure it says no: the agent then shows as
 /// finished and unread, so nothing is lost.
 enum ClosingQuestion {
-    /// The question as the user should see it, with the choices listed after it. Nil if there is none.
+    /// The question as the user should see it, with the choices or the code it is about after it. Nil if there is none.
     static func find(in markdown: String) -> String? {
         // Only the end matters, and a very long message must not hold up the app.
         var text = markdown[...]
@@ -37,8 +37,7 @@ enum ClosingQuestion {
         let question = paragraph.lines.joined(separator: "\n").trimmed
         // A question before a list may just be its heading ("What changed?"), so be stricter there.
         guard isAsking(question, strictly: !trailing.isEmpty) else { return nil }
-        let choices = trailing.filter { $0.kind == .list }.flatMap(\.lines)
-        return ([question] + (choices.isEmpty ? [] : [choices.joined(separator: "\n")])).joined(separator: "\n\n")
+        return ([question] + trailing.map { $0.lines.joined(separator: "\n") }).joined(separator: "\n\n")
     }
 
     // MARK: Sentences

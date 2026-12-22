@@ -223,10 +223,10 @@ extension Engine {
     private func draftStandingAnswer(_ id: Agent.ID, answer: String) async throws -> TriggerDraft {
         let session = try session(id)
         guard !answer.trimmed.isEmpty else { throw HostError("Write the answer first.") }
-        if let request = session.agent.request, request.askedText == nil {
+        if let request = session.agent.request, request.asked() == nil {
             throw HostError("Only questions can have a standing answer. For a permission, use “Always allow”.")
         }
-        guard let question = session.agent.request?.askedText ?? session.work.lastQuestion else {
+        guard let question = session.work.lastQuestion else {
             throw HostError("This agent hasn’t asked anything yet.")
         }
         var draft = try await writer.draftStandingAnswer(to: question, agent: session.agent, answer: answer)

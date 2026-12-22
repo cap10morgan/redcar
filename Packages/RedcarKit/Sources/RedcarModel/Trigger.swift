@@ -37,7 +37,8 @@ public struct Trigger: Codable, Hashable, Identifiable, Sendable {
         }
 
         public var moment: Moment
-        /// Plain-language description of what the agent said or asked. Nil matches everything.
+        /// Plain-language description of what the agent said or asked. For `asks` it completes "When an
+        /// agent asks …", such as "whether to run the tests again". Nil matches everything.
         public var about: String?
         /// The exact question this came from. An identical question matches without asking Claude.
         public var example: String?

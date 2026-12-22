@@ -115,13 +115,7 @@ public final class TriggerWatcher: TriggerWatching {
     }
 
     public func match(_ moment: Trigger.AgentCondition.Moment, text: String, agent: Agent, among triggers: [Trigger]) async -> Trigger? {
-        guard let trigger = await judge.pick(moment, text: text, agent: agent, among: triggers) else { return nil }
-        if watched[trigger.id] != nil {
-            watched[trigger.id]?.memory.lastFired = now()
-            try? save(trigger.id)
-            sendStatus(trigger.id)
-        }
-        return trigger
+        await judge.pick(moment, text: text, agent: agent, among: triggers)
     }
 
     // MARK: The list

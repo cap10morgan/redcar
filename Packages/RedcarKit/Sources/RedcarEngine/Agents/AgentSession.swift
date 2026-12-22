@@ -467,7 +467,7 @@ final class AgentSession {
             return send(text, images: images, from: actor)
         }
         guard let request = agent.request, request.id == requestID else { throw gone }
-        if case .trigger = actor, request.askedText == nil { throw HostError("Only a person can answer this.") }
+        if case .trigger = actor, request.asked() == nil { throw HostError("Only a person can answer this.") }
         let answer = try CheckedAnswer(reply, to: request)
         let isLivePrompt = process != nil && prompts.contains { $0.id == requestID }
         if case .plan = request.kind, case .yes = answer, !isLivePrompt {
@@ -574,7 +574,7 @@ final class AgentSession {
 
     private func ask(_ request: Agent.Request) {
         var request = request
-        if let text = request.askedText {
+        if let text = request.asked(in: agent.outcome) {
             work.lastQuestion = text
             request.isBeingChecked = owner?.agentAsked(self, requestID: request.id, text: text) ?? false
         }
@@ -1185,11 +1185,16 @@ private extension ClaudeMessage.DraftKey {
 }
 
 extension Agent.Request {
-    /// What was asked, for standing answers. Nil for requests that must always go to a person.
-    var askedText: String? {
+    /// What was asked with everything the decision depends on, for standing answers: "Should I run this?"
+    /// means nothing without what comes before and after it. Nil for requests that must always go to a person.
+    /// `message` is all that Claude said when it ended its turn with a question.
+    func asked(in message: String? = nil) -> String? {
         switch kind {
-        case .questions(let questions): questions.map(\.text).joined(separator: "\n")
-        case .message(let text): text
+        case .questions(let questions):
+            questions.map { question in
+                ([question.text] + question.options.map { "- \($0.label)" + ($0.detail.isEmpty ? "" : ": \($0.detail)") }).joined(separator: "\n")
+            }.joined(separator: "\n\n")
+        case .message(let text): (message ?? text).count > 6000 ? "…" + (message ?? text).suffix(6000) : message ?? text
         case .start, .permission, .plan: nil
         }
     }
