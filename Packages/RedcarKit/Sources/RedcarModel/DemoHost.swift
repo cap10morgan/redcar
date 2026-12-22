@@ -12,10 +12,15 @@ public actor DemoHost: HostClient {
         self.transcripts = transcripts
     }
 
-    /// A Mac on its first launch: nothing running, nothing signed in.
+    /// A Mac on its first launch: nothing running, nothing signed in, and so not even the morning summary on.
     public static func empty() -> DemoHost {
         DemoHost(state: HostState(
             host: HostInfo(id: UUID(), name: "Mac Studio", appVersion: "1.0"),
+            triggers: StarterTriggers.make().map { starter in
+                var trigger = starter
+                trigger.isOn = false
+                return TriggerStatus(trigger: trigger)
+            },
             services: [
                 ServiceStatus(service: .claude, condition: .needsSetup("Install Claude Code, then check again.")),
                 ServiceStatus(service: .github, condition: .needsSetup("Run “gh auth login” in Terminal.")),
