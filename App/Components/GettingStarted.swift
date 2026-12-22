@@ -9,7 +9,8 @@ extension HostModel {
         return state.projects.isEmpty || !state.hasOwnTrigger
     }
 
-    fileprivate var claude: ServiceStatus.Condition { state.services.first { $0.service == .claude }?.condition ?? .checking }
+    fileprivate var claudeStatus: ServiceStatus? { state.services.first { $0.service == .claude } }
+    fileprivate var claude: ServiceStatus.Condition { claudeStatus?.condition ?? .checking }
 }
 
 extension HostState {
@@ -30,8 +31,13 @@ struct GettingStarted: View {
 
         Section {
             Step(number: 1, title: "Claude Code", detail: claudeDetail, isDone: hasClaude) {
-                if case .needsSetup = host.claude {
-                    Button("How to Install") { URL(string: "https://code.claude.com/docs/en/setup").map { openURL($0) } }
+                switch host.claudeStatus?.remedy {
+                case .install: Button("How to Install") { URL(string: "https://code.claude.com/docs/en/setup").map { openURL($0) } }
+                case .choosePath:
+                    #if os(macOS)
+                    if host.isLocal { SettingsButton("Choose Its Location…", tab: .claude) }
+                    #endif
+                case nil: EmptyView()
                 }
                 if case .checking = host.claude {} else if !hasClaude {
                     Button("Check Again") { host.run(.refreshServices) }
@@ -40,14 +46,14 @@ struct GettingStarted: View {
             Step(number: 2, title: "Add a project", detail: projectDetail, isDone: hasProject) {
                 #if os(macOS)
                 if host.isLocal, !hasProject {
-                    Button("Choose Folder…") { shell.isAddingProject = true }.buttonStyle(.borderedProminent)
+                    Button("Choose Folder…") { shell.isAddingProject = true }.primaryButton()
                 }
                 #endif
             }
             Step(number: 3, title: "Describe your first trigger", detail: "In plain words, such as “When a pull request asks for my review, review it and ask me what to do.”", isDone: host.state.hasOwnTrigger) {
                 if hasProject {
                     Button("New Agent…") { model.isStartingAgent = true }
-                    Button("Describe a Trigger") { model.screen = .triggers }.buttonStyle(.borderedProminent)
+                    Button("Describe a Trigger") { model.screen = .triggers }.primaryButton()
                 }
             }
         } header: {

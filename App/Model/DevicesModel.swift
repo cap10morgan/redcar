@@ -80,7 +80,7 @@ final class DevicesModel {
         setAcceptingDevices(false)
     }
 
-    // Set by `LinkController`; the demo leaves them doing nothing.
+    // Set by `LinkController`, or by the demo, which makes up what they lead to.
     /// True while a screen shows `found`.
     var setLookingForMacs: (Bool) -> Void = { _ in }
     var setAcceptingDevices: (Bool) -> Void = { _ in }
