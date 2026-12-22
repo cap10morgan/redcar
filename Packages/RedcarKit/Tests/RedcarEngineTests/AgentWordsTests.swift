@@ -1,0 +1,108 @@
+#if os(macOS)
+import Foundation
+@testable import RedcarEngine
+import RedcarModel
+import Testing
+
+@Suite struct AgentWordsTests {
+    @Test(arguments: [
+        ("I found 9 things. What should I do with them?", "I found 9 things. What should I do with them?"),
+        ("Done.\n\nWant me to open a pull request?", "Want me to open a pull request?"),
+        ("Both work. Which do you prefer? I'd go with the first.", "Both work. Which do you prefer? I'd go with the first."),
+        ("Two ways:\n\nWhich one should I use?\n\n1. The cache\n2. The index", "Which one should I use?\n\n1. The cache\n2. The index"),
+        ("Should I run this?\n\n```\nrm -rf build\n```", "Should I run this?"),
+        ("**Shall I go ahead?**", "**Shall I go ahead?**"),
+        ("All set.\n\nPlease let me know which of the two you want.", "Please let me know which of the two you want."),
+        ("Is the staging database safe to reset?", "Is the staging database safe to reset?"),
+        ("Findings:\n- a\n- b\n\nHow would you like to proceed?\n\n---", "How would you like to proceed?"),
+    ])
+    func turnsThatEndInAQuestion(text: String, question: String) {
+        #expect(ClosingQuestion.find(in: text) == question)
+    }
+
+    @Test(arguments: [
+        "Fixed the total and added two tests.",
+        "Why did it fail? Because the cache was stale. I fixed it.",
+        "What changed?\n\n- The total\n- The tests",
+        "All done. Is there anything else you'd like me to do?",
+        "Done. Let me know if you want any changes.",
+        "Should I have used a lock? No, one thread does all the work.",
+        "Here is the regex:\n\n```\n^colou?r?\n```",
+        "The code asks `are you sure?`",
+        "> Can you fix this?",
+        "I sent: “Which one do you want?” (red or blue). They chose red.",
+        "It matches `a?` and https://example.com/?q=1",
+        "Did you know? The old code never ran.",
+        "I asked: do you want tea? That was the prompt's text, and the model said yes. It then went on. And on. And so on.",
+        "",
+        "```\nunfinished?",
+        "# What now?",
+    ])
+    func turnsThatDoNot(text: String) {
+        #expect(ClosingQuestion.find(in: text) == nil)
+    }
+
+    @Test func veryLongMessagesAreJudgedQuickly() {
+        let start = ContinuousClock.now
+        let long = String(repeating: "x", count: 2_000_000)
+        #expect(ClosingQuestion.find(in: long) == nil)
+        #expect(ClosingQuestion.find(in: long + "\n\nShall I go on?") == "Shall I go on?")
+        #expect(AgentWords.headline(long).count < 200)
+        #expect(ContinuousClock.now - start < .seconds(3))
+    }
+
+    @Test func activityReadsLikeSomethingGoingOn() {
+        func words(_ tool: String, _ input: JSONValue) -> String { AgentWords.activity(for: tool, input: input, folder: "/p") }
+        #expect(words("Bash", ["command": "swift test", "description": "Run the tests"]) == "Running the tests")
+        #expect(words("Bash", ["command": "x", "description": "Create directory named alpha"]) == "Creating directory named alpha")
+        #expect(words("Bash", ["command": "x", "description": "npm audit"]) == "npm audit")
+        #expect(words("Bash", ["command": "swift build\n  -c release"]) == "Running swift build -c release")
+        #expect(words("Read", ["file_path": "/p/Sources/CartTotal.swift"]) == "Reading CartTotal.swift")
+        #expect(words("Edit", ["file_path": "/p/a.swift"]) == "Editing a.swift")
+        #expect(words("Grep", ["pattern": "gift"]) == "Searching for “gift”")
+        #expect(words("WebFetch", ["url": "https://example.com/a?b"]) == "Reading example.com")
+        #expect(words("Agent", ["description": "Review the tests"]) == "Working with a subagent: Review the tests")
+        #expect(words("mcp__jira__get_issue", [:]) == "Using jira: get issue")
+        #expect(words("Read", nil) == "Reading a file")
+    }
+
+    @Test func permissionsShowEverythingThatDecides() {
+        let long = "echo " + String(repeating: "a", count: 5000)
+        let request = ClaudeMessage.ToolRequest(id: "1", tool: "Bash", input: ["command": .string(long), "dangerouslyDisableSandbox": true], suggestions: [])
+        let permission = AgentWords.permission(for: request)
+        #expect(permission.detail.hasPrefix(long))
+        #expect(permission.detail.contains("outside Claude Code’s sandbox"))
+        let other = AgentWords.permission(for: .init(id: "1", tool: "mcp__mail__send", input: ["to": "a", "body": "b"], suggestions: []))
+        #expect(other.tool == "mail: send")
+        #expect(other.detail.contains("\"to\" : \"a\"") && other.detail.contains("\"body\" : \"b\""))
+    }
+
+    @Test func names() {
+        #expect(AgentWords.title(fromPrompt: "# Fix the **cart**\nmore") == "Fix the cart")
+        #expect(AgentWords.title(fromPrompt: "  \n ") == "New agent")
+        #expect(AgentWords.title(fromPrompt: String(repeating: "word ", count: 40)).count <= 61)
+        let ticket = TriggerEvent(id: "SHOP-148", title: "Cart total", fields: ["key": "SHOP-148"], summary: "")
+        #expect(AgentWords.title(for: ticket) == "SHOP-148 Cart total")
+        #expect(AgentWords.slug(title: "x", event: ticket) == "shop-148")
+        #expect(AgentWords.slug(title: "x", event: TriggerEvent(id: "1", title: "t", fields: ["number": "212"], summary: "")) == "pr-212")
+        #expect(AgentWords.slug(title: "Fix the café’s cart, please & thanks a lot", event: nil) == "fix-the-cafe-s-cart-please")
+        #expect(AgentWords.slug(title: "日本", event: nil) == "agent")
+        #expect(AgentWords.headline("## Done\n\nMore.") == "Done")
+        #expect(AgentWords.headline("Fixed `a.swift` and [this](http://x). Then rested.") == "Fixed a.swift and this.")
+    }
+
+    @Test func limitsAreSaidInWords() throws {
+        let now = try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 3, day: 4, hour: 9)))
+        #expect(AgentWords.limited(until: now.addingTimeInterval(3600), now: now).hasPrefix("Limited until 10"))
+        #expect(AgentWords.limited(until: now.addingTimeInterval(26 * 3600), now: now).contains(" at "))
+        #expect(AgentWords.limited(until: nil, now: now) == "Reached Claude’s usage limit")
+    }
+
+    @Test func longOutputKeepsBothEnds() {
+        let text = "start" + String(repeating: "x", count: 200_000) + "end"
+        let cut = AgentWords.trimmedOutput(text)
+        #expect(cut.hasPrefix("start") && cut.hasSuffix("end") && cut.count < 61_000)
+        #expect(AgentWords.trimmedOutput("short") == "short")
+    }
+}
+#endif

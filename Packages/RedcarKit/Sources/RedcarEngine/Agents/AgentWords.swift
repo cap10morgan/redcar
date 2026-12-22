@@ -1,0 +1,279 @@
+#if os(macOS)
+import Foundation
+import RedcarModel
+
+/// Turns what Claude is doing into words a person can take in at a glance.
+enum AgentWords {
+    // MARK: What it is doing now
+
+    static func activity(for tool: String, input: JSONValue, folder: String) -> String {
+        func field(_ name: String) -> String? { input[name]?.string.map(oneLine).flatMap { $0.isEmpty ? nil : $0 } }
+        let file = (input["file_path"] ?? input["notebook_path"])?.string.map { ($0 as NSString).lastPathComponent }
+        switch tool {
+        case "Bash", "PowerShell":
+            if let description = field("description") { return doing(description) }
+            return field("command").map { "Running \(short($0, 60))" } ?? "Running a command"
+        case "BashOutput", "TaskOutput": return "Checking on a background command"
+        case "KillShell", "TaskStop": return "Stopping a background command"
+        case "Read": return "Reading \(file ?? "a file")"
+        case "Edit", "MultiEdit", "NotebookEdit": return "Editing \(file ?? "a file")"
+        case "Write": return "Writing \(file ?? "a file")"
+        case "Grep": return field("pattern").map { "Searching for “\(short($0, 40))”" } ?? "Searching the code"
+        case "Glob": return field("pattern").map { "Finding files like \(short($0, 40))" } ?? "Finding files"
+        case "LS": return "Looking through the folder"
+        case "WebFetch": return "Reading \(field("url").flatMap { URL(string: $0)?.host() } ?? "a web page")"
+        case "WebSearch": return field("query").map { "Searching the web for “\(short($0, 50))”" } ?? "Searching the web"
+        case "Task", "Agent": return field("description").map { "Working with a subagent: \(short($0, 60))" } ?? "Working with a subagent"
+        case "TodoWrite", "TaskCreate", "TaskUpdate", "TaskList": return "Planning the work"
+        case "EnterPlanMode": return "Starting a plan"
+        case "ExitPlanMode": return "Finishing the plan"
+        case "AskUserQuestion": return "Asking a question"
+        case "Skill": return (field("skill") ?? field("command")).map { "Using the \(short($0, 40)) skill" } ?? "Using a skill"
+        case "ToolSearch": return "Finding the right tool"
+        case "Monitor": return field("description").map { "Watching: \(short($0, 60))" } ?? "Waiting for something to happen"
+        default: return "Using \(toolName(tool))"
+        }
+    }
+
+    /// `mcp__jira__get_issue` is "jira: get issue".
+    static func toolName(_ tool: String) -> String {
+        let parts = tool.components(separatedBy: "__")
+        guard parts.count >= 3, parts[0] == "mcp" else { return tool }
+        let server = parts[1].replacingOccurrences(of: "_", with: " ")
+        return "\(server): \(parts[2...].joined(separator: " ").replacingOccurrences(of: "_", with: " "))"
+    }
+
+    /// Claude describes commands as orders ("Run the tests"); say them as things going on.
+    static func doing(_ description: String) -> String {
+        let text = short(description, 80)
+        let words = text.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true)
+        guard let first = words.first, let going = goingOn[first.lowercased()] else { return text }
+        return ([going] + words.dropFirst().map(String.init)).joined(separator: " ")
+    }
+
+    private static let goingOn: [String: String] = {
+        var table = [
+            "run": "Running", "rerun": "Running", "re-run": "Running", "get": "Getting", "set": "Setting", "stop": "Stopping",
+            "commit": "Committing", "submit": "Submitting", "put": "Putting", "begin": "Beginning", "split": "Splitting",
+            "scan": "Scanning", "grep": "Searching", "trim": "Trimming", "strip": "Stripping", "map": "Mapping", "drop": "Dropping",
+            "plan": "Planning", "debug": "Debugging", "log": "Logging", "tag": "Tagging", "skip": "Skipping", "see": "Seeing",
+            "try": "Trying", "verify": "Verifying", "apply": "Applying", "copy": "Copying", "identify": "Identifying",
+            "push": "Pushing", "lint": "Linting", "typecheck": "Checking types in", "diff": "Comparing", "undo": "Undoing",
+        ]
+        let plain = ["add", "ask", "boot", "build", "check", "clean", "clear", "collect", "confirm", "connect", "convert", "count",
+                     "detect", "dump", "echo", "edit", "extract", "fetch", "filter", "find", "format", "inspect", "install",
+                     "join", "kill", "launch", "link", "list", "load", "look", "open", "peek", "poll", "print", "publish",
+                     "read", "rebuild", "render", "reset", "restart", "restore", "return", "revert", "search", "send", "show",
+                     "sort", "start", "switch", "test", "touch", "view", "wait", "watch", "work"]
+        for verb in plain { table[verb] = verb.capitalized + "ing" }
+        let dropsE = ["analyze", "archive", "change", "close", "combine", "compare", "compile", "compute", "configure", "create",
+                      "delete", "determine", "download", "enable", "disable", "examine", "execute", "explore", "generate",
+                      "initialize", "locate", "make", "measure", "merge", "move", "parse", "prepare", "probe", "rebase", "remove",
+                      "rename", "replace", "reproduce", "resolve", "retrieve", "save", "simulate", "stage", "summarize", "trace",
+                      "update", "use", "validate", "write"]
+        for verb in dropsE { table[verb] = (verb.hasSuffix("e") ? String(verb.dropLast()) : verb).capitalized + "ing" }
+        return table
+    }()
+
+    // MARK: The one line and the full text of a tool call
+
+    /// What a transcript row shows next to the tool's name.
+    static func detail(for tool: String, input: JSONValue, folder: String) -> String {
+        func field(_ names: String...) -> String? { names.lazy.compactMap { input[$0]?.string }.first { !$0.isEmpty } }
+        let text: String? = switch tool {
+        case "Bash", "PowerShell": field("command")
+        case "Read", "Edit", "MultiEdit", "Write", "NotebookEdit": field("file_path", "notebook_path").map { relative($0, to: folder) }
+        case "Grep", "Glob": [field("pattern"), field("path").map { "in " + relative($0, to: folder) }].compactMap(\.self).joined(separator: " ")
+        case "WebFetch": field("url")
+        case "WebSearch", "ToolSearch": field("query")
+        case "Task", "Agent": field("description", "prompt")
+        case "Skill": field("skill", "command")
+        case "AskUserQuestion": questions(in: input).map(\.text).joined(separator: "\n")
+        default: field("description", "query", "path", "url", "title", "name", "command")
+        }
+        if let text, !text.isEmpty { return text }
+        return input.object?.isEmpty == false ? cut(String(decoding: input.data(), as: UTF8.self), to: 300) : ""
+    }
+
+    /// What a person is asked to allow. Everything that decides what will happen is in it, uncut.
+    static func permission(for request: ClaudeMessage.ToolRequest) -> Agent.Permission {
+        let input = request.input
+        var detail: String
+        switch request.tool {
+        case "Bash", "PowerShell":
+            detail = input["command"]?.string ?? input.text
+            if input["dangerouslyDisableSandbox"]?.bool == true { detail += "\n\nThis runs outside Claude Code’s sandbox." }
+        case "Read", "Edit", "MultiEdit", "Write", "NotebookEdit":
+            detail = (input["file_path"] ?? input["notebook_path"])?.string ?? input.text
+        case "WebFetch":
+            detail = input["url"]?.string ?? input.text
+        case "WebSearch":
+            detail = input["query"]?.string ?? input.text
+        default:
+            detail = input.text
+        }
+        return Agent.Permission(tool: toolName(request.tool), detail: detail, alwaysRule: alwaysRule(in: request).map(ruleText))
+    }
+
+    /// The one suggestion "Always allow" may send: a plain "allow this rule". Claude Code offers it
+    /// next to others that switch the whole session's mode or open more folders; those are never sent.
+    static func alwaysRule(in request: ClaudeMessage.ToolRequest) -> JSONValue? {
+        request.suggestions.first {
+            $0["type"]?.string == "addRules" && $0["behavior"]?.string == "allow" && !ruleText($0).isEmpty
+        }
+    }
+
+    private static func ruleText(_ suggestion: JSONValue) -> String {
+        (suggestion["rules"]?.array ?? []).compactMap { rule in
+            guard let tool = rule["toolName"]?.string else { return nil }
+            return rule["ruleContent"]?.string.map { "\(tool)(\($0))" } ?? tool
+        }.joined(separator: ", ")
+    }
+
+    static func questions(in input: JSONValue) -> [Agent.Question] {
+        (input["questions"]?.array ?? []).compactMap { question in
+            guard let text = question["question"]?.string, !text.isEmpty else { return nil }
+            var seen: Set<String> = []
+            return Agent.Question(
+                text: text,
+                header: question["header"]?.string ?? "",
+                options: (question["options"]?.array ?? []).compactMap { option in
+                    // Labels identify the options, here and in the answer.
+                    guard let label = option["label"]?.string, seen.insert(label).inserted else { return nil }
+                    return .init(label: label, detail: option["description"]?.string ?? "")
+                },
+                allowsSeveral: question["multiSelect"]?.bool ?? false
+            )
+        }
+    }
+
+    /// The request as an agent's one line in a list.
+    static func asking(_ request: Agent.Request) -> String {
+        guard case .permission(let permission) = request.kind else { return short(request.summary, 200) }
+        return switch permission.tool {
+        case "Bash", "PowerShell": "Wants to run \(short(permission.detail, 120))"
+        case "Edit", "MultiEdit", "NotebookEdit": "Wants to edit \((permission.detail as NSString).lastPathComponent)"
+        case "Write": "Wants to write \((permission.detail as NSString).lastPathComponent)"
+        case "Read": "Wants to read \((permission.detail as NSString).lastPathComponent)"
+        default: request.summary
+        }
+    }
+
+    // MARK: How it ended
+
+    /// Why a turn failed, from the most to the least specific thing Claude Code said.
+    static func failure(_ result: ClaudeMessage.Result) -> String {
+        if result.conversationIsMissing {
+            return "Claude Code no longer has this conversation, so it can’t be continued."
+        }
+        switch result.terminalReason {
+        case "budget_exhausted": return "It reached its spending limit."
+        case "max_turns": return "It reached its limit on turns."
+        default: break
+        }
+        let said = [result.text] + result.errors.map { $0.hasPrefix("[ede_diagnostic]") ? nil : $0 }
+        return said.compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }
+            ?? "Claude Code reported an error without saying what went wrong."
+    }
+
+    static func exit(_ exit: ClaudeProcess.Exit) -> String {
+        let last = exit.errorText.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+            .last { !$0.isEmpty && !$0.hasPrefix("[claude-code:") }
+        guard let last else { return "Claude Code quit unexpectedly." }
+        return "Claude Code quit unexpectedly: \(cut(last, to: 400))"
+    }
+
+    static func limited(until date: Date?, now: Date) -> String {
+        guard let date else { return "Reached Claude’s usage limit" }
+        let time = date.formatted(date: .omitted, time: .shortened)
+        if Calendar.current.isDate(date, inSameDayAs: now) { return "Limited until \(time)" }
+        let day = date.timeIntervalSince(now) < 6 * 24 * 3600
+            ? date.formatted(.dateTime.weekday(.wide)) : date.formatted(.dateTime.month(.wide).day())
+        return "Limited until \(day) at \(time)"
+    }
+
+    /// The first thing said, for a row that has space for one line.
+    static func headline(_ markdown: String) -> String {
+        let line = markdown.prefix(4000).split(separator: "\n").lazy
+            .map { plain(String($0)) }
+            .first { !$0.isEmpty && !$0.hasPrefix("```") && !$0.allSatisfy { "-=*_|: ".contains($0) } } ?? ""
+        var sentence = line
+        line.enumerateSubstrings(in: line.startIndex..., options: .bySentences) { found, _, _, stop in
+            sentence = found?.trimmingCharacters(in: .whitespaces) ?? line
+            stop = true
+        }
+        return short(sentence, 140)
+    }
+
+    /// One line of Markdown without its marks.
+    private static func plain(_ line: String) -> String {
+        var line = line.trimmingCharacters(in: .whitespaces)
+        line = line.replacing(/^(#{1,6}|>|[-*+]|\d+[.)])\s+/, with: "")
+        line = line.replacing(/\[([^\]]+)\]\([^)]*\)/) { $0.output.1 }
+        line = line.replacing(/(\*\*|__|`)/, with: "")
+        return line.trimmingCharacters(in: .whitespaces)
+    }
+
+    // MARK: Names
+
+    static func title(fromPrompt prompt: String) -> String {
+        let line = prompt.prefix(4000).split(separator: "\n").lazy.map { plain(String($0)) }.first { !$0.isEmpty } ?? "New agent"
+        return short(line, 60)
+    }
+
+    static func title(for event: TriggerEvent) -> String {
+        let title = oneLine(event.title)
+        guard let key = event.fields["key"], !key.isEmpty, !title.localizedCaseInsensitiveContains(key) else {
+            return title.isEmpty ? short(event.summary, 80) : short(title, 80)
+        }
+        return short("\(key) \(title)", 80)
+    }
+
+    /// A folder and branch name: the ticket or pull request if there is one, or else the first words of the title.
+    static func slug(title: String, event: TriggerEvent?) -> String {
+        if let key = event?.fields["key"], !slug(key).isEmpty { return slug(key) }
+        if let number = event?.fields["number"], !slug(number).isEmpty { return "pr-\(slug(number))" }
+        let words = slug(title).split(separator: "-").prefix(6)
+        var name = ""
+        for word in words where name.count + word.count < 40 { name += (name.isEmpty ? "" : "-") + word }
+        return name.isEmpty ? "agent" : name
+    }
+
+    private static func slug(_ text: String) -> String {
+        let folded = text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX")).lowercased()
+        return folded.split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }.joined(separator: "-")
+    }
+
+    // MARK: Shortening
+
+    static func oneLine(_ text: String) -> String {
+        text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    /// Cuts at a word.
+    static func short(_ text: String, _ limit: Int) -> String {
+        // What lies far beyond the limit can't matter, and may be megabytes.
+        let text = oneLine(String(text.prefix(limit * 10)))
+        guard text.count > limit else { return text }
+        let head = text.prefix(limit)
+        let end = head.lastIndex(of: " ").flatMap { head.distance(from: head.startIndex, to: $0) > limit / 2 ? $0 : nil } ?? head.endIndex
+        return head[..<end].trimmingCharacters(in: .whitespaces.union(.punctuationCharacters)) + "…"
+    }
+
+    static func cut(_ text: String, to limit: Int) -> String {
+        text.count > limit ? text.prefix(limit) + "…" : text
+    }
+
+    /// Keeps the start and the end of very long output, where the news usually is.
+    static func trimmedOutput(_ text: String, limit: Int = 60_000) -> String {
+        guard text.utf8.count > limit else { return text }
+        let left = text.count - limit
+        guard left > 0 else { return text }
+        return "\(text.prefix(limit / 2))\n\n… \(left.formatted()) characters left out …\n\n\(text.suffix(limit / 2))"
+    }
+
+    private static func relative(_ path: String, to folder: String) -> String {
+        path.hasPrefix(folder + "/") ? String(path.dropFirst(folder.count + 1)) : (path as NSString).abbreviatingWithTildeInPath
+    }
+}
+#endif

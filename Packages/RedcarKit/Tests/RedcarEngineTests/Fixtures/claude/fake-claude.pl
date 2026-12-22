@@ -1,0 +1,116 @@
+#!/usr/bin/perl
+# A stand-in for `claude -p` that speaks the same stream-json, for tests. What it does is decided
+# by the first word of each message. Everything it is given goes to $FAKE_LOG.
+use strict; use warnings; use JSON::PP; use Time::HiRes qw(sleep);
+$| = 1;
+my $json = JSON::PP->new->canonical->allow_nonref->utf8;
+open(my $log, '>>', $ENV{FAKE_LOG}) or die; { my $old = select($log); $| = 1; select($old); }
+print $log $json->encode({ args => [@ARGV], pid => $$, states => $ENV{CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS} }), "\n";
+
+my %arg; for my $i (0 .. $#ARGV) { $arg{$ARGV[$i]} = $ARGV[$i + 1] if $ARGV[$i] =~ /^--/ }
+my $session = $arg{'--resume'} // $arg{'--session-id'};
+my $mode = ($arg{'--permission-mode'} // 'default') eq 'manual' ? 'default' : $arg{'--permission-mode'};
+my ($n, $cost, $busy, $deaf, @queue, @replay, %pending) = (0, 0, 0, 0);
+$SIG{TERM} = sub { exit 143 unless $deaf };
+
+sub out { print $json->encode($_[0]), "\n" }
+sub sys { out({ type => 'system', subtype => shift, @_ }) }
+sub text { my $t = shift; $n++; my $id = "msg_$$" . "_$n";
+    out({ type => 'stream_event', event => { type => 'content_block_start', index => 0, content_block => { type => 'text', text => '' } }, api_message_id => $id, parent_tool_use_id => undef });
+    out({ type => 'stream_event', event => { type => 'content_block_delta', index => 0, delta => { type => 'text_delta', text => $_ } }, api_message_id => $id, parent_tool_use_id => undef }) for $t =~ /(.{1,8})/sg;
+    out({ type => 'assistant', parent_tool_use_id => undef, message => { id => $id, model => 'claude-fake', role => 'assistant', content => [{ type => 'text', text => $t }], usage => { input_tokens => 100, cache_read_input_tokens => 400, output_tokens => 0 } } });
+    return $t }
+sub tool { my ($name, $input) = @_; $n++; my $id = "toolu_$$" . "_$n";
+    out({ type => 'assistant', parent_tool_use_id => undef, message => { id => "msg_$id", model => 'claude-fake', role => 'assistant', content => [{ type => 'tool_use', id => $id, name => $name, input => $input }] } });
+    return $id }
+sub tool_done { my ($id, $text, $error) = @_;
+    out({ type => 'user', parent_tool_use_id => undef, message => { role => 'user', content => [{ type => 'tool_result', tool_use_id => $id, content => $text, is_error => $error ? JSON::PP::true : JSON::PP::false }] } }) }
+sub request { my ($tool, $input, @suggestions) = @_; my $id = tool($tool, $input); my $r = "req_$id";
+    sys('session_state_changed', state => 'requires_action');
+    $pending{$r} = { tool => $tool, id => $id };
+    out({ type => 'control_request', request_id => $r, request => { subtype => 'can_use_tool', tool_name => $tool, input => $input, tool_use_id => $id, permission_suggestions => [@suggestions] } }) }
+sub result { my ($t, %more) = @_; $cost += 0.01; $busy = 0;
+    out({ type => 'result', subtype => 'success', is_error => JSON::PP::false, terminal_reason => 'completed', result => $t, total_cost_usd => $cost, session_id => $session,
+        model_usage_since_last_result => { 'claude-fake' => { costUSD => 0.01 } }, modelUsage => { 'claude-fake' => { contextWindow => 1000 } }, %more });
+    delete $more{x}; next_message() }
+sub next_message {
+    if (my $m = shift @queue) { return begin($m) }
+    sys('session_state_changed', state => 'idle') }
+sub lifecycle { my ($m, $s) = @_; out({ type => 'command_lifecycle', command_uuid => $m->{uuid}, state => $s }) if $m->{uuid} }
+
+sub begin { my $m = shift; $busy = 1;
+    sys('session_state_changed', state => 'running');
+    lifecycle($m, 'started');
+    sys('hook_started', hook_name => 'SessionStart:startup');
+    sys('init', session_id => $session, permissionMode => $mode, model => 'claude-fake');
+    my $c = $m->{message}{content}; $c = join(' ', map { $_->{text} // '[image]' } @$c) if ref $c;
+    act($c) }
+
+# Prints a captured session, stopping wherever the real one waited for an answer.
+sub replay {
+    while (defined(my $line = shift @replay)) {
+        my $m = $json->decode($line);
+        next if $m->{type} eq 'control_response' || $m->{type} eq 'command_lifecycle';
+        print $line;
+        if ($m->{type} eq 'control_request') { $pending{$m->{request_id}} = { replay => 1 }; return } }
+    $busy = 0; next_message() }
+
+sub act { my $c = shift;
+    if ($c =~ /^say (.*)/s) { result(text($1)) }
+    elsif ($c =~ /^askmany/) { request('AskUserQuestion', { questions => [map { { question => $_, header => 'H', multiSelect => JSON::PP::false, options => [{ label => 'Yes', description => '' }, { label => 'No', description => '' }] } } 'First?', 'Second?'] }) }
+    elsif ($c =~ /^ask ?(.*)/s) { request('AskUserQuestion', { questions => [{ question => $1 || 'Which color?', header => 'Color', multiSelect => JSON::PP::false, options => [{ label => 'Red', description => 'warm' }, { label => 'Blue', description => 'cool' }] }] }) }
+    elsif ($c =~ /^permit (.*)/s) { my $p = $1; request('Bash', { command => $p, description => 'Create a folder' },
+        { type => 'addRules', behavior => 'allow', destination => 'localSettings', rules => [{ toolName => 'Bash', ruleContent => "$p *" }] },
+        { type => 'addDirectories', directories => ['/'], destination => 'session' }, { type => 'setMode', mode => 'acceptEdits', destination => 'session' }) }
+    elsif ($c =~ /^write/) { request('Write', { file_path => '/tmp/a.txt', content => 'hi' }, { type => 'setMode', mode => 'acceptEdits', destination => 'session' }) }
+    elsif ($c =~ /^plan (.*)/s) { request('ExitPlanMode', { plan => $1 }) }
+    elsif ($c =~ /^deaf/) { $deaf = 1; tool('Bash', { command => 'sleep 100', description => 'Wait a long time' }) }
+    elsif ($c =~ /^slow/) { text('Working on it'); tool('Bash', { command => 'make test', description => 'Run the tests' }) }
+    elsif ($c =~ /^crash/) { text('About to go'); print STDERR "something broke badly\n"; exit 1 }
+    elsif ($c =~ /^error (.*)/s) { result($1, is_error => JSON::PP::true, terminal_reason => 'api_error') }
+    elsif ($c =~ /^limit (\d+)/) { out({ type => 'rate_limit_event', rate_limit_info => { status => 'rejected', resetsAt => $1 + 0, rateLimitType => 'five_hour', isUsingOverage => JSON::PP::false } }); result('Limit reached', is_error => JSON::PP::true, terminal_reason => 'api_error') }
+    elsif ($c =~ /^subagent/) { sys('background_tasks_changed', tasks => [{ task_id => 'b1', task_type => 'local_agent', description => 'Look around' }]); result(text('Started one')); sleep 0.3;
+        sys('background_tasks_changed', tasks => []); begin({ message => { content => 'say All done' } }) }
+    elsif ($c =~ /^quiet/) { $busy = 0; sys('session_state_changed', state => 'idle') }
+    elsif ($c =~ /^replay (\w+)/) { open(my $in, '<', "$ENV{FAKE_CAPTURES}/$1.jsonl") or die; @replay = <$in>; replay() }
+    elsif ($c =~ /^noise/) { print "not json\n"; out({ type => 'brand_new', x => 1 }); out({ type => 'system', subtype => 'never_seen' }); print '{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"cut \ud83d here"},{"type":"odd"}]}}', "\n"; result('Done') }
+    elsif ($c =~ /^big (\d+)/) { result(text('x' x $1)) }
+    else { result(text("You said: $c")) } }
+
+if ($arg{'--resume'} && $arg{'--resume'} =~ /^0{8}/) {
+    <STDIN>; print STDERR "No conversation found\n";
+    out({ type => 'result', subtype => 'error_during_execution', is_error => JSON::PP::true, errors => ["No conversation found with session ID: $arg{'--resume'}"], startup_failure_reason => 'resume_target_not_found' }); exit 1 }
+
+while (my $line = <STDIN>) {
+    print $log $line;
+    my $m = eval { $json->decode($line) } or exit 1;
+    if ($m->{type} eq 'user') {
+        lifecycle($m, 'queued');
+        if ($busy) { push @queue, $m } else { begin($m) }
+    } elsif ($m->{type} eq 'control_request') {
+        next if $deaf;
+        my ($id, $r) = ($m->{request_id}, $m->{request}); my %body;
+        if ($r->{subtype} eq 'interrupt') {
+            my @gone = $r->{cancel_queued} ? splice(@queue) : ();
+            lifecycle($_, 'cancelled') for @gone;
+            out({ type => 'control_cancel_request', request_id => $_ }) for keys %pending; %pending = ();
+            out({ type => 'control_response', response => { subtype => 'success', request_id => $id, response => { still_queued => [] } } });
+            result(undef, subtype => 'error_during_execution', is_error => JSON::PP::true, terminal_reason => 'aborted_tools', errors => ['[ede_diagnostic] x']) if $busy;
+            next }
+        if ($r->{subtype} eq 'cancel_async_message') {
+            my ($gone) = grep { $_->{uuid} eq $r->{message_uuid} } @queue; @queue = grep { $_->{uuid} ne $r->{message_uuid} } @queue;
+            lifecycle($gone, 'cancelled') if $gone; %body = (cancelled => $gone ? JSON::PP::true : JSON::PP::false) }
+        if ($r->{subtype} eq 'set_model' && ($r->{model} // '') eq 'nope') {
+            out({ type => 'control_response', response => { subtype => 'error', request_id => $id, error => "Model 'nope' not found" } }); next }
+        $mode = $r->{mode} if $r->{subtype} eq 'set_permission_mode';
+        out({ type => 'control_response', response => { subtype => 'success', request_id => $id, response => \%body } });
+    } elsif ($m->{type} eq 'control_response') {
+        my $r = $m->{response}; my $p = delete $pending{$r->{request_id}} or next; my $d = $r->{response};
+        sys('session_state_changed', state => 'running');
+        if ($p->{replay}) { replay() }
+        elsif ($d->{behavior} eq 'deny') { tool_done($p->{id}, $d->{message}, 1); result(text("Denied: $d->{message}")) }
+        elsif ($p->{tool} eq 'AskUserQuestion') { my $a = $d->{updatedInput}{answers}; my $say = %$a ? join(', ', map { $a->{$_} } sort keys %$a) : $d->{updatedInput}{response};
+            tool_done($p->{id}, "Answered: $say"); $say =~ /^then (.*)/s ? act($1) : result(text("You chose $say")) }
+        else { tool_done($p->{id}, 'ok'); result(text('It worked')) }
+    }
+}
