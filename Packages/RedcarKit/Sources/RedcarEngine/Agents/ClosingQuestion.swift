@@ -9,7 +9,8 @@ import Foundation
 /// 1. Its last sentence is a question, and isn't a pleasantry ("Anything else?") or rhetorical; or
 /// 2. an earlier sentence in it asks the reader directly ("Which do you prefer? I'd pick A."),
 ///    and the next words don't answer it; or
-/// 3. it asks for a choice without a question mark ("Let me know which one you want.").
+/// 3. it asks for a choice without a question mark ("Let me know which one you want."); or
+/// 4. it offers what comes after it ("Do you want me to:").
 ///
 /// Code, quotations, headings and tables never ask anything. When unsure it says no: the agent then shows as
 /// finished and unread, so nothing is lost.
@@ -30,14 +31,20 @@ enum ClosingQuestion {
         while let last = blocks.last, last.kind == .list || last.kind == .code, trailing.count < 2 {
             trailing.insert(blocks.removeLast(), at: 0)
         }
+        if !trailing.isEmpty, let lead = blocks.last, lead.kind == .prose, isOffering(lead.lines.joined(separator: "\n")) {
+            return whole(lead, trailing)
+        }
         if let item = trailing.last, item.kind == .list, let line = item.lines.last, isAsking(line, strictly: true) {
             return plain(line)
         }
         guard let paragraph = blocks.last, paragraph.kind == .prose else { return nil }
-        let question = paragraph.lines.joined(separator: "\n").trimmed
         // A question before a list may just be its heading ("What changed?"), so be stricter there.
-        guard isAsking(question, strictly: !trailing.isEmpty) else { return nil }
-        return ([question] + trailing.map { $0.lines.joined(separator: "\n") }).joined(separator: "\n\n")
+        guard isAsking(paragraph.lines.joined(separator: "\n").trimmed, strictly: !trailing.isEmpty) else { return nil }
+        return whole(paragraph, trailing)
+    }
+
+    private static func whole(_ question: Block, _ trailing: [Block]) -> String {
+        ([question] + trailing).map { $0.lines.joined(separator: "\n").trimmingCharacters(in: .newlines) }.joined(separator: "\n\n").trimmed
     }
 
     // MARK: Sentences
@@ -64,8 +71,18 @@ enum ClosingQuestion {
         sentence.lowercased().contains(/\b(you|your|yours|should i|shall i|shall we|should we|may i|can i|could i|do i|want me|ok to|okay to|ready to|proceed|go ahead|which (one|option|approach|of))\b/)
     }
 
+    /// The first half of a question whose choices are in the list below it.
+    private static func isOffering(_ paragraph: String) -> Bool {
+        sentences(of: plain(paragraph)).last?.lowercased().contains(/^(so |now |next, )?(do you want|would you like|would you prefer|do you prefer|should i|should we|shall i|shall we|may i|want me)\b.*:$/) == true
+    }
+
     private static func isPleasantry(_ sentence: String) -> Bool {
-        sentence.lowercased().contains(/\b(anything|something) else\b|\bany (other |more |further )?questions\b|\bmake(s)? sense\b/)
+        let text = sentence.lowercased()
+        if text.contains(/\bany (other |more |further )?questions\b|\bmake(s)? sense\b/) { return true }
+        guard let other = text.firstRange(of: /\b(anything|something) else\b/) else { return false }
+        // As the last of several choices it is part of a real question.
+        guard let or = text[..<other.lowerBound].ranges(of: /\bor\b/).last else { return true }
+        return text[..<or.lowerBound].contains(/\banything\b|\bany (changes|edits|tweaks|thoughts|concerns|feedback)\b/)
     }
 
     private static func isRhetorical(_ sentence: String) -> Bool {
