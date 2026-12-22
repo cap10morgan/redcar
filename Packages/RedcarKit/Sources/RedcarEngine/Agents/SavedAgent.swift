@@ -1,0 +1,68 @@
+#if os(macOS)
+import Foundation
+import RedcarModel
+
+/// `agent.json`: the `Agent`, plus under `redcar` what this Mac needs to carry on with it.
+struct SavedAgent: Codable, Sendable {
+    var agent: Agent
+    var work: PendingWork
+
+    private enum Key: CodingKey { case redcar }
+
+    init(agent: Agent, work: PendingWork) {
+        self.agent = agent
+        self.work = work
+    }
+
+    init(from decoder: any Decoder) throws {
+        agent = try Agent(from: decoder)
+        work = try decoder.container(keyedBy: Key.self).decodeIfPresent(PendingWork.self, forKey: .redcar) ?? PendingWork()
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        try agent.encode(to: encoder)
+        var container = encoder.container(keyedBy: Key.self)
+        try container.encode(work, forKey: .redcar)
+    }
+
+    static func path(_ id: Agent.ID) -> String { "agents/\(id.uuidString)/agent.json" }
+}
+
+/// Things asked of an agent that Claude hasn't taken on yet. Kept on disk so that quitting,
+/// a crash of Claude Code, or a full queue never loses what someone wrote.
+struct PendingWork: Codable, Sendable {
+    /// The opening prompt, until Claude has begun to answer it.
+    var start: Start?
+    /// Messages written but not picked up.
+    var outbox: [Outgoing] = []
+    /// Replies sent by triggers since a person last spoke.
+    var automaticAnswers = 0
+    /// The agent triggers that led to this agent, to stop them setting each other off for ever.
+    var lineage: [Trigger.ID] = []
+    /// The last thing it asked that a standing answer could cover, kept after it is answered:
+    /// people decide to "always answer like this" with the answer already given.
+    var lastQuestion: String?
+    /// Its place in the queue, while queued.
+    var queuedAt: Date?
+
+    struct Start: Codable, Sendable {
+        var prompt: String
+        var images: [Data] = []
+        /// Still to be made.
+        var needsWorktree: Bool
+        /// Name for the worktree and branch.
+        var slug: String
+        var isInTranscript = false
+    }
+
+    struct Outgoing: Codable, Sendable {
+        var id = UUID().uuidString.lowercased()
+        var text: String
+        var images: [Data] = []
+        /// The trigger that wrote it, if no person did.
+        var answeredBy: String?
+        /// False while it waits behind work in progress and shows as a queued message.
+        var isInTranscript: Bool
+    }
+}
+#endif
