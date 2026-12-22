@@ -47,17 +47,17 @@ public final class LinkServer: Sendable {
     private let info: HostInfo
     private let limits: Limits
     private let version: Version
-    private let client: @Sendable (_ deviceName: String) -> any HostClient
+    private let client: @Sendable (TrustStore.Device) -> any HostClient
     private let onEvent: @Sendable (Event) -> Void
     private let run = UUID()
     private let queue = DispatchQueue(label: "redcar.link.server")
     private let state = Mutex(State())
 
-    /// `client` is asked for a new `HostClient` for every connection, by the device's name.
+    /// `client` is asked for a `HostClient` for every connection.
     public convenience init(
         identity: DeviceIdentity, trust: TrustStore, info: HostInfo,
         onEvent: @escaping @Sendable (Event) -> Void = { _ in },
-        client: @escaping @Sendable (_ deviceName: String) -> any HostClient
+        client: @escaping @Sendable (TrustStore.Device) -> any HostClient
     ) {
         self.init(identity: identity, trust: trust, info: info, limits: Limits(), version: Version(), onEvent: onEvent, client: client)
     }
@@ -65,7 +65,7 @@ public final class LinkServer: Sendable {
     init(
         identity: DeviceIdentity, trust: TrustStore, info: HostInfo, limits: Limits, version: Version = Version(),
         onEvent: @escaping @Sendable (Event) -> Void = { _ in },
-        client: @escaping @Sendable (_ deviceName: String) -> any HostClient
+        client: @escaping @Sendable (TrustStore.Device) -> any HostClient
     ) {
         self.identity = identity
         self.trust = trust
@@ -247,6 +247,6 @@ public final class LinkServer: Sendable {
         for channel in old { channel.close() }
         trust.saw(device.key)
         onEvent(.devicesChanged)
-        await ServerSession(channel: channel, client: client(device.name), ledger: ledger, hostName: info.name, limits: limits).run()
+        await ServerSession(channel: channel, client: client(device), ledger: ledger, hostName: info.name, limits: limits).run()
     }
 }

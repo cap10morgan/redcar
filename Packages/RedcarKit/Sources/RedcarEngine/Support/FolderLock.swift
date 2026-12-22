@@ -18,6 +18,11 @@ final class FolderLock: Sendable {
         }
     }
 
-    deinit { if file >= 0 { close(file) } }
+    deinit {
+        guard file >= 0 else { return }
+        // Closing alone isn't enough while a program that is just being started still has a copy.
+        flock(file, LOCK_UN)
+        close(file)
+    }
 }
 #endif

@@ -19,7 +19,7 @@ final class EngineClient: HostClient {
     var shownPlans: [Agent.ID: ShipPlan] = [:]
 
     func shownPlan(_ id: Agent.ID) throws -> ShipPlan {
-        guard let plan = shownPlans[id] else { throw HostError("Look at what would be sent first. Close this and open it again.") }
+        guard let plan = shownPlans[id] else { throw HostError("Look at what would be sent once more, then press again.") }
         return plan
     }
 

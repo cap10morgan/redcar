@@ -80,7 +80,7 @@ struct LinkServerTests {
         host.server.remove(phone.fingerprint.id)
         #expect(host.server.connectedDevices == [pad.fingerprint.id])
         await eventually("the phone knows") { if case .notAllowed = await phoneRemote.connection { true } else { false } }
-        await #expect(throws: HostError.self) { try await running.value }
+        await #expect(throws: UnconfirmedError.self) { try await running.value }
         await eventually("what it had started is stopped") { await counting.cancelled == 1 }
 
         // Nobody else noticed: the listener and the other device carry on.

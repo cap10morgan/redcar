@@ -141,6 +141,19 @@ private final class Watcher {
         }
     }
 
+    @Test func loadingAPartFollowsTheConversationToo() async throws {
+        try await withHost(TestHost()) { host in
+            let id = try await host.start("say Hello")
+            try await host.wait(id, .finished)
+            let viewer = Watcher(host.client)
+            try await host.wait("it to connect") { viewer.state != nil }
+            guard case .transcriptPart(let part) = try await host.client.perform(.loadTranscriptPart(id, since: nil, before: nil)) else { Issue.record("No part"); return }
+            #expect(try await part.entries.map(\.item) == host.transcript(id) && part.rest == 0)
+            try await host.say(id, "say More")
+            try await host.wait("the news") { viewer.transcripts[id]?.contains { $0.kind == .assistant(text: "More") } == true }
+        }
+    }
+
     @Test func aHugeReplyArrivesWhole() async throws {
         try await withHost(TestHost()) { host in
             let viewer = Watcher(host.client)

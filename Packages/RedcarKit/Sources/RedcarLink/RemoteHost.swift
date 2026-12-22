@@ -63,6 +63,8 @@ public actor RemoteHost: HostClient {
         /// The host that may have carried it out already.
         var sentTo: UUID?
         var sends = 0
+        /// Someone wants to know what became of it, however long that takes.
+        var isPatient = false
         let answer = Promise<HostResult>()
     }
 
@@ -241,16 +243,27 @@ public actor RemoteHost: HostClient {
         commandCount += 1
         let command = Pending(order: commandCount, frame: frame, isRepeatable: command.isRepeatable)
         pending[id] = command
+        defer { pending[id] = nil }
         if session == nil { giveUpLater(on: id) } else { transmit(id) }
-        do {
-            let result = try await command.answer.value()
-            pending[id] = nil
-            return result
-        } catch {
-            pending[id] = nil
+        do { return try await command.answer.value() } catch {
             if error is CancellationError, let cancel = try? Wire.encode(DeviceMessage.cancel(id)) { session?.outgoing.yield(cancel) }
             throw error
         }
+    }
+
+    /// Sends a command that was given up on once more, under its old id: if the host has carried it out already,
+    /// it just answers again.
+    private func ask(about id: UUID, _ old: Pending) async throws -> HostResult {
+        guard !isStopped else { throw unconfirmed(id, old, "\(name) was removed from this device.") }
+        let command = Pending(order: old.order, frame: old.frame, isRepeatable: false, sentTo: old.sentTo, isPatient: true)
+        pending[id] = command
+        defer { pending[id] = nil }
+        if let session { session.run == command.sentTo ? transmit(id) : giveUp(on: id) }
+        return try await command.answer.value()
+    }
+
+    private func unconfirmed(_ id: UUID, _ command: Pending, _ reason: String) -> UnconfirmedError {
+        UnconfirmedError("\(reason) Check whether this went through before you try again.") { [self] in try await ask(about: id, command) }
     }
 
     private func transmit(_ id: UUID) {
@@ -265,20 +278,21 @@ public actor RemoteHost: HostClient {
     private func giveUpLater(on id: UUID) {
         Task { [timing, outage] in
             try? await Task.sleep(for: timing.grace)
-            if session == nil, outage == self.outage { giveUp(on: id) }
+            if session == nil, outage == self.outage, pending[id]?.isPatient == false { giveUp(on: id) }
         }
     }
 
     private func giveUp(on id: UUID) {
         guard let command = pending.removeValue(forKey: id) else { return }
-        let words = command.sentTo == nil || command.isRepeatable
-            ? "Not connected to \(name). Try again when it is back."
-            : "The connection to \(name) was lost before it answered. Check whether this went through before you try again."
-        command.answer.finish(.failure(HostError(words)))
+        command.answer.finish(.failure(command.sentTo == nil || command.isRepeatable
+            ? HostError("Not connected to \(name). Try again when it is back.")
+            : unconfirmed(id, command, "The connection to \(name) was lost before it answered.")))
     }
 
     private func failAll(_ words: String) {
-        for command in pending.values { command.answer.finish(.failure(HostError(words))) }
+        for (id, command) in pending {
+            command.answer.finish(.failure(command.sentTo == nil || command.isRepeatable ? HostError(words) : unconfirmed(id, command, words)))
+        }
         pending = [:]
     }
 

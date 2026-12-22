@@ -106,6 +106,23 @@ public enum HostResult: Codable, Hashable, Sendable {
     case preview(TriggerPreview)
 }
 
+/// The connection went after a command was sent and before its answer came. It may have been carried out, so
+/// never say that it wasn't.
+public struct UnconfirmedError: LocalizedError, Sendable {
+    public var message: String
+    /// Asks the host what became of the command, as soon as it is back, and returns or throws that. However long
+    /// it takes; the command is carried out once. Throws this kind of error again if nobody will ever know,
+    /// for example because the host has restarted.
+    public let outcome: @Sendable () async throws -> HostResult
+
+    public init(_ message: String, outcome: @escaping @Sendable () async throws -> HostResult) {
+        self.message = message
+        self.outcome = outcome
+    }
+
+    public var errorDescription: String? { message }
+}
+
 /// An error whose message is ready to show to a person.
 public struct HostError: Error, Codable, Hashable, Sendable, LocalizedError {
     public var message: String
