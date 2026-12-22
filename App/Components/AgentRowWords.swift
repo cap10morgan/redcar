@@ -3,14 +3,6 @@ import SwiftUI
 
 /// How the lists put an agent's facts into words.
 enum AgentRowWords {
-    static func why(_ agent: Agent) -> String {
-        switch agent.reason {
-        case .person(nil): "You started it"
-        case .person(let device?): "You started it from \(device)"
-        case .trigger(_, _, let event, _): event
-        }
-    }
-
     /// Where it works, such as "corner-shop on Mac Studio".
     static func place(_ agent: Agent, hostLabel: String?) -> String {
         hostLabel.map { "\(agent.projectName) on \($0)" } ?? agent.projectName
@@ -20,28 +12,34 @@ enum AgentRowWords {
         if let until = agent.limitedUntil, until > now {
             return "Limited until \(until.formatted(date: .omitted, time: .shortened))"
         }
-        // The host names the file or the command, where a request's own summary only says "a file".
-        if case .permission = agent.request?.kind { return agent.activity }
-        return if let request = agent.request { request.summary } else { agent.activity }
+        return switch agent.request?.kind {
+        // The host names the file or the command, and what an agent needs before it can start.
+        case .permission, .start, nil: agent.activity
+        case .questions, .plan, .message: agent.request?.oneLine ?? agent.activity
+        }
     }
 
     static func pullRequest(_ pull: Agent.PullRequest) -> String {
-        var words = ["#\(pull.number) \(state(pull.state))"]
-        if pull.state == .open || pull.state == .draft {
-            switch pull.checks {
-            case .none: break
-            case .running: words.append("checks running")
-            case .passed: words.append("checks passed")
-            case .failed: words.append("checks failed")
-            }
-            switch pull.review {
-            case .none: break
-            case .waiting: words.append("waiting for review")
-            case .approved: words.append("approved")
-            case .changesRequested: words.append("changes requested")
-            }
+        ["#\(pull.number) \(pull.state.rawValue)", checks(pull), review(pull)].compactMap(\.self).joined(separator: ", ")
+    }
+
+    /// Nil when there is nothing to say, or once it is merged or closed and nobody minds any more.
+    static func checks(_ pull: Agent.PullRequest) -> String? {
+        switch pull.checks {
+        case _ where pull.isOver, .none: nil
+        case .running: "checks running"
+        case .passed: "checks passed"
+        case .failed: "checks failed"
         }
-        return words.joined(separator: ", ")
+    }
+
+    static func review(_ pull: Agent.PullRequest) -> String? {
+        switch pull.review {
+        case _ where pull.isOver, .none: nil
+        case .waiting: "waiting for review"
+        case .approved: "approved"
+        case .changesRequested: "changes requested"
+        }
     }
 
     static func pullRequestSymbol(_ pull: Agent.PullRequest) -> String {
@@ -51,15 +49,6 @@ enum AgentRowWords {
             if pull.review == .approved { return "checkmark.circle" }
         }
         return "arrow.triangle.pull"
-    }
-
-    private static func state(_ state: Agent.PullRequest.State) -> String {
-        switch state {
-        case .draft: "draft"
-        case .open: "open"
-        case .merged: "merged"
-        case .closed: "closed"
-        }
     }
 }
 
@@ -72,7 +61,7 @@ struct AgeText: View {
             Text(Self.short(from: date, to: context.date))
                 .monospacedDigit()
                 .fixedSize()
-                .accessibilityLabel(Self.spoken(from: date, to: context.date))
+                .accessibilityLabel(TimeWords.ago(date, now: context.date))
         }
     }
 
@@ -85,13 +74,8 @@ struct AgeText: View {
         default: "\(minutes / (24 * 60))d"
         }
     }
-
-    static func spoken(from date: Date, to now: Date) -> String {
-        if now.timeIntervalSince(date) < 60 { return "just now" }
-        return date.formatted(.relative(presentation: .numeric).locale(.current)).lowercasedFirst
-    }
 }
 
 extension String {
-    fileprivate var lowercasedFirst: String { prefix(1).lowercased() + dropFirst() }
+    var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
 }

@@ -150,12 +150,17 @@ extension String {
 /// archived repositories goes unsaid: nobody expects work there.
 private enum QueryWords {
     static func github(_ query: String) -> String {
+        let terms = split(query, on: { $0.isWhitespace })
+        // These join what is around them, which a list of facts can't say.
+        if terms.contains(where: { ["OR", "AND", "NOT"].contains($0) }) {
+            return "When an issue or pull request matches “\(query.oneLine)”"
+        }
         var noun = "issue or pull request"
         var adjectives: [String] = []
         var owner = ""
         var isNoDraft = false
         var facts: [String] = []
-        for term in split(query, on: { $0.isWhitespace }) {
+        for term in terms {
             let isNot = term.hasPrefix("-") && term.count > 1
             let bare = isNot ? String(term.dropFirst()) : term
             let parts = bare.split(separator: ":", maxSplits: 1).map(String.init)

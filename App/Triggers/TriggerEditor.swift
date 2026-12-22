@@ -71,7 +71,7 @@ struct TriggerEditor: View {
             if when.kind != .agent, then.kind == .reply { then.kind = .notify }
         }
         .interactiveDismissDisabled(losesWork)
-        .confirmationDialog(isNew ? "Discard this trigger?" : "Discard your changes?", isPresented: $isDiscarding) {
+        .confirmationDialog(isNew ? "Discard this trigger?" : "Discard your changes?", isPresented: $isDiscarding, titleVisibility: .visible) {
             Button("Discard", role: .destructive) { dismiss() }
         }
         .onDisappear { changing?.cancel() }
@@ -178,6 +178,7 @@ struct TriggerEditor: View {
         #endif
         ToolbarItem(placement: .confirmationAction) {
             Button(isOnAlready ? "Save" : "Turn On") { save(turnedOn: true) }
+                .tint(.carRedFill)
                 .disabled(obstacle != nil || isSaving || changing != nil)
                 .help(obstacle ?? "")
                 .accessibilityHint(obstacle ?? "")

@@ -16,6 +16,13 @@ import Testing
         #expect(github("is:pr archived:true") == "When a pull request matches “archived:true”")
     }
 
+    /// GitHub takes these for what they mean, so a list of facts would say something else.
+    @Test func searchesWithOperatorsAreQuoted() {
+        #expect(github("is:pr author:@me OR author:sam") == "When an issue or pull request matches “is:pr author:@me OR author:sam”")
+        #expect(github("is:pr \"this OR that\"") == "When a pull request mentions “this OR that”")
+        #expect(github("is:pr (author:@me OR author:sam)") == "When a pull request matches “(author:@me OR author:sam)”")
+    }
+
     @Test func standingAnswers() {
         #expect(asks("whether a discount should be a percentage or a fixed amount") == "When an agent asks whether a discount should be a percentage or a fixed amount, answer “Percentage”.")
         #expect(asks("What to do after a review.") == "When an agent asks what to do after a review, answer “Percentage”.")

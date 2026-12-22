@@ -2,13 +2,14 @@ import Foundation
 import RedcarModel
 
 extension MorningSummary {
-    /// What to call the period the summary looks back on: "Yesterday", or the real day when
-    /// that isn't what it was, as on a Monday.
+    /// What to call the period the summary looks back on. It ends when the summary was written, so it can take in
+    /// a weekend, and some of the same day.
     func pastTitle(now: Date = .now, calendar: Calendar = .current) -> String {
         let days = Self.days(from: since, to: date, calendar)
-        if days <= 1, calendar.isDate(date, inSameDayAs: now) { return days < 1 ? "Earlier today" : "Yesterday" }
-        if days < 1 { return "Earlier that day" }
-        return days < 7 ? since.formatted(.dateTime.weekday(.wide)) : "Since \(since.formatted(.dateTime.month(.wide).day()))"
+        let isToday = calendar.isDate(date, inSameDayAs: now)
+        if days < 1 { return isToday ? "Earlier today" : "Earlier that day" }
+        if days == 1, isToday { return "Since yesterday" }
+        return "Since " + (days < 7 ? since.formatted(.dateTime.weekday(.wide)) : since.formatted(.dateTime.month(.wide).day()))
     }
 
     func todayTitle(now: Date = .now, calendar: Calendar = .current) -> String {

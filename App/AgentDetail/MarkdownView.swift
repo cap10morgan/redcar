@@ -161,45 +161,6 @@ private struct CodeBlock: View {
     }
 }
 
-/// Copies text and says so for a moment.
-struct CopyButton: View {
-    let text: String
-    @State private var hasCopied = false
-
-    var body: some View {
-        Button {
-            Clipboard.copy(text)
-            hasCopied = true
-        } label: {
-            Label(hasCopied ? "Copied" : "Copy", systemImage: hasCopied ? "checkmark" : "square.on.square")
-                .labelStyle(.iconOnly)
-                .font(.caption)
-                .contentTransition(.symbolEffect(.replace))
-                .frame(minWidth: 24, minHeight: 24)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(.secondary)
-        .help("Copy")
-        .task(id: hasCopied) {
-            guard hasCopied else { return }
-            try? await Task.sleep(for: .seconds(1.5))
-            hasCopied = false
-        }
-    }
-}
-
-enum Clipboard {
-    @MainActor static func copy(_ text: String) {
-        #if os(macOS)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        #else
-        UIPasteboard.general.string = text
-        #endif
-    }
-}
-
 /// Columns share the width that is there; a table that still can't fit scrolls sideways.
 private struct MarkdownTable: View {
     let table: MarkdownBlock.Table

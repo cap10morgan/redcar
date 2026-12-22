@@ -60,6 +60,7 @@ struct NewAgentSheet: View {
             ToolbarItem(placement: .confirmationAction) {
                 Button("Start") { start() }
                     .keyboardShortcut(.return, modifiers: .command)
+                    .tint(.carRedFill)
                     .disabled(!canStart)
                     .help("Start (⌘↩)")
             }
@@ -155,7 +156,7 @@ struct NewAgentSheet: View {
         ScrollView(.horizontal) {
             HStack(spacing: 10) {
                 ForEach(Array(shell.newAgentImages.enumerated()), id: \.element.id) { index, image in
-                    Image(decorative: image.preview, scale: 1)
+                    Image(data: image.data)?
                         .resizable()
                         .scaledToFill()
                         .frame(width: 72, height: 72)
@@ -285,7 +286,7 @@ struct NewAgentSheet: View {
     // MARK: Images
 
     private func paste() -> Bool {
-        let found = PickedImage.fromClipboard()
+        let found = ComposerImage.onClipboard()
         guard !found.isEmpty else { return false }
         Task { await add(found) }
         return true
@@ -304,7 +305,7 @@ struct NewAgentSheet: View {
     private func add(_ items: [Data]) async {
         problem = nil
         for data in items {
-            if let image = await PickedImage.make(from: data) { shell.newAgentImages.append(image) } else { problem = "That isn’t an image Redcar can read." }
+            if let image = await ComposerImage.prepare(data) { shell.newAgentImages.append(.init(data: image)) } else { problem = ComposerImage.unreadable }
         }
     }
 }

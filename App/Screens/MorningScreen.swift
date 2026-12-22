@@ -30,12 +30,12 @@ private struct MorningPages: View {
             ToolbarSpacer(.fixed, placement: .primaryAction)
             ToolbarItemGroup(placement: .primaryAction) {
                 if let shown, shown.state == .ready, !shown.isEmpty {
-                    Button(justCopied ? "Copied" : "Copy for Standup", systemImage: justCopied ? "checkmark" : "doc.on.doc") {
-                        Pasteboard.copy(shown.standupText())
+                    Button(justCopied ? "Copied" : "Copy for Standup", systemImage: justCopied ? "checkmark" : "square.on.square") {
+                        Clipboard.copy(shown.standupText())
                         copies += 1
                     }
                     .contentTransition(.symbolEffect(.replace))
-                    .help("Copy yesterday, today and blockers as text")
+                    .help("Copy what is done, today and blockers as text")
                 }
                 if shown != nil {
                     Button("Write Now", systemImage: "arrow.clockwise", action: write)
@@ -137,8 +137,7 @@ private struct MorningPages: View {
                     if let trouble = host.trouble(with: .claude) { Text("First, Claude Code needs setting up. \(trouble)") }
                 } actions: {
                     Button(isWriting ? "Writing…" : "Write One Now", action: write)
-                        .buttonStyle(.borderedProminent)
-                        .tint(.carRed)
+                        .primaryButton()
                         .disabled(isWriting || host.trouble(with: .claude) != nil)
                 }
                 SummarySchedule(host: host)

@@ -65,7 +65,7 @@ private struct ProjectRow: View {
             }
         }
         .onChange(of: project.setupScript, initial: true) { script = project.setupScript }
-        .confirmationDialog("Remove \(project.name) from Redcar?", isPresented: $isRemoving) {
+        .confirmationDialog("Remove \(project.name) from Redcar?", isPresented: $isRemoving, titleVisibility: .visible) {
             Button("Remove", role: .destructive) { host.run(.removeProject(path: project.path)) }
         } message: {
             Text("The folder stays where it is. Triggers that use it will need another project.")
