@@ -253,7 +253,7 @@ struct AgentGroups {
     static func isOld(_ agent: Agent, now: Date) -> Bool {
         let hasEnded = agent.state == .finished || agent.state == .failed || agent.state == .stopped
         // Work that is only here is never put out of sight.
-        return hasEnded && !agent.isUnread && !agent.hasUnpushedWork && now.timeIntervalSince(agent.updatedAt) > 24 * 60 * 60
+        return hasEnded && !agent.comesBack && !agent.isUnread && !agent.hasUnpushedWork && now.timeIntervalSince(agent.updatedAt) > 24 * 60 * 60
     }
 
     static func matches(_ agent: Agent, _ search: String) -> Bool {

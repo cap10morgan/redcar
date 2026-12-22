@@ -220,7 +220,7 @@ private struct ProblemAlert: ViewModifier {
     func body(content: Content) -> some View {
         let host = model.hosts.first { $0.problem != nil }
         content.alert(
-            host.flatMap(model.hostLabel).map { "\($0) couldn’t do that" } ?? "That didn’t work",
+            host.map { $0.isInDoubt ? HostModel.doubtTitle : model.hostLabel($0).map { "\($0) couldn’t do that" } ?? "That didn’t work" } ?? "",
             isPresented: Binding { host != nil } set: { if !$0 { host?.problem = nil } },
             presenting: host?.problem
         ) { _ in

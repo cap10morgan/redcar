@@ -12,6 +12,7 @@ struct TranscriptView: View {
     private static let end = "end-of-conversation"
     @State private var isScrolling = false
     @State private var follower = BottomFollower()
+    @State private var position = ScrollPosition()
     @State private var showsJump = false
     @State private var isTakingBack = false
 
@@ -57,6 +58,7 @@ struct TranscriptView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
+                    if model.hasEarlier { earlier }
                     ForEach(rows) { row in
                         TranscriptRowView(row: row, isFirst: row.id == rows.first?.id, model: model) { follower.hold() }
                     }
@@ -75,13 +77,15 @@ struct TranscriptView: View {
             #endif
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .defaultScrollAnchor(.top, for: .alignment)
+            .scrollPosition($position)
             .onScrollPhaseChange { _, phase in isScrolling = phase != .idle }
             .onScrollGeometryChange(for: BottomFollower.Position.self) { geometry in
                 let end = geometry.contentSize.height + geometry.contentInsets.bottom
                 // Short conversations never reach the end of the view.
                 let isShort = geometry.contentSize.height <= geometry.visibleRect.height - geometry.contentInsets.top - geometry.contentInsets.bottom
-                return .init(offset: geometry.visibleRect.minY, distanceToEnd: isShort ? 0 : end - geometry.visibleRect.maxY)
+                return .init(offset: geometry.visibleRect.minY, distanceToEnd: isShort ? 0 : end - geometry.visibleRect.maxY, topInset: geometry.contentInsets.top)
             } action: { _, new in
+                if model.growsUpwards, let offset = follower.offsetAfterGrowth(to: new) { position.scrollTo(y: offset + new.topInset) }
                 if follower.moved(to: new, isScrolling: isScrolling) { proxy.scrollTo(Self.end, anchor: .bottom) }
                 if showsJump == follower.isFollowing { showsJump = !follower.isFollowing }
             }
@@ -107,6 +111,22 @@ struct TranscriptView: View {
             .animation(.easeOut(duration: 0.15), value: showsJump)
         }
         .environment(\.highlightedText, model.query)
+    }
+
+    /// Above the first row, while a long conversation is still arriving from another Mac.
+    @ViewBuilder private var earlier: some View {
+        HStack(spacing: 8) {
+            if host.hasWholeTranscript(agent.id) || host.isLoadingTranscript(agent.id) {
+                ProgressView().controlSize(.small)
+                Text("Loading earlier messages…")
+            } else {
+                Text("Earlier messages haven’t arrived.")
+                Button("Try Again") { Task { await host.loadTranscript(agent.id) } }.buttonStyle(.borderless)
+            }
+        }
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .padding(.vertical, 8)
     }
 
     @ViewBuilder private var empty: some View {

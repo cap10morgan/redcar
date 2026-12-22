@@ -6,7 +6,16 @@ struct ShipSheet: View {
     let host: HostModel
     let agent: Agent
 
-    enum Step { case commit, push, pullRequest }
+    enum Step {
+        case commit, push, pullRequest
+        var title: String {
+            switch self {
+            case .commit: "Commit"
+            case .push: "Push"
+            case .pullRequest: "Pull request"
+            }
+        }
+    }
 
     @Environment(\.dismiss) private var dismiss
     @State private var plan: ShipPlan?
@@ -16,6 +25,9 @@ struct ShipSheet: View {
     @State private var details = ""
     @State private var isDraft = true
     @State private var running: Step?
+    /// The connection went, and nobody knows yet whether the step was carried out.
+    @State private var isUnsure = false
+    @State private var work: Task<Void, Never>?
     @State private var problem: (step: Step, text: String)?
 
     var body: some View {
@@ -50,13 +62,14 @@ struct ShipSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.disabled(running != nil).tint(.carRedFill) }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.disabled(running != nil && !isUnsure).tint(.carRedFill) }
             }
         }
         #if os(macOS)
         .frame(width: 580, height: 640)
         #endif
-        .interactiveDismissDisabled(running != nil)
+        .interactiveDismissDisabled(running != nil && !isUnsure)
+        .onDisappear { work?.cancel() }
         .task { await load() }
     }
 
@@ -100,7 +113,7 @@ struct ShipSheet: View {
             }
             failure(of: .commit)
         } header: {
-            Text("Commit")
+            Text(Step.commit.title)
         }
     }
 
@@ -126,7 +139,7 @@ struct ShipSheet: View {
             }
             failure(of: .push)
         } header: {
-            Text("Push")
+            Text(Step.push.title)
         }
     }
 
@@ -159,12 +172,14 @@ struct ShipSheet: View {
             }
             failure(of: .pullRequest)
         } header: {
-            Text("Pull request")
+            Text(Step.pullRequest.title)
         }
     }
 
     @ViewBuilder private func failure(of step: Step) -> some View {
-        if let problem, problem.step == step {
+        if isUnsure, running == step {
+            Label("\(Unconfirmed.title). Redcar asks \(host.state.host.name) as soon as it is back.", systemImage: "questionmark.circle")
+        } else if let problem, problem.step == step {
             Label(problem.text, systemImage: "exclamationmark.triangle.fill")
                 .foregroundStyle(.red)
                 .textSelection(.enabled)
@@ -192,15 +207,23 @@ struct ShipSheet: View {
         guard running == nil else { return }
         running = step
         problem = nil
-        Task {
+        work = Task {
             do {
-                _ = try await host.perform(command)
+                _ = try await host.perform(command) { isUnsure = true }
+                await load()
+            } catch is UnconfirmedError {
+                // By now it is back, so what the steps show says what became of this one.
+                problem = (step, "The connection was lost, and nobody can tell what became of this. Go by what is shown here now.")
+                if Task.isCancelled { host.reportDoubt("The connection was lost during “\(step.title)” for “\(agent.title)”. Look at it again under Commit and Push.") }
                 await load()
             } catch {
                 problem = (step, error.localizedDescription)
+                // Someone who has closed this would never hear of it.
+                if Task.isCancelled { host.problem = "“\(step.title)” didn’t work for “\(agent.title)”. \(error.localizedDescription)" }
                 // It may have failed because things are no longer as shown.
                 await load()
             }
+            isUnsure = false
             running = nil
         }
     }

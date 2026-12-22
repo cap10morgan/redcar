@@ -8,6 +8,9 @@ enum AgentRowWords {
         hostLabel.map { "\(agent.projectName) on \($0)" } ?? agent.projectName
     }
 
+    static let comesBack = "Claude may come back to this by itself"
+    static let comesBackSymbol = "clock.arrow.circlepath"
+
     static func activity(_ agent: Agent, now: Date = .now) -> String {
         if let until = agent.limitedUntil, until > now {
             return "Limited until \(until.formatted(date: .omitted, time: .shortened))"

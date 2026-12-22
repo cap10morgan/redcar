@@ -25,17 +25,27 @@ final class HostModel: Identifiable {
     private(set) var transcripts: [Agent.ID: [TranscriptItem]] = [:]
     /// Why a transcript that is wanted couldn't be loaded.
     private(set) var transcriptProblems: [Agent.ID: String] = [:]
-    /// Words typed for a request that went away before they were sent, for the card to mention.
-    /// They are in the agent's message by then.
-    var leftovers: [Agent.ID: String] = [:]
+    /// Open transcripts that are here from their beginning. The newest entries can come first.
+    private var wholeTranscripts: Set<Agent.ID> = []
+    /// Words typed for a request that has gone, for the card to mention. They are with the agent's message by then.
+    var leftovers: [Agent.ID: Leftover] = [:]
     /// The last command that failed, for an alert.
-    var problem: String?
+    var problem: String? { didSet { isInDoubt = false } }
+    /// `problem` is about a command that may have been carried out.
+    private(set) var isInDoubt = false
+    static let doubtTitle = "Nobody can tell whether that worked"
+
+    struct Leftover: Equatable {
+        var words: String
+        /// They were sent, and nobody can tell whether they arrived.
+        var isUnconfirmed = false
+    }
 
     @ObservationIgnored private let client: any HostClient
-    @ObservationIgnored private var listening: Task<Void, Never>?
+    private var listening: Task<Void, Never>?
     @ObservationIgnored private var openCounts: [Agent.ID: Int] = [:]
     /// Transcripts on their way, oldest first, each with the entries that have arrived since it was asked for.
-    @ObservationIgnored private var loads: [(id: UUID, agent: Agent.ID, arrivals: [TranscriptItem])] = []
+    private var loads: [(id: UUID, agent: Agent.ID, arrivals: [TranscriptItem])] = []
     @ObservationIgnored private var messages: [Agent.ID: MessageModel] = [:]
     @ObservationIgnored private var answers: [Agent.ID: AnswerModel] = [:]
 
@@ -79,6 +89,7 @@ final class HostModel: Identifiable {
             settleAnswers()
         case .agentRemoved(let id):
             transcripts[id] = nil
+            wholeTranscripts.remove(id)
             state.apply(update)
             settleAnswers()
         default:
@@ -109,8 +120,11 @@ final class HostModel: Identifiable {
     @discardableResult
     func attempt(_ command: HostCommand) async -> HostResult? {
         do {
-            return try await client.perform(command)
+            return try await perform(command) {}
         } catch is CancellationError {
+            return nil
+        } catch is UnconfirmedError {
+            reportDoubt("The connection was lost before \(state.host.name) answered. Look before you try again.")
             return nil
         } catch {
             problem = error.localizedDescription
@@ -121,6 +135,40 @@ final class HostModel: Identifiable {
     /// For screens that show the error in place.
     func perform(_ command: HostCommand) async throws -> HostResult {
         try await client.perform(command)
+    }
+
+    /// The same, but when the connection goes it says so through `whenUnsure` and waits for the host to say what
+    /// became of the command, however long that takes. Throws `UnconfirmedError` only if nobody will ever know,
+    /// once the host is back to be looked at.
+    func perform(_ command: HostCommand, whenUnsure: () -> Void) async throws -> HostResult {
+        do { return try await client.perform(command) } catch let error as UnconfirmedError {
+            whenUnsure()
+            // Goes on when a sheet that waits for it is closed.
+            return try await Task {
+                do { return try await error.outcome() } catch let error as UnconfirmedError {
+                    await isBack()
+                    throw error
+                }
+            }.value
+        }
+    }
+
+    /// Waits until the host is there and has said how things are now. False if it never will, because it was removed.
+    @discardableResult
+    func isBack() async -> Bool {
+        while !Task.isCancelled {
+            for await isOver in Observations({ self.connection == .connected || self.listening == nil }) where isOver { break }
+            guard listening != nil else { return false }
+            // It tells its state before it answers anything, so this answer comes after it.
+            if (try? await client.perform(.closeTranscript(UUID()))) != nil { return true }
+            try? await Task.sleep(for: .seconds(1))
+        }
+        return false
+    }
+
+    func reportDoubt(_ words: String) {
+        problem = words
+        isInDoubt = true
     }
 
     /// Keep a transcript live while a view shows it. Balance with `closeTranscript`.
@@ -134,6 +182,7 @@ final class HostModel: Identifiable {
         if count > 1 { openCounts[id] = count - 1; return }
         openCounts[id] = nil
         transcripts[id] = nil
+        wholeTranscripts.remove(id)
         transcriptProblems[id] = nil
         Task { _ = try? await client.perform(.closeTranscript(id)) }
     }
@@ -153,11 +202,40 @@ final class HostModel: Identifiable {
         case .success(.transcript(let items)):
             loads = loads[..<index].filter { $0.agent != id } + loads[index...]
             transcripts[id] = Self.merged(items, arrivals)
+            wholeTranscripts.insert(id)
         case .success: break
         case .failure(let error):
             guard !(error is CancellationError), !loads.contains(where: { $0.agent == id }) else { return }
-            if transcripts[id] == nil { transcriptProblems[id] = error.localizedDescription } else { problem = error.localizedDescription }
+            if transcripts[id] == nil {
+                transcriptProblems[id] = error.localizedDescription
+            } else if hasWholeTranscript(id) {
+                problem = error.localizedDescription
+            }
         }
+    }
+
+    func hasWholeTranscript(_ id: Agent.ID) -> Bool { wholeTranscripts.contains(id) }
+    func isLoadingTranscript(_ id: Agent.ID) -> Bool { loads.contains { $0.agent == id } }
+
+    /// How often this has been said to an agent since shortly before `date`, as far as is known here. Messages
+    /// that wait to be read count too. The host's clock may be a little off.
+    func count(of isIt: (String) -> Bool, saidTo id: Agent.ID, since date: Date) -> Int {
+        let said = (transcripts[id] ?? []).count { item in
+            guard case .user(let text, nil, _) = item.kind else { return false }
+            return item.date > date.addingTimeInterval(-300) && isIt(text)
+        }
+        return said + (agent(id)?.queuedMessages.count(where: isIt) ?? 0)
+    }
+
+    /// The same once the host is there and has sent its latest. Nil if it has been removed.
+    func recount(of isIt: (String) -> Bool, saidTo id: Agent.ID, since date: Date) async -> Int? {
+        openCounts[id, default: 0] += 1
+        defer { closeTranscript(id) }
+        repeat {
+            guard await isBack() else { return nil }
+            await loadTranscript(id)
+        } while connection != .connected
+        return count(of: isIt, saidTo: id, since: date)
     }
 
     // MARK: Writing
@@ -167,6 +245,7 @@ final class HostModel: Identifiable {
         if let known = messages[id] { return known }
         let new = MessageModel(agent: id, host: self.id)
         messages[id] = new
+        new.lookForUnconfirmed(on: self)
         return new
     }
 
@@ -192,14 +271,17 @@ final class HostModel: Identifiable {
     func keepWords(of answer: AnswerModel) {
         guard let words = answer.typed, agent(answer.agent) != nil else { return }
         message(to: answer.agent).add(AgentDraft(text: words))
-        leftovers[answer.agent] = words
+        leftovers[answer.agent] = Leftover(words: words)
     }
 
     /// Moves a queued message back to where it was written, once the host has let go of it. False means it
     /// hasn't, and an alert says why.
     func takeBack(_ text: String, from id: Agent.ID) async -> Bool {
         switch await attempt(.unqueueMessage(id, text)) {
-        case nil: return false
+        case nil:
+            // It may be neither in the queue any more nor here.
+            if isInDoubt, let agent = agent(id), !agent.queuedMessages.contains(text) { message(to: id).setAside(AgentDraft(text: text)) }
+            return false
         case .message(let text, let images)?: message(to: id).add(AgentDraft(text: text, images: images.map { .init(data: $0) }))
         default: message(to: id).add(AgentDraft(text: text))
         }
@@ -219,7 +301,6 @@ final class HostModel: Identifiable {
     // MARK: Lookups
 
     func agent(_ id: Agent.ID) -> Agent? { state.agents.first { $0.id == id } }
-    func trigger(_ id: Trigger.ID) -> TriggerStatus? { state.triggers.first { $0.id == id } }
 
     func agents(in agentState: Agent.State) -> [Agent] {
         state.agents.filter { $0.state == agentState }.sorted { $0.updatedAt > $1.updatedAt }

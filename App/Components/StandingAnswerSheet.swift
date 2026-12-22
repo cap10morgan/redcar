@@ -20,7 +20,9 @@ struct StandingAnswerSheet: View {
     @State private var isDrafting = true
     /// Why Claude's description is missing.
     @State private var draftProblem: String?
-    @State private var isSaving = false
+    @State private var saving: Task<Void, Never>?
+    /// The connection went, and nobody knows yet whether it was saved.
+    @State private var isUnsure = false
     @State private var hasSaved = false
     @State private var problem: String?
     /// The question being answered when the sheet opened.
@@ -72,9 +74,17 @@ struct StandingAnswerSheet: View {
                         }
                     }
                 } footer: {
-                    Text("Saving also sends this answer now. Claude compares each new question with the description. If it isn’t sure, it asks you. You can change this or turn it off in Triggers.")
+                    Text("""
+                        Saving also sends this answer now. Claude compares later questions with the description and asks you when it isn’t sure. You can change this in Triggers.
+
+                        \(Trigger.asksYouFirst) \(Trigger.answersOnce)
+                        """)
                 }
-                if let problem {
+                if isUnsure || card?.isUnsure == true {
+                    Section {
+                        Label(hasSaved ? "Saved for next time. \(Unconfirmed.title)." : "\(Unconfirmed.title).", systemImage: "questionmark.circle")
+                    }
+                } else if let problem {
                     Section {
                         Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
                     }
@@ -88,7 +98,7 @@ struct StandingAnswerSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(hasSaved ? "Close" : "Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(isSaving ? "Saving…" : saveTitle, action: save)
+                    Button(saving != nil ? "Saving…" : saveTitle, action: save)
                         .tint(.carRedFill)
                         .disabled(!canSave)
                 }
@@ -100,6 +110,7 @@ struct StandingAnswerSheet: View {
         .presentationDetents([.large])
         #endif
         .task { await describe() }
+        .onDisappear { saving?.cancel() }
     }
 
     /// An iPhone has no room for more beside the title.
@@ -135,7 +146,7 @@ struct StandingAnswerSheet: View {
         if case .trigger(let id, let name, _, _) = agent.reason { (id, name) } else { nil }
     }
 
-    private var canSave: Bool { trigger != nil && !isSaving && !hasSaved }
+    private var canSave: Bool { trigger != nil && saving == nil && !hasSaved }
 
     private func describe() async {
         guard draft == nil, draftProblem == nil else { return }
@@ -158,28 +169,37 @@ struct StandingAnswerSheet: View {
 
     private func save() {
         guard canSave, let trigger else { return }
-        isSaving = true
         problem = nil
-        Task {
-            defer { isSaving = false }
+        saving = Task {
+            defer { saving = nil }
             do {
-                _ = try await host.perform(.saveTrigger(trigger))
+                defer { isUnsure = false }
+                _ = try await host.perform(.saveTrigger(trigger)) { isUnsure = true }
+                // Closed while nobody knew: then the answer is still theirs to give.
+                if Task.isCancelled { return }
                 hasSaved = true
+            } catch is UnconfirmedError {
+                // Saved a second time it must be the same one.
+                draft = trigger
+                problem = "The connection was lost, and nobody can tell whether this was saved. Save it again to be sure."
+                return
             } catch {
                 problem = error.localizedDescription
                 return
             }
+            guard let card else {
+                // Sent like any other message, which says how it goes.
+                let message = host.message(to: agent.id)
+                message.draft.text = text.trimmed
+                message.send(answering: request?.id, on: host)
+                return dismiss()
+            }
             do {
-                let sent = text.trimmed == answer.trimmed ? reply ?? .text(answer) : .text(text.trimmed)
-                if let card {
-                    try await card.sendNow(sent, on: host)
-                } else {
-                    _ = try await host.perform(.reply(agent.id, sent, requestID: request?.id))
-                    host.message(to: agent.id).draft.text = ""
-                }
-                dismiss()
+                try await card.sendNow(text.trimmed == answer.trimmed ? reply ?? .text(answer) : .text(text.trimmed), on: host)
+                if !Task.isCancelled { dismiss() }
             } catch {
                 problem = "Saved for next time, but this answer wasn’t sent. \(error.localizedDescription)"
+                if Task.isCancelled { card.tell(error, on: host) }
             }
         }
     }

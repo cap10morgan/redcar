@@ -8,7 +8,7 @@ struct NewAgentSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(ShellModel.self) private var shell
     @Environment(\.dismiss) private var dismiss
-    @AppStorage(NewAgentChoices.key) private var remembered = Data()
+    @AppStorage(NewAgentChoices.key, store: .redcar) private var remembered = Data()
 
     @State private var choices = NewAgentChoices()
     @State private var hostID: UUID?
@@ -18,6 +18,7 @@ struct NewAgentSheet: View {
     @State private var isChoosingProject = false
     @State private var isDropping = false
     @State private var isStarting = false
+    @State private var starting: Task<Void, Never>?
     @State private var problem: String?
     @State private var isWriting = false
     @State private var completion = CompletionModel()
@@ -37,6 +38,13 @@ struct NewAgentSheet: View {
 
     private var form: some View {
         Form {
+            if !shell.unconfirmedStarts.isEmpty {
+                Section {
+                    ForEach(shell.unconfirmedStarts) { start in
+                        UnconfirmedNote(unconfirmed: start, advice: "Look in Agents before you start it again.") { shell.putBack(start) } discard: { shell.discard(start.id) }
+                    }
+                }
+            }
             promptSection
             Section {
                 if model.hosts.count > 1 { hostPicker }
@@ -67,6 +75,7 @@ struct NewAgentSheet: View {
         }
         .safeAreaInset(edge: .bottom) { if let problem { problemRow(problem) } }
         .onAppear(perform: restore)
+        .onDisappear { starting?.cancel() }
         .onChange(of: [host?.id.uuidString ?? ""] + (host?.state.projects.map(\.path) ?? [])) { old, new in
             // On the same Mac, a folder that was just added is the one they want.
             if old.first == new.first, let added = new.first(where: { !old.contains($0) }) { choices.projectPath = added } else { chooseProject() }
@@ -255,16 +264,24 @@ struct NewAgentSheet: View {
         choices.host = host.id
         if let data = try? JSONEncoder().encode(choices) { remembered = data }
         let plan = AgentPlan(prompt: prompt, projectPath: project.path, model: choices.model, effort: choices.effort, permissionMode: choices.permissionMode, usesWorktree: choices.usesWorktree && project.isGitRepository)
-        Task {
+        starting = Task {
             defer { isStarting = false }
             do {
-                let result = try await host.perform(.startAgent(title: nil, plan, images: shell.newAgentImages.map(\.data)))
-                shell.newAgentPrompt = ""
-                shell.newAgentImages = []
-                dismiss()
-                if case .agent(let id) = result { model.open(id, on: host.id) }
+                // A task of its own goes on when the sheet is closed.
+                let id = try await Task { try await shell.startAgent(plan, on: host) }.value
+                // Someone who closed this meanwhile is busy with something else.
+                if Task.isCancelled {
+                    if id == nil { host.reportDoubt("The connection was lost while an agent was being started. What you wrote is kept in New Agent.") }
+                } else if let id, prompt.isEmpty {
+                    dismiss()
+                    model.open(id, on: host.id)
+                }
             } catch {
-                problem = error.localizedDescription
+                if Task.isCancelled {
+                    host.problem = "The agent wasn’t started. What you wrote is back in New Agent. \(error.localizedDescription)"
+                } else {
+                    problem = error.localizedDescription
+                }
             }
         }
     }

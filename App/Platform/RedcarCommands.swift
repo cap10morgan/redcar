@@ -58,7 +58,7 @@ private struct ViewItems: View {
     let model: AppModel
     let shell: ShellModel
     #if os(macOS)
-    @AppStorage(MenuBarItem.isShownKey) private var showsMenuBarItem = true
+    @AppStorage(MenuBarItem.isShownKey, store: .redcar) private var showsMenuBarItem = true
     #endif
 
     var body: some View {

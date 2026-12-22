@@ -15,6 +15,8 @@ final class ShellModel {
     /// What was put into New Agent, so closing the sheet by accident loses nothing.
     var newAgentPrompt = ""
     var newAgentImages: [AgentDraft.Image] = []
+    /// What was put into New Agent and sent, while nobody knows whether an agent came of it.
+    private(set) var unconfirmedStarts: [Unconfirmed] = []
     /// The trigger being reviewed or changed. It belongs to the window, so it stays open when the screen behind it changes.
     var editing: TriggerEditing?
     @ObservationIgnored private var descriptions: [HostModel.ID: TriggerDescription] = [:]
@@ -22,6 +24,43 @@ final class ShellModel {
     @ObservationIgnored var page: PageActions?
     /// Brings the main window back after it was closed. Set by the window when it first appears.
     @ObservationIgnored var showWindow: () -> Void = {}
+
+    /// Starts an agent with what is in New Agent. Nil if nobody can tell whether it did, which New Agent then says.
+    func startAgent(_ plan: AgentPlan, on host: HostModel) async throws -> Agent.ID? {
+        let start = Unconfirmed(draft: AgentDraft(text: newAgentPrompt, images: newAgentImages))
+        func empty() { (newAgentPrompt, newAgentImages) = ("", []) }
+        do {
+            let result = try await host.perform(.startAgent(title: nil, plan, images: newAgentImages.map(\.data))) {
+                unconfirmedStarts.append(start)
+                empty()
+            }
+            if unconfirmedStarts.contains(where: { $0.id == start.id }) { discard(start.id) } else { empty() }
+            if case .agent(let id) = result { return id }
+        } catch is UnconfirmedError {
+            // An agent begins with its prompt. One that waits in the queue has no conversation yet.
+            for agent in host.state.agents where agent.createdAt > start.sent.addingTimeInterval(-300) {
+                guard case .person = agent.reason else { continue }
+                if await host.recount(of: { $0 == plan.prompt }, saidTo: agent.id, since: start.sent) ?? 0 > 0 {
+                    discard(start.id)
+                    return agent.id
+                }
+            }
+            if let i = unconfirmedStarts.firstIndex(where: { $0.id == start.id }) { unconfirmedStarts[i].needsDecision = true }
+        } catch {
+            if unconfirmedStarts.contains(where: { $0.id == start.id }) { putBack(start) }
+            throw error
+        }
+        return nil
+    }
+
+    /// Returns it to New Agent, before anything written there since.
+    func putBack(_ start: Unconfirmed) {
+        discard(start.id)
+        newAgentPrompt = [start.draft.text, newAgentPrompt].filter { !$0.isEmpty }.joined(separator: "\n")
+        newAgentImages = start.draft.images + newAgentImages
+    }
+
+    func discard(_ start: Unconfirmed.ID) { unconfirmedStarts.removeAll { $0.id == start } }
 
     /// The trigger being described for one Mac, kept while other screens are open.
     func description(for host: HostModel) -> TriggerDescription {
