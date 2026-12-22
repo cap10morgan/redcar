@@ -405,6 +405,35 @@ import Testing
 
     // MARK: After a restart
 
+    @Test func whatCannotBeReadIsSaidAndComesBack() async throws {
+        let before = try TestHost(starting: false), files = FileManager.default
+        let folder = before.root.appending(path: "store/agents")
+        for (id, isWhole) in [(UUID(), true), (UUID(), false)] {
+            let agent = Agent(id: id, title: "Fix the cart", reason: .person(device: nil), state: .finished, activity: "Done", projectPath: before.project, unpushed: .init(files: 1, commits: 0))
+            let mine = folder.appending(path: id.uuidString)
+            try files.createDirectory(at: mine, withIntermediateDirectories: true)
+            var text = String(decoding: try Storage.encoder.encode(SavedAgent(agent: agent, work: .init())), as: UTF8.self)
+            // As saved before Redcar counted these.
+            for key in ["away", "stashes", "inside", "isUnsure"] { text.replace(try Regex("\"\(key)\" : (0|false),?\\s*"), with: "") }
+            text.replace(/,(\s*})/) { $0.1 }
+            if !isWhole { text = "{" }
+            try text.write(to: mine.appending(path: "agent.json"), atomically: true, encoding: .utf8)
+        }
+        let broken = try await before.restarted(starting: false)
+        #expect(broken.engine.state.agents.map(\.unpushed) == [.init(files: 1, commits: 0)])
+        #expect(broken.engine.state.recent.count { $0.kind == .problem && $0.text.hasPrefix("Redcar can’t read 1 saved agent.") } == 1)
+        // A version that can read it, for which the file stands as it was.
+        let whole = try #require(broken.engine.state.agents.first)
+        let lost = try #require(Storage(root: before.root.appending(path: "store")).setAside().first)
+        var again = whole
+        again.id = try #require(UUID(uuidString: String(lost.split(separator: "/")[1])))
+        try Storage.encoder.encode(SavedAgent(agent: again, work: .init())).write(to: before.root.appending(path: "store/" + lost))
+        try await withHost(broken.restarted(starting: false)) { host in
+            #expect(host.engine.state.agents.count == 2)
+            #expect(host.engine.state.recent.count { $0.kind == .problem } <= 1)
+        }
+    }
+
     @Test func workThatWasCutOffCanBeResumed() async throws {
         let before = try TestHost()
         let id = try await before.start("slow")

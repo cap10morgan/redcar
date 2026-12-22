@@ -165,7 +165,7 @@ public final class Engine {
     }
 
     private func load(starters: [Trigger]) {
-        let storage = disk.storage
+        let storage = disk.storage, setAside = storage.setAside()
         if let file = storage.load(HostFile.self, "host.json") {
             state.host.id = file.id
             heldStarters = file.heldStarters
@@ -202,6 +202,18 @@ public final class Engine {
         for agent in saved.sorted(by: { $0.agent.createdAt < $1.agent.createdAt }) {
             state.agents.append(agent.agent)
             sessions[agent.agent.id] = makeSession(agent, isNew: false)
+        }
+        tellOfUnreadable(storage.setAside().subtracting(setAside))
+    }
+
+    /// Nothing may just be missing one morning.
+    private func tellOfUnreadable(_ files: Set<String>) {
+        let agents = files.count { $0.hasPrefix("agents/") }
+        let kept = "Nothing was deleted, and Redcar tries again each time it opens."
+        if agents > 0 { record(.problem, "Redcar can’t read \(agents == 1 ? "1 saved agent" : "\(agents) saved agents"). \(kept)") }
+        for (file, name) in [("triggers", "your triggers"), ("projects", "your projects"), ("settings", "your settings"), ("summaries", "earlier morning summaries"), ("trust", "which folders you trust")]
+        where files.contains(where: { $0.hasPrefix(file + ".json.") }) {
+            record(.problem, "Redcar can’t read \(name), and began afresh. The old file is still in its folder.")
         }
     }
 
