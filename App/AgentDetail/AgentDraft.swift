@@ -22,8 +22,29 @@ struct AgentDraft: Codable, Equatable, Sendable {
     var text = ""
     var images: [Image] = []
     var comments: [Comment] = []
+    /// The comment being written. It isn't part of the message until it is added.
+    var unfinished: Comment?
 
     var isEmpty: Bool { images.isEmpty && comments.isEmpty && text.allSatisfy(\.isWhitespace) }
+
+    var withoutUnfinished: AgentDraft { AgentDraft(text: text, images: images, comments: comments) }
+
+    /// This, then what was written after it.
+    func followed(by later: AgentDraft) -> AgentDraft {
+        AgentDraft(
+            text: [text, later.text].filter { !$0.isEmpty }.joined(separator: "\n"),
+            images: images + later.images, comments: comments + later.comments, unfinished: later.unfinished ?? unfinished
+        )
+    }
+
+    /// Adds the comment being written, if there is anything in it.
+    mutating func finishComment() {
+        if var comment = unfinished {
+            comment.text = comment.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !comment.text.isEmpty { comments.append(comment) }
+        }
+        unfinished = nil
+    }
 
     /// What the agent receives: the comments with where they belong, then the text.
     var message: String {
@@ -54,7 +75,7 @@ struct DraftStorage: Sendable {
     /// Losing a draft is a pity, not a problem worth an alert.
     func save(_ draft: AgentDraft, host: UUID, agent: Agent.ID) {
         let url = url(host, agent)
-        guard !draft.isEmpty else {
+        guard !draft.isEmpty || draft.unfinished != nil else {
             try? FileManager.default.removeItem(at: url)
             return
         }
@@ -101,8 +122,10 @@ struct Completion: Equatable, Sendable {
     }
 }
 
-/// Says a Claude Code permission rule in words.
+/// Says Claude Code permission rules in words.
 enum PermissionRule {
+    static func inWords(_ rules: [String]) -> String { rules.map(inWords).formatted(.list(type: .and)) }
+
     static func inWords(_ rule: String) -> String {
         guard let match = rule.wholeMatch(of: /(\w+)\((.+)\)/) else {
             return rule.wholeMatch(of: /\w+/) == nil ? "anything that matches \(rule)" : "every use of \(rule)"

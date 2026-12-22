@@ -1,7 +1,7 @@
 import RedcarModel
 import SwiftUI
 
-/// Wording for an agent's settings.
+/// The one set of words for an agent's settings, wherever they are shown.
 enum AgentWords {
     static let models = ["fable", "opus", "sonnet", "haiku"]
 
@@ -48,6 +48,12 @@ enum AgentWords {
     }
 }
 
+extension HostModel {
+    func model(of agent: Agent) -> Binding<String?> { Binding { agent.model } set: { self.run(.setModel(agent.id, $0)) } }
+    func effort(of agent: Agent) -> Binding<Effort?> { Binding { agent.effort } set: { self.run(.setEffort(agent.id, $0)) } }
+    func permissionMode(of agent: Agent) -> Binding<PermissionMode> { Binding { agent.permissionMode } set: { self.run(.setPermissionMode(agent.id, $0)) } }
+}
+
 /// Model, effort and permissions side by side.
 struct AgentSettingMenus: View {
     let host: HostModel
@@ -57,7 +63,7 @@ struct AgentSettingMenus: View {
         SettingMenu(title: AgentWords.model(agent.model)) { ModelPicker(host: host, agent: agent).pickerStyle(.inline) }
             .help("Model")
             .fixedSize()
-        SettingMenu(title: AgentWords.effort(agent.effort)) { EffortPicker(host: host, agent: agent).pickerStyle(.inline) }
+        SettingMenu(title: AgentWords.effort(agent.effort)) { EffortField(effort: host.effort(of: agent)).pickerStyle(.inline) }
             .help("How long Claude thinks")
             .fixedSize()
         SettingMenu(title: AgentWords.permission(agent.permissionMode)) { PermissionPicker(host: host, agent: agent).pickerStyle(.inline) }
@@ -74,7 +80,7 @@ struct AgentSettingsMenu: View {
     var body: some View {
         Menu {
             ModelPicker(host: host, agent: agent).pickerStyle(.menu)
-            EffortPicker(host: host, agent: agent).pickerStyle(.menu)
+            EffortField(effort: host.effort(of: agent)).pickerStyle(.menu)
             PermissionPicker(host: host, agent: agent).pickerStyle(.menu)
         } label: {
             MenuLabel(title: AgentWords.permission(agent.permissionMode))
@@ -105,44 +111,29 @@ struct MenuLabel: View {
     }
 }
 
-struct ModelPicker: View {
-    let host: HostModel
-    let agent: Agent
-
-    private var models: [String] {
-        guard let model = agent.model, !AgentWords.models.contains(model) else { return AgentWords.models }
-        return AgentWords.models + [model]
-    }
-
-    var body: some View {
-        Picker("Model", selection: Binding(get: { agent.model }, set: { host.run(.setModel(agent.id, $0)) })) {
-            Text("Default model").tag(String?.none)
-            ForEach(models, id: \.self) { Text(AgentWords.model($0)).tag(String?.some($0)) }
-        }
-    }
-}
-
-struct EffortPicker: View {
+/// `ModelField` for a menu, which can't ask for another name.
+private struct ModelPicker: View {
     let host: HostModel
     let agent: Agent
 
     var body: some View {
-        Picker("Effort", selection: Binding(get: { agent.effort }, set: { host.run(.setEffort(agent.id, $0)) })) {
-            Text(AgentWords.effort(nil)).tag(Effort?.none)
-            ForEach(Effort.allCases, id: \.self) { Text(AgentWords.effort($0)).tag(Effort?.some($0)) }
-        }
-    }
-}
-
-struct PermissionPicker: View {
-    let host: HostModel
-    let agent: Agent
-
-    var body: some View {
-        Picker("Permissions", selection: Binding(get: { agent.permissionMode }, set: { host.run(.setPermissionMode(agent.id, $0)) })) {
-            ForEach(PermissionMode.allCases, id: \.self) { mode in
-                Text(AgentWords.permission(mode)).tag(mode)
+        Picker("Model", selection: host.model(of: agent)) {
+            Text(AgentWords.model(nil)).tag(String?.none)
+            ForEach(AgentWords.models + [agent.model].compactMap(\.self).filter { !AgentWords.models.contains($0) }, id: \.self) {
+                Text(AgentWords.model($0)).tag(String?.some($0))
             }
+        }
+    }
+}
+
+/// `PermissionModeField` for a menu, which has no room to explain.
+private struct PermissionPicker: View {
+    let host: HostModel
+    let agent: Agent
+
+    var body: some View {
+        Picker("Permissions", selection: host.permissionMode(of: agent)) {
+            ForEach(PermissionMode.allCases, id: \.self) { Text(AgentWords.permission($0)).tag($0) }
         }
     }
 }

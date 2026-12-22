@@ -19,6 +19,9 @@ struct MarkdownBlockView: View {
     let block: MarkdownBlock
     /// Nothing above it to keep a heading away from.
     let isFirst: Bool
+    /// The block above or below is another piece of the same one.
+    var joinsAbove = false
+    var joinsBelow = false
 
     var body: some View {
         switch block {
@@ -31,7 +34,10 @@ struct MarkdownBlockView: View {
                 .padding(.top, isFirst ? 0 : 8)
                 .accessibilityAddTraits(.isHeader)
         case .code(let language, let code):
-            CodeBlock(language: language, code: code)
+            CodeBlock(language: language, code: code, joinsAbove: joinsAbove, joinsBelow: joinsBelow)
+        case .codeTitle(let language, let code):
+            CodeTitle(language: language, code: code)
+                .background(.quietFill, in: .rect(topLeadingRadius: 8, topTrailingRadius: 8))
         case .list(let items):
             VStack(alignment: .leading, spacing: 5) {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
@@ -86,6 +92,7 @@ struct MarkdownText: View {
         Text(marked)
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
+            .modifier(SafeLinks())
     }
 
     private var marked: AttributedString {
@@ -106,35 +113,51 @@ extension EnvironmentValues {
     @Entry var highlightedText = ""
 }
 
-private struct CodeBlock: View {
+private struct CodeTitle: View {
     let language: String?
     let code: String
 
     var body: some View {
+        HStack {
+            Text(language ?? "Code")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Spacer()
+            CopyButton(text: code)
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 6)
+        .padding(.top, 5)
+    }
+}
+
+private struct CodeBlock: View {
+    let language: String?
+    let code: String
+    let joinsAbove: Bool
+    let joinsBelow: Bool
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text(language ?? "Code")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                CopyButton(text: code)
-            }
-            .padding(.leading, 12)
-            .padding(.trailing, 6)
-            .padding(.top, 5)
+            if !joinsAbove { CodeTitle(language: language, code: code) }
             ScrollView(.horizontal) {
                 MarkdownText(verbatim: code)
                     .font(.callout.monospaced())
                     .fixedSize()
                     .padding(.horizontal, 12)
-                    .padding(.bottom, 10)
-                    .padding(.top, 2)
+                    .padding(.bottom, joinsBelow ? 0 : 10)
+                    .padding(.top, joinsAbove ? 0 : 2)
             }
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         }
-        .background(.quietFill, in: .rect(cornerRadius: 8))
+        .background(.quietFill, in: .rect(cornerRadii: corners))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Code block")
+    }
+
+    private var corners: RectangleCornerRadii {
+        let top: CGFloat = joinsAbove ? 0 : 8, bottom: CGFloat = joinsBelow ? 0 : 8
+        return .init(topLeading: top, bottomLeading: bottom, bottomTrailing: bottom, topTrailing: top)
     }
 }
 

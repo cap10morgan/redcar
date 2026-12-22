@@ -23,14 +23,21 @@ final class HostModel: Identifiable {
     var connection: Connection = .connecting
     /// Transcripts of the agents currently open.
     private(set) var transcripts: [Agent.ID: [TranscriptItem]] = [:]
+    /// Why a transcript that is wanted couldn't be loaded.
+    private(set) var transcriptProblems: [Agent.ID: String] = [:]
+    /// Words typed for a request that went away before they were sent, for the card to mention.
+    /// They are in the agent's message by then.
+    var leftovers: [Agent.ID: String] = [:]
     /// The last command that failed, for an alert.
     var problem: String?
 
     @ObservationIgnored private let client: any HostClient
     @ObservationIgnored private var listening: Task<Void, Never>?
     @ObservationIgnored private var openCounts: [Agent.ID: Int] = [:]
-    /// Entries that arrive while the whole transcript is still on its way. They are newer than it.
-    @ObservationIgnored private var arrivals: [Agent.ID: [TranscriptItem]] = [:]
+    /// Transcripts on their way, oldest first, each with the entries that have arrived since it was asked for.
+    @ObservationIgnored private var loads: [(id: UUID, agent: Agent.ID, arrivals: [TranscriptItem])] = []
+    @ObservationIgnored private var messages: [Agent.ID: MessageModel] = [:]
+    @ObservationIgnored private var answers: [Agent.ID: AnswerModel] = [:]
 
     init(info: HostInfo, isLocal: Bool, client: any HostClient) {
         id = info.id
@@ -60,15 +67,20 @@ final class HostModel: Identifiable {
         case .state:
             state.apply(update)
             connection = .connected
+            settleAnswers()
             // A reconnect starts a new viewer on the host, which hasn't opened anything yet.
             for id in openCounts.keys { Task { await loadTranscript(id) } }
         case .transcript(let id, let items):
             guard openCounts[id] != nil else { return }
             merge(items, into: id)
-            if let arrived = arrivals[id] { arrivals[id] = Self.merged(arrived, items) }
+            for i in loads.indices where loads[i].agent == id { loads[i].arrivals = Self.merged(loads[i].arrivals, items) }
+        case .agent:
+            state.apply(update)
+            settleAnswers()
         case .agentRemoved(let id):
             transcripts[id] = nil
             state.apply(update)
+            settleAnswers()
         default:
             state.apply(update)
         }
@@ -122,15 +134,86 @@ final class HostModel: Identifiable {
         if count > 1 { openCounts[id] = count - 1; return }
         openCounts[id] = nil
         transcripts[id] = nil
+        transcriptProblems[id] = nil
         Task { _ = try? await client.perform(.closeTranscript(id)) }
     }
 
-    private func loadTranscript(_ id: Agent.ID) async {
-        arrivals[id] = []
-        let result = await attempt(.openTranscript(id))
-        let arrived = arrivals.removeValue(forKey: id) ?? []
-        guard case .transcript(let items)? = result, openCounts[id] != nil else { return }
-        transcripts[id] = Self.merged(items, arrived)
+    /// Also for trying again after `transcriptProblems` said why it failed.
+    func loadTranscript(_ id: Agent.ID) async {
+        let load = UUID()
+        loads.append((load, id, []))
+        transcriptProblems[id] = nil
+        let result: Result<HostResult, any Error>
+        do { result = .success(try await client.perform(.openTranscript(id))) } catch { result = .failure(error) }
+        // Gone if a later one has already answered.
+        guard let index = loads.firstIndex(where: { $0.id == load }) else { return }
+        let arrivals = loads.remove(at: index).arrivals
+        guard openCounts[id] != nil else { return }
+        switch result {
+        case .success(.transcript(let items)):
+            loads = loads[..<index].filter { $0.agent != id } + loads[index...]
+            transcripts[id] = Self.merged(items, arrivals)
+        case .success: break
+        case .failure(let error):
+            guard !(error is CancellationError), !loads.contains(where: { $0.agent == id }) else { return }
+            if transcripts[id] == nil { transcriptProblems[id] = error.localizedDescription } else { problem = error.localizedDescription }
+        }
+    }
+
+    // MARK: Writing
+
+    /// The message being written to an agent.
+    func message(to id: Agent.ID) -> MessageModel {
+        if let known = messages[id] { return known }
+        let new = MessageModel(agent: id, host: self.id)
+        messages[id] = new
+        return new
+    }
+
+    /// The answer being given to what an agent asks.
+    func answer(to request: Agent.Request, of id: Agent.ID) -> AnswerModel {
+        if let known = answers[id], known.request == request.id { return known }
+        let new = AnswerModel(agent: id, request: request.id)
+        answers[id] = new
+        return new
+    }
+
+    /// Lets go of answers to requests that are no longer open. One that is being sent sees to itself.
+    private func settleAnswers() {
+        for (id, answer) in answers where !isOpen(answer) {
+            answers[id] = nil
+            if !answer.isSending { keepWords(of: answer) }
+        }
+    }
+
+    func isOpen(_ answer: AnswerModel) -> Bool { agent(answer.agent)?.request?.id == answer.request }
+
+    /// Puts what was typed for a request that has gone into the message to its agent.
+    func keepWords(of answer: AnswerModel) {
+        guard let words = answer.typed, agent(answer.agent) != nil else { return }
+        message(to: answer.agent).add(AgentDraft(text: words))
+        leftovers[answer.agent] = words
+    }
+
+    /// Moves a queued message back to where it was written, once the host has let go of it. False means it
+    /// hasn't, and an alert says why.
+    func takeBack(_ text: String, from id: Agent.ID) async -> Bool {
+        switch await attempt(.unqueueMessage(id, text)) {
+        case nil: return false
+        case .message(let text, let images)?: message(to: id).add(AgentDraft(text: text, images: images.map { .init(data: $0) }))
+        default: message(to: id).add(AgentDraft(text: text))
+        }
+        return true
+    }
+
+    /// Removes an agent, stopping it first if it is working. False means it is still there and an alert says why.
+    func remove(_ id: Agent.ID, deletingWorktree: Bool) async -> Bool {
+        if agent(id)?.state == .working {
+            guard await attempt(.stop(id)) != nil else { return false }
+            // If it takes too long, the host refuses below and says so.
+            for _ in 0..<300 where agent(id)?.state == .working { try? await Task.sleep(for: .milliseconds(100)) }
+        }
+        return await attempt(.remove(id, deletingWorktree: deletingWorktree)) != nil
     }
 
     // MARK: Lookups

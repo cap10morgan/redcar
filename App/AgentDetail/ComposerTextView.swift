@@ -5,8 +5,8 @@ import UniformTypeIdentifiers
 enum ComposerKey { case send, complete, up, down, escape }
 
 /// A growing text view. SwiftUI's own can't take pasted images or say where the cursor is on both platforms.
-/// On the Mac, Return sends and Shift- or Option-Return starts a line. On iPhone and iPad, Return
-/// starts a line and Command-Return sends.
+/// Command-Return sends everywhere. On the Mac so does Return, unless `returnSends` is off, and then
+/// Shift- or Option-Return starts a line.
 struct ComposerTextView {
     @Binding var text: String
     /// In UTF-16 units.
@@ -14,10 +14,11 @@ struct ComposerTextView {
     @Binding var isFocused: Bool
     var label: String
     /// Suggestions are open, so arrows and Tab choose among them.
-    var isCompleting: Bool
+    var isCompleting = false
+    var returnSends = true
     /// Returns whether it used the key.
     var onKey: (ComposerKey) -> Bool
-    var onPasteImages: ([Data]) -> Void
+    var onPasteImages: ([Data]) -> Void = { _ in }
 
     static let mostLines: CGFloat = 9
 
@@ -26,9 +27,16 @@ struct ComposerTextView {
         /// Set while SwiftUI's value is being copied into the view, so it doesn't echo back.
         var isUpdating = false
 
+        /// Where the view last said the cursor was.
+        private var knownCursor = 0
+
         init(_ parent: ComposerTextView) { self.parent = parent }
 
+        /// After text put there by something else: where that wants the cursor, or else at the end.
+        var newCursor: Int { parent.cursor == knownCursor ? parent.text.utf16.count : min(parent.cursor, parent.text.utf16.count) }
+
         func changed(text: String, cursor: Int) {
+            knownCursor = cursor
             guard !isUpdating else { return }
             if parent.text != text { parent.text = text }
             if parent.cursor != cursor { parent.cursor = cursor }
@@ -47,6 +55,21 @@ struct ComposerTextView {
     @MainActor func makeCoordinator() -> Coordinator { Coordinator(self) }
 }
 
+extension ComposerTextView {
+    /// With its label showing where the text will be, as long as there is none.
+    func labelled() -> some View {
+        overlay(alignment: .topLeading) {
+            if text.isEmpty {
+                Text(label)
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+}
+
 #if os(macOS)
 extension ComposerTextView: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
@@ -59,6 +82,7 @@ extension ComposerTextView: NSViewRepresentable {
         view.drawsBackground = false
         view.font = .preferredFont(forTextStyle: .body)
         view.textColor = .labelColor
+        view.string = text
         view.isAutomaticQuoteSubstitutionEnabled = false
         view.isAutomaticDashSubstitutionEnabled = false
         view.textContainerInset = .zero
@@ -81,8 +105,12 @@ extension ComposerTextView: NSViewRepresentable {
         coordinator.parent = self
         coordinator.isUpdating = true
         if view.string != text {
-            view.string = text
-            view.setSelectedRange(NSRange(location: min(cursor, text.utf16.count), length: 0))
+            let cursor = coordinator.newCursor
+            // As if typed, so that Undo knows about it. Setting `string` leaves it with steps that no longer fit.
+            view.breakUndoCoalescing()
+            view.insertText(text, replacementRange: NSRange(location: 0, length: view.string.utf16.count))
+            view.breakUndoCoalescing()
+            view.setSelectedRange(NSRange(location: cursor, length: 0))
         }
         view.setAccessibilityLabel(label)
         coordinator.isUpdating = false
@@ -184,7 +212,7 @@ extension ComposerTextView.Coordinator: NSTextViewDelegate {
                 view.insertNewlineIgnoringFieldEditor(nil)
                 return true
             }
-            return parent.onKey(.complete) || parent.onKey(.send)
+            return parent.onKey(.complete) || (parent.returnSends && parent.onKey(.send))
         case #selector(NSResponder.insertTab(_:)): return parent.onKey(.complete)
         case #selector(NSResponder.moveUp(_:)): return parent.onKey(.up)
         case #selector(NSResponder.moveDown(_:)): return parent.onKey(.down)
@@ -217,8 +245,9 @@ extension ComposerTextView: UIViewRepresentable {
         coordinator.isUpdating = true
         // Replacing the text while a word is being composed would lose it.
         if view.text != text, view.markedTextRange == nil {
+            let cursor = coordinator.newCursor
             view.text = text
-            view.selectedRange = NSRange(location: min(cursor, text.utf16.count), length: 0)
+            view.selectedRange = NSRange(location: cursor, length: 0)
         }
         view.accessibilityLabel = label
         coordinator.isUpdating = false

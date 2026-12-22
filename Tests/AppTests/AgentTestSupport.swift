@@ -1,0 +1,113 @@
+@testable import Redcar
+import AppKit
+import RedcarModel
+import SwiftUI
+
+/// A Mac that does as the test says. It notes every command.
+actor ScriptedHost: HostClient {
+    typealias Answer = @Sendable (HostCommand) async throws -> HostResult?
+
+    nonisolated let info = HostInfo(id: UUID(), name: "Studio", appVersion: "1.0")
+    private(set) var commands: [HostCommand] = []
+    private var state: HostState
+    private var answer: Answer
+    private var listeners: [AsyncStream<HostUpdate>.Continuation] = []
+
+    /// Nil from `answer` means `.done`.
+    init(_ agents: [Agent] = [], answer: @escaping Answer = { _ in nil }) {
+        state = HostState(host: info, agents: agents, services: [.init(service: .claude, condition: .ready(account: "2"))], projects: [Project(path: "/tmp/shop", isGitRepository: true)])
+        self.answer = answer
+    }
+
+    func updates() -> AsyncStream<HostUpdate> {
+        let (stream, continuation) = AsyncStream.makeStream(of: HostUpdate.self)
+        continuation.yield(.state(state))
+        listeners.append(continuation)
+        return stream
+    }
+
+    func send(_ update: HostUpdate) {
+        state.apply(update)
+        for listener in listeners { listener.yield(update) }
+    }
+
+    func change(_ answer: @escaping Answer) { self.answer = answer }
+
+    func perform(_ command: HostCommand) async throws -> HostResult {
+        commands.append(command)
+        return try await answer(command) ?? .done
+    }
+}
+
+func testAgent(_ state: Agent.State = .finished, _ kind: Agent.Request.Kind? = nil, title: String = "Fix the cart") -> Agent {
+    Agent(title: title, reason: .person(device: nil), state: state, activity: "Reading", request: kind.map { .init(kind: $0) }, projectPath: "/tmp/shop")
+}
+
+@MainActor
+func connected(_ client: ScriptedHost) async -> HostModel {
+    let host = HostModel(info: client.info, isLocal: true, client: client)
+    host.start()
+    await eventually { host.connection == .connected }
+    return host
+}
+
+/// Waits for something to become true, for at most a few seconds.
+@MainActor
+@discardableResult
+func eventually(within limit: Duration = .seconds(5), _ isTrue: () async -> Bool) async -> Bool {
+    let end = ContinuousClock.now + limit
+    while ContinuousClock.now < end {
+        if await isTrue() { return true }
+        try? await Task.sleep(for: .milliseconds(5))
+    }
+    return await isTrue()
+}
+
+/// A real window, out of sight.
+@MainActor
+final class TestWindow {
+    let window: NSWindow
+    let host: HostModel
+    let model = AppModel()
+    let shell = ShellModel()
+
+    init(_ client: ScriptedHost, size: CGSize = .init(width: 1000, height: 700), @ViewBuilder content: (HostModel) -> some View) {
+        host = HostModel(info: client.info, isLocal: true, client: client)
+        window = NSWindow(contentRect: .init(origin: .init(x: -20_000, y: -20_000), size: size), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        model.add(host)
+        let controller = NSHostingController(rootView: content(host).frame(maxWidth: .infinity, maxHeight: .infinity).environment(model).environment(shell).environment(DevicesModel()))
+        controller.sizingOptions = []
+        window.contentViewController = controller
+        window.setContentSize(size)
+        window.orderBack(nil)
+        window.setFrameOrigin(.init(x: -20_000, y: -20_000))
+    }
+
+    func settle(_ seconds: Double) async {
+        let end = Date.now.addingTimeInterval(seconds)
+        while Date.now < end {
+            window.contentView?.layoutSubtreeIfNeeded()
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    /// Those in the toolbar included.
+    func views<V: NSView>(_ type: V.Type) -> [V] {
+        func all(in view: NSView) -> [V] { ((view as? V).map { [$0] } ?? []) + view.subviews.flatMap(all) }
+        return (window.contentView?.superview).map(all) ?? []
+    }
+
+    func waitFor<V: NSView>(_ type: V.Type, where isRight: (V) -> Bool = { _ in true }) async -> V? {
+        await eventually {
+            window.contentView?.layoutSubtreeIfNeeded()
+            return views(type).contains(where: isRight)
+        }
+        return views(type).first(where: isRight)
+    }
+
+    func close() {
+        host.stop()
+        window.close()
+    }
+}

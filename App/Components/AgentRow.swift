@@ -40,7 +40,8 @@ struct AgentRow: View {
         } icon: {
             StateIcon(state: agent.state)
         }
-        .accessibilityElement(children: .combine)
+        // Not combined: VoiceOver takes the checkmark of a finished agent to mean that its row is selected.
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(spoken)
     }
 
@@ -127,6 +128,9 @@ extension Agent {
     var canStop: Bool { state == .waiting || state == .working || state == .queued }
     var canResume: Bool { state == .stopped || state == .failed }
     var hasOwnWorktree: Bool { workingPath != projectPath }
+    var isAskingToStart: Bool { if case .start = request?.kind { true } else { false } }
+    /// Its last turn is over and nothing is waiting for an answer that only Redcar could give.
+    var canContinueElsewhere: Bool { claudeSession != nil && (state == .finished || canResume) }
 }
 
 /// Asks before an agent is removed, and what to do with its worktree.
@@ -162,7 +166,7 @@ struct RemoveAgentDialog: ViewModifier {
 
     private func remove(_ agent: Agent, on host: HostModel, deletingWorktree: Bool) {
         Task {
-            guard await host.attempt(.remove(agent.id, deletingWorktree: deletingWorktree)) != nil else { return }
+            guard await host.remove(agent.id, deletingWorktree: deletingWorktree) else { return }
             if model.selectedAgent?.agent == agent.id { model.selectedAgent = nil }
         }
     }

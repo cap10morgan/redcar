@@ -5,6 +5,7 @@ import SwiftUI
 struct AgentInfo: View {
     let host: HostModel
     let agent: Agent
+    let openTrigger: (Trigger.ID) -> Void
     @Environment(AppModel.self) private var app
 
     var body: some View {
@@ -16,7 +17,7 @@ struct AgentInfo: View {
                 case .trigger(let id, let name, let event, let url):
                     if let url { Link(event, destination: url) } else { Text(event) }
                     LabeledContent("Trigger") {
-                        Button(name) { app.open(trigger: id, on: host.id) }
+                        Button(name) { openTrigger(id) }
                             .buttonStyle(.plain)
                             .foregroundStyle(.tint)
                             .multilineTextAlignment(.trailing)
@@ -36,9 +37,9 @@ struct AgentInfo: View {
                 }
             }
             Section("Claude") {
-                ModelPicker(host: host, agent: agent)
-                EffortPicker(host: host, agent: agent)
-                PermissionPicker(host: host, agent: agent)
+                ModelField(model: host.model(of: agent))
+                EffortField(effort: host.effort(of: agent))
+                PermissionModeField(mode: host.permissionMode(of: agent))
                 if let used = agent.contextUsed {
                     LabeledContent("Context used") { Text(used, format: .percent.precision(.fractionLength(0))) }
                 }
