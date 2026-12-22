@@ -58,6 +58,21 @@ import Testing
         #expect(ContinuousClock.now - start < .seconds(3))
     }
 
+    @Test func aQuestionInAListHasNoMarks() {
+        let request = Agent.Request(kind: .message("**Shall I** push `main`, or:\n\n- wait\n- [ask](https://example.com) Kim?"))
+        #expect(AgentWords.asking(request) == "Shall I push main, or: • wait • ask Kim?")
+    }
+
+    @Test(arguments: [
+        ("- **Fixed** the total", "Fixed the total"),
+        ("2. Fix `CartTotal`", "Fix CartTotal"),
+        ("```\nlet x\n```\n---\n## All *done*", "let x"),
+        ("Decode Array<String> and *.swift in snake_case_names", "Decode Array<String> and *.swift in snake_case_names"),
+    ])
+    func headlinesHaveNoMarks(text: String, headline: String) {
+        #expect(AgentWords.headline(text) == headline)
+    }
+
     @Test func activityReadsLikeSomethingGoingOn() {
         func words(_ tool: String, _ input: JSONValue) -> String { AgentWords.activity(for: tool, input: input, folder: "/p") }
         #expect(words("Bash", ["command": "swift test", "description": "Run the tests"]) == "Running the tests")
