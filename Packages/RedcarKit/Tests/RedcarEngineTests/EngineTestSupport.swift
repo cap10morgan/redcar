@@ -172,6 +172,8 @@ final class FakeGit: GitWorking {
         var shipped: [ShipPlan] = []
         var pulls: [String: Agent.PullRequest] = [:]
         var pullCalls = 0
+        /// What each folder brings, and what of that is new on its branch.
+        var runnable: (all: [RunnableFile], changed: [RunnableFile]) = ([], [])
         /// By project path.
         var repositories: [String: [String]] = [:]
     }
@@ -197,6 +199,7 @@ final class FakeGit: GitWorking {
         try FileManager.default.removeItem(atPath: path)
         return behaviour.kept
     }
+    func runnableFiles(in folder: String, changedOnly: Bool) async -> [RunnableFile] { changedOnly ? behaviour.runnable.changed : behaviour.runnable.all }
     func repositories(at path: String) async -> [String] { behaviour.repositories[path] ?? [] }
     func changeCount(at path: String) async -> Agent.ChangeCount? { .init(files: 1, added: 2, removed: 3) }
     func changes(at path: String, scope: Changes.Scope) async throws -> Changes { Changes(base: path) }

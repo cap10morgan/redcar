@@ -31,6 +31,10 @@ extension Engine {
         }
         try Self.validate(trigger)
         let old = state.triggers.first { $0.id == trigger.id }
+        // A script runs again and again with nobody asked, and would outlast the device that wrote it.
+        if client.deviceName != nil, trigger.isOn, case .command = trigger.when, old?.trigger.isOn != true || old?.trigger.when != trigger.when {
+            throw HostError("A trigger with a script can only be turned on at \(state.host.name) itself. Save it turned off, then turn it on there.")
+        }
         var status = old ?? TriggerStatus(trigger: trigger)
         status.trigger = trigger
         if old?.trigger.when != trigger.when || !trigger.isOn {

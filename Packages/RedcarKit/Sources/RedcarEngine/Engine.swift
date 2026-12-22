@@ -47,6 +47,7 @@ public final class Engine {
     var serviceCheck: Task<Void, Never>?
     /// Starters to turn on once Claude Code is known to work.
     var heldStarters: Set<Trigger.ID> = []
+    var trust = Trust()
     private var refreshing: Set<Agent.ID> = []
     /// Being taken away; nothing more may be asked of them.
     var removing: Set<Agent.ID> = []
@@ -145,6 +146,7 @@ public final class Engine {
             state.host.id = file.id
             heldStarters = file.heldStarters
         }
+        trust = storage.load(Trust.self, "trust.json") ?? Trust()
         state.settings = storage.load(HostSettings.self, "settings.json") ?? HostSettings()
         state.projects = storage.load([Project].self, "projects.json") ?? []
         state.recent = Array((storage.load([Activity].self, "recent.json") ?? []).prefix(HostState.recentLimit))

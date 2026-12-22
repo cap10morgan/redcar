@@ -44,6 +44,8 @@ struct PendingWork: Codable, Sendable {
     var lastQuestion: String?
     /// A question it ended a turn with, until someone answers it, even while something else goes on.
     var openQuestion: Agent.Request?
+    /// Set while it waits for a yes to the folder's own settings.
+    var folderRequest: FolderRequest?
     /// Its place in the queue, while queued.
     var queuedAt: Date?
 

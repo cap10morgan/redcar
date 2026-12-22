@@ -21,6 +21,9 @@ public protocol GitWorking: Sendable {
     /// Throws, and removes nothing, if there is uncommitted or unpushed work. Returns what a person
     /// should know about what was kept, if anything was.
     func removeWorktree(at path: String, project: String) async throws -> String?
+    /// What the folder itself has Claude Code run without asking. With `changedOnly`, just what its branch
+    /// adds to or changes from the default branch.
+    func runnableFiles(in folder: String, changedOnly: Bool) async -> [RunnableFile]
     func changeCount(at path: String) async -> Agent.ChangeCount?
     func changes(at path: String, scope: Changes.Scope) async throws -> Changes
     func shipPlan(for agent: Agent) async throws -> ShipPlan

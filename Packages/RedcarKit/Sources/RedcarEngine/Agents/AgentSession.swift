@@ -36,6 +36,9 @@ protocol AgentSessionOwner: AnyObject {
     func record(_ kind: Activity.Kind, _ text: String, agent: Agent.ID?, trigger: Trigger.ID?) -> Activity
     /// Makes the agent's own worktree, or returns nil if the project can't have one.
     func makeWorktree(for agent: Agent, slug: String) async throws -> Worktree?
+    /// What to ask a person before Claude Code may start in the agent's folder, if anything.
+    func folderQuestion(for agent: Agent, environment: [String: String]) async -> (request: Agent.Request, folder: FolderRequest)?
+    func allow(_ folder: FolderRequest, in project: String)
     /// It asks something a standing answer may cover. Never called for permissions, plans or starts.
     /// Returns whether one is being looked for; `answerWasSought` then tells the session when that is over.
     func agentAsked(_ session: AgentSession, requestID: String, text: String) -> Bool
@@ -266,7 +269,14 @@ final class AgentSession {
                 throw HostError("Couldn’t find Claude Code. Install it, or set where it is in Settings, then press Resume.")
             }
             let environment = await launcher.environment()
+            let question = await owner?.folderQuestion(for: agent, environment: environment)
             guard !Task.isCancelled else { return }
+            if let question {
+                launching = nil
+                isTurnOpen = false
+                work.folderRequest = question.folder
+                return ask(question.request)
+            }
             try start(executable: executable, environment: environment)
             launching = nil
             flushOutbox()
@@ -303,10 +313,14 @@ final class AgentSession {
         an interactive program, and never ask them to look at a terminal. End each turn with a short summary of what you did.
         """
 
+    /// Claude Code takes on changed settings in the middle of a session, hooks included. Checking out a pull
+    /// request would be enough to run its commands. Turned down here, they are asked about at the next start.
+    static let settings = #"{"hooks":{"ConfigChange":[{"matcher":"project_settings|local_settings","hooks":[{"type":"command","command":"exit 2"}]}]}}"#
+
     private func start(executable: String, environment: [String: String]) throws {
         var arguments = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                          "--permission-prompt-tool", "stdio", "--include-partial-messages",
-                         "--append-system-prompt", Self.instructions,
+                         "--append-system-prompt", Self.instructions, "--settings", Self.settings,
                          "--permission-mode", agent.permissionMode.rawValue]
         if let model = agent.model { arguments += ["--model", model] }
         if let effort = agent.effort { arguments += ["--effort", effort.rawValue] }
@@ -475,6 +489,14 @@ final class AgentSession {
         guard let request = agent.request, request.id == requestID else { throw gone }
         if case .trigger = actor, request.asked() == nil { throw HostError("Only a person can answer this.") }
         let answer = try CheckedAnswer(reply, to: request)
+        if let folder = work.folderRequest, folder.id == requestID {
+            work.folderRequest = nil
+            guard case .yes = answer else { return showStopped(by: actor, "Not started: \(actor.nameAtEnd) said no to the folder’s own settings") }
+            owner?.allow(folder, in: agent.projectPath)
+            // It looks again first, in case something has changed since.
+            setWorking("Starting Claude Code")
+            return wake()
+        }
         let isLivePrompt = process != nil && prompts.contains { $0.id == requestID }
         if case .plan = request.kind, case .yes = answer, !isLivePrompt {
             // The plan's own approval would have left plan mode.

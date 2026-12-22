@@ -95,6 +95,9 @@ extension Engine {
             note(client, "added the project \(project.name)")
         case .saveProject(let project):
             guard let i = state.projects.firstIndex(where: { $0.path == project.path }) else { throw HostError("That project is gone.") }
+            guard client.deviceName == nil || project.setupScript == state.projects[i].setupScript else {
+                throw HostError("The setup script can only be changed at \(state.host.name) itself.")
+            }
             var projects = state.projects
             projects[i] = project
             setProjects(projects)
