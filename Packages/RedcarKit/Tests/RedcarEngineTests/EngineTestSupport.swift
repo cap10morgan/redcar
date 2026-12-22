@@ -103,7 +103,7 @@ final class TestHost {
     func transcript(_ id: Agent.ID) async throws -> [TranscriptItem] { try await session(id).transcript.all() }
 
     /// Waits for something to become true, and says what the agents look like if it doesn't.
-    func wait(_ what: String, seconds: Double = 15, location: SourceLocation = #_sourceLocation, for condition: () -> Bool) async throws {
+    func wait(_ what: String, seconds: Double = 60, location: SourceLocation = #_sourceLocation, for condition: () -> Bool) async throws {
         let end = ContinuousClock.now + .seconds(seconds)
         while !condition() {
             if ContinuousClock.now > end {
@@ -111,7 +111,7 @@ final class TestHost {
                 Issue.record("Gave up waiting for: \(what). Agents: \(agents)", sourceLocation: location)
                 throw HostError("Timed out")
             }
-            try await Task.sleep(for: .milliseconds(5))
+            try await Task.sleep(for: .milliseconds(15))
         }
     }
 

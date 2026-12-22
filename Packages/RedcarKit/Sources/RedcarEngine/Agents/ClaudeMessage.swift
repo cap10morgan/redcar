@@ -24,6 +24,8 @@ enum ClaudeMessage: Hashable, Sendable {
     /// Everything still running in the background, replacing any earlier list.
     case backgroundTasks([BackgroundTask])
     case toolDenied(toolUseID: String)
+    /// What a subagent reported, clean of the notes to Claude that its tool result is wrapped in.
+    case taskFinished(toolUseID: String, summary: String)
     /// The conversation was summarised to make room.
     case compacted
     /// Nothing to show: hook output, replays of what we sent, and types we don't know.
@@ -162,6 +164,8 @@ extension ClaudeMessage {
             })
         case "permission_denied":
             if let id = json["tool_use_id"]?.string { return .toolDenied(toolUseID: id) }
+        case "task_notification":
+            if let id = json["tool_use_id"]?.string, let summary = json["summary"]?.string { return .taskFinished(toolUseID: id, summary: summary) }
         case "compact_boundary":
             return .compacted
         default: break

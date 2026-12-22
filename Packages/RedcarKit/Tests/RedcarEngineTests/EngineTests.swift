@@ -208,6 +208,10 @@ import Testing
             try await Task.sleep(for: .milliseconds(200))
             #expect(host.watcher.asked.isEmpty && host.decisions.isEmpty)
             #expect([permission, plan, start].allSatisfy { host.agent($0).state == .waiting })
+            // Not even if something went wrong further up.
+            let request = host.agent(permission).request?.id
+            #expect(throws: HostError.self) { try host.session(permission).reply(.text("Yes"), requestID: request, from: .trigger(id: UUID(), name: "Yes to all")) }
+            #expect(throws: HostError.self) { try host.session(permission).reply(.allow, requestID: request, from: .trigger(id: UUID(), name: "Yes to all")) }
         }
     }
 

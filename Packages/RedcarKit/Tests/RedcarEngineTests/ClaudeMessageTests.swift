@@ -24,7 +24,7 @@ import Testing
         let urls = try #require(Bundle.module.urls(forResourcesWithExtension: "jsonl", subdirectory: "Fixtures/claude"))
         #expect(urls.count > 60)
         // Kinds seen in the captures that carry nothing for us.
-        let known: Set<String> = ["user", "stream_event", "system/status", "system/thinking_tokens", "system/task_started", "system/task_updated", "system/task_notification", "system/task_progress"]
+        let known: Set<String> = ["user", "stream_event", "system/status", "system/thinking_tokens", "system/task_started", "system/task_updated", "system/task_progress"]
         for url in urls {
             for message in try capture(url.deletingPathExtension().lastPathComponent) {
                 if case .ignored(let type) = message { #expect(known.contains(type), "\(url.lastPathComponent): \(type)") }

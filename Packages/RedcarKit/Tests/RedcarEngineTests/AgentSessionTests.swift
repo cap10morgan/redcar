@@ -299,6 +299,17 @@ import Testing
         }
     }
 
+    @Test func stoppingAnAgentThatOnlyWaitsForItsSubagent() async throws {
+        try await withHost(TestHost()) { host in
+            let id = try await host.start("delegate")
+            try await host.wait("the wait") { host.agent(id).activity == "Waiting for a subagent: Take for ever" }
+            _ = try await host.client.perform(.interrupt(id))
+            try await host.wait(id, .stopped)
+            #expect(host.agent(id).activity == "Stopped by you")
+            #expect(!host.log.contains { $0["request"]?["subtype"] == "interrupt" })
+        }
+    }
+
     /// Real sessions, played back by the stand-in.
     @Test func capturedSessionsReadWell() async throws {
         try await withHost(TestHost()) { host in
@@ -311,6 +322,7 @@ import Testing
             let items = try await host.transcript(subagent)
             #expect(tools(items).map(\.name) == ["Agent"])
             #expect(tools(items).first?.detail == "Run mkdir subx" && tools(items).first?.status == .done)
+            #expect(tools(items).first?.output?.hasPrefix("`mkdir subx` succeeded") == true)
             #expect(texts(items).count == 2)
 
             // Claude speaks up by itself when a background command is done.

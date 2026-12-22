@@ -66,6 +66,12 @@ import Testing
         #expect(words("Read", nil) == "Reading a file")
     }
 
+    @Test func pathsAreShownFromTheProject() {
+        #expect(AgentWords.detail(for: "Read", input: ["file_path": "/private/tmp/a.txt"], folder: "/tmp") == "a.txt")
+        #expect(AgentWords.detail(for: "Edit", input: ["file_path": "/p/Sources/a.swift"], folder: "/p") == "Sources/a.swift")
+        #expect(AgentWords.detail(for: "Read", input: ["file_path": .string(NSHomeDirectory() + "/x")], folder: "/p") == "~/x")
+    }
+
     @Test func permissionsShowEverythingThatDecides() {
         let long = "echo " + String(repeating: "a", count: 5000)
         let request = ClaudeMessage.ToolRequest(id: "1", tool: "Bash", input: ["command": .string(long), "dangerouslyDisableSandbox": true], suggestions: [])

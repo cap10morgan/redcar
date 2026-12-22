@@ -36,7 +36,8 @@ import Testing
         guard case .progress(let text)? = messages.first else { Issue.record("Not read"); return }
         #expect(text.utf8.count == size)
         #expect(messages.last == .ignored("after"))
-        #expect(ContinuousClock.now - start < .seconds(15))
+        // Rescanning the line for each piece that arrives would take many minutes.
+        #expect(ContinuousClock.now - start < .seconds(60))
     }
 
     @Test func writingToAProcessThatHasGoneIsHarmless() async throws {

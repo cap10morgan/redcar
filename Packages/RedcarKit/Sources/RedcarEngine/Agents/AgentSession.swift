@@ -85,6 +85,8 @@ final class AgentSession {
     /// When each block of text that is being written began. The text itself is in the transcript.
     private var drafts: [ClaudeMessage.DraftKey: Date] = [:]
     private var openTools: [String: TranscriptItem] = [:]
+    /// What subagents reported, by the tool call that started them.
+    private var reports: [String: String] = [:]
     private var blockCounts: [String: Int] = [:]
     private var lastText = ""
     private var backgroundTasks: [ClaudeMessage.BackgroundTask] = []
@@ -110,6 +112,8 @@ final class AgentSession {
         /// Messages that were waiting when Stop was pressed. Later ones still count.
         var dropped: Set<String>
         var timer: Task<Void, Never>?
+        /// The process was told to go, so its exit ends the turn and nothing it still says does.
+        var awaitsExit = false
     }
 
     init(_ saved: SavedAgent, isNew: Bool, disk: Disk, launcher: ClaudeLauncher, timing: Timing, now: @escaping @Sendable () -> Date, owner: any AgentSessionOwner) {
@@ -322,6 +326,7 @@ final class AgentSession {
         prompts = []
         drafts = [:]
         openTools = [:]
+        reports = [:]
         blockCounts = [:]
         backgroundTasks = []
         limit = nil
@@ -441,7 +446,8 @@ final class AgentSession {
             return send(text, images: images, from: actor)
         }
         guard let request = agent.request, request.id == requestID else { throw gone }
-        let answer = try Answer(reply, to: request)
+        if case .trigger = actor, request.askedText == nil { throw HostError("Only a person can answer this.") }
+        let answer = try CheckedAnswer(reply, to: request)
         let isLivePrompt = process != nil && prompts.contains { $0.id == requestID }
         if case .plan = request.kind, case .yes = answer, !isLivePrompt {
             // The plan's own approval would have left plan mode.
@@ -457,60 +463,7 @@ final class AgentSession {
         }
     }
 
-    /// A reply checked against what was asked.
-    private enum Answer {
-        case yes(always: Bool)
-        case no(reason: String?)
-        case words(String, [Data])
-        case choices([String: String])
-
-        init(_ reply: Reply, to request: Agent.Request) throws {
-            switch (request.kind, reply) {
-            case (.permission(let permission), .allowAlways) where permission.alwaysRule == nil:
-                throw HostError("Claude Code offers no rule for this, so it can’t always be allowed. Allow it once instead.")
-            case (.permission, .allowAlways): self = .yes(always: true)
-            case (.permission, .allow), (.plan, .allow), (.plan, .allowAlways): self = .yes(always: false)
-            case (.permission, .deny(let reason)), (.plan, .deny(let reason)), (.questions, .deny(let reason)):
-                self = .no(reason: reason?.trimmed.nonEmpty)
-            case (.message, .allow), (.message, .allowAlways): self = .words("Yes.", [])
-            case (.message, .deny(let reason)): self = .words(reason?.trimmed.nonEmpty ?? "No.", [])
-            case (.questions(let questions), .answers(let given)):
-                self = .choices(try Self.choices(given, for: questions))
-            case (.message, .answers(let given)):
-                self = .words(given.values.flatMap(\.self).joined(separator: "\n"), [])
-            case (.questions, .text(let text, let images)), (.message, .text(let text, let images)),
-                 (.permission, .text(let text, let images)), (.plan, .text(let text, let images)):
-                guard !text.trimmed.isEmpty || !images.isEmpty else { throw HostError("Write an answer first.") }
-                self = .words(text, images)
-            case (.start, _), (.questions, .allow), (.questions, .allowAlways), (.permission, .answers), (.plan, .answers):
-                throw HostError("That isn’t an answer to what this agent asked.")
-            }
-        }
-
-        /// Claude Code silently drops answers it can't match to a question, so check here.
-        private static func choices(_ given: [String: [String]], for questions: [Agent.Question]) throws -> [String: String] {
-            var answers: [String: String] = [:]
-            for question in questions {
-                let chosen = (given[question.text] ?? []).map(\.trimmed).filter { !$0.isEmpty }
-                guard !chosen.isEmpty else { throw HostError("Answer every question, or write a message instead.") }
-                answers[question.text] = chosen.joined(separator: ", ")
-            }
-            return answers
-        }
-
-        var images: [Data] { if case .words(_, let images) = self { images } else { [] } }
-
-        var words: String {
-            switch self {
-            case .yes: "Yes."
-            case .no(let reason): reason ?? "No."
-            case .words(let text, _): text
-            case .choices(let answers): answers.count == 1 ? answers.values.joined() : answers.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: "\n")
-            }
-        }
-    }
-
-    private func respond(to prompt: ClaudeMessage.ToolRequest, with answer: Answer, from actor: Requester) {
+    private func respond(to prompt: ClaudeMessage.ToolRequest, with answer: CheckedAnswer, from actor: Requester) {
         guard let process else { return }
         var says: String?
         switch (prompt.tool, answer) {
@@ -562,34 +515,8 @@ final class AgentSession {
 
     /// The process that asked has gone, and Claude Code does not ask again after `--resume`. A message
     /// that repeats the question does the job.
-    private func answerAfterRestart(_ request: Agent.Request, _ answer: Answer, from actor: Requester) {
-        let message: String
-        switch request.kind {
-        case .questions(let questions):
-            let asked = questions.map { question in
-                let options = question.options.map(\.label).joined(separator: " / ")
-                let reply = if case .choices(let answers) = answer { " My answer: \(answers[question.text] ?? "none")." } else { "" }
-                return "“\(question.text)”" + (options.isEmpty ? "" : " (\(options))") + "." + reply
-            }
-            let whole = if case .choices = answer { "" } else { " My answer: \(answer.words)" }
-            message = "You asked me with AskUserQuestion: \(asked.joined(separator: " "))\(whole) Continue."
-        case .permission(let permission):
-            let what = "You asked to use \(permission.tool):\n\n\(permission.detail)\n\n"
-            message = if case .yes = answer {
-                what + "My answer: yes. The session was restarted in between, so it has not run. Do it now, even if you have to ask again."
-            } else {
-                what + "My answer: \(answer.words) It has not run. Carry on without it."
-            }
-        case .plan(let plan):
-            message = if case .yes = answer {
-                "You asked me to approve this plan:\n\n\(plan)\n\nI approve it. Start on it now."
-            } else {
-                "You asked me to approve this plan:\n\n\(plan)\n\nNot yet. My answer: \(answer.words)"
-            }
-        case .message, .start:
-            message = answer.words
-        }
-        work.outbox.append(.init(text: message, images: answer.images, answeredBy: actor.triggerName, isInTranscript: true))
+    private func answerAfterRestart(_ request: Agent.Request, _ answer: CheckedAnswer, from actor: Requester) {
+        work.outbox.append(.init(text: answer.repeating(request), images: answer.images, answeredBy: actor.triggerName, isInTranscript: true))
         transcript.add(.user(text: answer.words, answeredBy: actor.triggerName, imageCount: answer.images.count), at: now())
         setWorking("Starting Claude Code")
         wake()
@@ -644,6 +571,12 @@ final class AgentSession {
         if isTurnOpen, let process {
             stopping = Stopping(actor: actor, dropped: Set(work.outbox.map(\.id)))
             update { $0.activity = "Stopping"; $0.request = nil; $0.state = .working }
+            guard lastResult == nil else {
+                // Only its subagents are still at work, and an interrupt doesn't reach them.
+                stopping?.awaitsExit = true
+                process.terminate()
+                return
+            }
             process.send(ClaudeInput.control("interrupt", id: nextControlID(), ["cancel_queued": true]))
             stopping?.timer = Task { [weak self, patience = timing.stopPatience] in
                 try? await Task.sleep(for: patience)
@@ -789,6 +722,8 @@ final class AgentSession {
         case .toolResults(let results, nil): results.forEach(finishTool)
         case .toolResults: break
         case .toolDenied(let id): finishTool(.init(toolUseID: id, text: "", isError: true, wasDenied: true))
+        case .taskFinished(let id, let summary):
+            if case .tool(let use)? = openTools[id]?.kind, ["Agent", "Task"].contains(use.name) { reports[id] = summary }
         case .textStarted(let key): startDraft(key)
         case .textDelta(let key, let text): extendDraft(key, with: text)
         case .toolRequest(let request):
@@ -955,7 +890,8 @@ final class AgentSession {
     private func finishTool(_ result: ClaudeMessage.ToolResult) {
         guard var item = openTools.removeValue(forKey: result.toolUseID), case .tool(var use) = item.kind else { return }
         use.status = result.wasDenied ? .denied : result.isError ? .failed : .done
-        use.output = result.text.isEmpty ? nil : AgentWords.trimmedOutput(result.text)
+        let output = reports.removeValue(forKey: result.toolUseID) ?? result.text
+        use.output = output.isEmpty ? nil : AgentWords.trimmedOutput(output)
         item.kind = .tool(use)
         transcript.put(item)
     }
@@ -1027,7 +963,7 @@ final class AgentSession {
     /// open, or subagents are at work in the background and will wake Claude when they are done.
     /// A command left running (a dev server, say) doesn't hold it up.
     private func settleIfDone() {
-        guard isTurnOpen, let result = lastResult, inFlight.isEmpty, prompts.isEmpty else { return }
+        guard isTurnOpen, let result = lastResult, inFlight.isEmpty, prompts.isEmpty, stopping?.awaitsExit != true else { return }
         if !result.isError, stopping == nil, let task = backgroundTasks.first(where: { $0.type != "local_bash" }) {
             return showActivity("Waiting for a subagent: \(AgentWords.short(task.description, 60))")
         }

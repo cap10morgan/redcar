@@ -28,6 +28,7 @@ enum AgentWords {
         case "EnterPlanMode": return "Starting a plan"
         case "ExitPlanMode": return "Finishing the plan"
         case "AskUserQuestion": return "Asking a question"
+        case "SubagentHandback": return "Reporting back"
         case "Skill": return (field("skill") ?? field("command")).map { "Using the \(short($0, 40)) skill" } ?? "Using a skill"
         case "ToolSearch": return "Finding the right tool"
         case "Monitor": return field("description").map { "Watching: \(short($0, 60))" } ?? "Waiting for something to happen"
@@ -63,7 +64,7 @@ enum AgentWords {
         let plain = ["add", "ask", "boot", "build", "check", "clean", "clear", "collect", "confirm", "connect", "convert", "count",
                      "detect", "dump", "echo", "edit", "extract", "fetch", "filter", "find", "format", "inspect", "install",
                      "join", "kill", "launch", "link", "list", "load", "look", "open", "peek", "poll", "print", "publish",
-                     "read", "rebuild", "render", "reset", "restart", "restore", "return", "revert", "search", "send", "show",
+                     "read", "rebuild", "render", "reset", "restart", "restore", "return", "revert", "search", "send", "show", "sleep",
                      "sort", "start", "switch", "test", "touch", "view", "wait", "watch", "work"]
         for verb in plain { table[verb] = verb.capitalized + "ing" }
         let dropsE = ["analyze", "archive", "change", "close", "combine", "compare", "compile", "compute", "configure", "create",
@@ -273,7 +274,15 @@ enum AgentWords {
     }
 
     private static func relative(_ path: String, to folder: String) -> String {
-        path.hasPrefix(folder + "/") ? String(path.dropFirst(folder.count + 1)) : (path as NSString).abbreviatingWithTildeInPath
+        // Claude reports real paths, so a project reached through a link has two.
+        for folder in [folder, realPath(folder)] where path.hasPrefix(folder + "/") { return String(path.dropFirst(folder.count + 1)) }
+        return (path as NSString).abbreviatingWithTildeInPath
+    }
+
+    private static func realPath(_ path: String) -> String {
+        guard let real = realpath(path, nil) else { return path }
+        defer { free(real) }
+        return String(cString: real)
     }
 }
 #endif

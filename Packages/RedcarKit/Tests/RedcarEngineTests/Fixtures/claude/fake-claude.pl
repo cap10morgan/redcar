@@ -71,6 +71,7 @@ sub act { my $c = shift;
     elsif ($c =~ /^limit (\d+)/) { out({ type => 'rate_limit_event', rate_limit_info => { status => 'rejected', resetsAt => $1 + 0, rateLimitType => 'five_hour', isUsingOverage => JSON::PP::false } }); result('Limit reached', is_error => JSON::PP::true, terminal_reason => 'api_error') }
     elsif ($c =~ /^subagent/) { sys('background_tasks_changed', tasks => [{ task_id => 'b1', task_type => 'local_agent', description => 'Look around' }]); result(text('Started one')); sleep 0.3;
         sys('background_tasks_changed', tasks => []); begin({ message => { content => 'say All done' } }) }
+    elsif ($c =~ /^delegate/) { sys('background_tasks_changed', tasks => [{ task_id => 'b2', task_type => 'local_agent', description => 'Take for ever' }]); result(text('Started one')) }
     elsif ($c =~ /^quiet/) { $busy = 0; sys('session_state_changed', state => 'idle') }
     elsif ($c =~ /^replay (\w+)/) { open(my $in, '<', "$ENV{FAKE_CAPTURES}/$1.jsonl") or die; @replay = <$in>; replay() }
     elsif ($c =~ /^noise/) { print "not json\n"; out({ type => 'brand_new', x => 1 }); out({ type => 'system', subtype => 'never_seen' }); print '{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"cut \ud83d here"},{"type":"odd"}]}}', "\n"; result('Done') }

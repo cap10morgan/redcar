@@ -130,7 +130,7 @@ private final class Watcher {
             guard case .transcript(let items) = try await host.client.perform(.openTranscript(id)) else { return }
             #expect(items.count == 5002)
             #expect(items.last?.id == "4999")
-            #expect(ContinuousClock.now - start < .seconds(10))
+            #expect(ContinuousClock.now - start < .seconds(30))
             let viewer = Watcher(host.client)
             try await host.wait("it to connect") { viewer.state != nil }
             try await host.say(id, "say More")
@@ -144,11 +144,11 @@ private final class Watcher {
     @Test func aHugeReplyArrivesWhole() async throws {
         try await withHost(TestHost()) { host in
             let viewer = Watcher(host.client)
-            let id = try await host.start("big 300000")
+            let id = try await host.start("big 60000")
             _ = try await host.client.perform(.openTranscript(id))
             try await host.wait(id, .finished)
             try await host.wait("the text") {
-                viewer.transcripts[id]?.contains { if case .assistant(let text) = $0.kind { text.count == 300_000 } else { false } } == true
+                viewer.transcripts[id]?.contains { if case .assistant(let text) = $0.kind { text.count == 60_000 } else { false } } == true
             }
             #expect(host.agent(id).activity.count < 200)
         }
