@@ -10,9 +10,9 @@ import RedcarModel
 enum LinkProtocol {
     /// Raise it with every change to these messages or to anything in RedcarModel they carry:
     /// the values are encoded as they are, so an older Redcar can't read a newer one's.
-    static let version = 1
+    static let version = 2
     /// The oldest version this Redcar can still talk to.
-    static let oldest = 1
+    static let oldest = 2
 
     /// Nil if both can talk.
     static func outdated(theirs: Version, ours: Version) -> LinkError.Outdated? {
@@ -74,11 +74,11 @@ enum Wire {
 
 extension HostCommand {
     /// Whether doing it twice is the same as doing it once. Everything else is carried out once
-    /// even if it arrives again. Opening a transcript has to run again after a reconnect, because
+    /// even if it arrives again. Loading a transcript has to run again after a reconnect, because
     /// it is what makes the host send that transcript's updates to this connection.
     var isRepeatable: Bool {
         switch self {
-        case .openTranscript, .closeTranscript, .loadChanges, .loadShipPlan, .searchFiles, .listSlashCommands, .previewTrigger: true
+        case .openTranscript, .loadTranscriptPart, .closeTranscript, .loadChanges, .loadShipPlan, .searchFiles, .listSlashCommands, .previewTrigger: true
         default: false
         }
     }

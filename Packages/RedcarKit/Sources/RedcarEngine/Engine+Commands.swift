@@ -48,6 +48,10 @@ extension Engine {
             // Before loading, so that nothing said meanwhile is missed.
             client.openTranscripts.insert(id)
             return .transcript(await session.transcript.all())
+        case .loadTranscriptPart(let id, let since, let before):
+            let session = try session(id)
+            client.openTranscripts.insert(id)
+            return .transcriptPart(await session.transcript.part(since: since, before: before))
         case .closeTranscript(let id):
             client.openTranscripts.remove(id)
             releaseTranscript(id)

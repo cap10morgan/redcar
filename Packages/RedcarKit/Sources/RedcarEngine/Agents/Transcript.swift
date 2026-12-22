@@ -12,7 +12,12 @@ final class Transcript {
     private let path: String
     /// Nil while it is only on disk.
     private var items: [TranscriptItem]?
+    /// Where each entry is, and at which revision it last changed. Kept when `items` aren't, so that a viewer who
+    /// comes back needs only what is new. After a restart the counting begins anew.
     private var places: [String: Int] = [:]
+    private var changed: [Int] = []
+    private var revision = 0
+    private var run = UUID()
     private var loading: Task<[TranscriptItem], Never>?
     /// Changed since `loading` began, so newer than what it will find.
     private var changedWhileLoading: [TranscriptItem] = []
@@ -54,13 +59,43 @@ final class Transcript {
         let loaded = await loading.value
         // Another caller may have finished the job while this one waited.
         if let items { return items }
-        items = loaded.map(endingCutOffTool)
-        places = Dictionary(loaded.enumerated().map { ($1.id, $0) }) { first, _ in first }
-        for item in changedWhileLoading { place(item) }
+        var all = loaded.map(endingCutOffTool)
+        var found = Dictionary(all.enumerated().map { ($1.id, $0) }) { first, _ in first }
+        for item in changedWhileLoading {
+            if let place = found[item.id] {
+                all[place] = item
+            } else {
+                found[item.id] = all.count
+                all.append(item)
+            }
+        }
+        if found != places {
+            // Nobody has counted these yet, or text that was still being written came in another order.
+            run = UUID()
+            revision += 1
+            places = found
+            changed = Array(repeating: revision, count: all.count)
+        }
+        items = all
         placeDrafts()
         changedWhileLoading = []
         self.loading = nil
         return items ?? []
+    }
+
+    /// The newest entries that changed after `since`, up to `size` characters of them, and before the place
+    /// `before` if an earlier part ended there.
+    func part(since: TranscriptMark?, before: Int?, size: Int = 200_000) async -> TranscriptPart {
+        let items = await all()
+        let isSameRun = since?.run == run, seen = isSameRun ? since?.revision ?? 0 : 0
+        var place = min(isSameRun ? before ?? items.count : items.count, items.count), entries: [TranscriptPart.Entry] = [], room = size
+        while place > 0, room > 0 || changed[place - 1] <= seen {
+            place -= 1
+            guard changed[place] > seen else { continue }
+            entries.append(.init(place: place, item: items[place]))
+            room -= items[place].size
+        }
+        return TranscriptPart(entries: entries.reversed(), mark: .init(run: run, revision: revision), rest: place)
     }
 
     private func endingCutOffTool(_ item: TranscriptItem) -> TranscriptItem {
@@ -126,20 +161,29 @@ final class Transcript {
     func unload() {
         guard loading == nil, drafts.isEmpty else { return }
         items = nil
-        places = [:]
     }
 
     private func place(_ item: TranscriptItem) {
-        guard items != nil else {
-            if loading != nil { changedWhileLoading.append(item) }
-            return
-        }
+        revision += 1
         if let place = places[item.id] {
+            changed[place] = revision
             items?[place] = item
         } else {
-            places[item.id] = items?.count
+            places[item.id] = changed.count
+            changed.append(revision)
             items?.append(item)
         }
+        if items == nil, loading != nil { changedWhileLoading.append(item) }
+    }
+}
+
+private extension TranscriptItem {
+    var size: Int {
+        let text = switch kind {
+        case .user(let text, _, _), .assistant(let text), .note(let text), .problem(let text): text.utf8.count
+        case .tool(let use): use.detail.utf8.count + (use.output?.utf8.count ?? 0)
+        }
+        return text + 200
     }
 }
 #endif

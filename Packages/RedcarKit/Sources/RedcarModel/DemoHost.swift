@@ -82,6 +82,10 @@ public actor DemoHost: HostClient {
         case .markRead(let id): try change(id) { $0.isUnread = false }; return .done
         case .remove(let id, _): send(.agentRemoved(id)); return .done
         case .openTranscript(let id): return .transcript(transcripts[id] ?? [])
+        case .loadTranscriptPart(let id, _, _):
+            let entries = (transcripts[id] ?? []).enumerated().map { TranscriptPart.Entry(place: $0, item: $1) }
+            // It counts anew each time, so whoever asks gets everything.
+            return .transcriptPart(TranscriptPart(entries: entries, mark: .init(run: UUID(), revision: 1), rest: 0))
         case .closeTranscript: return .done
         case .loadChanges: return .changes(Self.sampleChanges)
         case .draftTrigger(let text, let revising):

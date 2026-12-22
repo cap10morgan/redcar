@@ -77,6 +77,9 @@ public actor RemoteHost: HostClient {
     /// Set while the last try ended in a way that waiting won't fix.
     private var hopeless: LinkError?
     private var latest: HostState?
+    /// The conversations that are open, and who is loading them.
+    private var transcripts: [Agent.ID: TranscriptCopy] = [:]
+    private var loads: [Agent.ID: (id: UUID, task: Task<[TranscriptItem], any Error>)] = [:]
     private var viewers: [UUID: AsyncStream<HostUpdate>.Continuation] = [:]
     private var watchers: [UUID: AsyncStream<Connection>.Continuation] = [:]
     private var pause: Promise<Void>?
@@ -195,6 +198,38 @@ public actor RemoteHost: HostClient {
 
     /// Always returns: with the answer, with an error in words, or because the caller was cancelled.
     public func perform(_ command: HostCommand) async throws -> HostResult {
+        switch command {
+        case .openTranscript(let id): return .transcript(try await transcript(id))
+        case .closeTranscript(let id):
+            transcripts[id] = nil
+            loads.removeValue(forKey: id)?.task.cancel()
+        default: break
+        }
+        return try await send(command)
+    }
+
+    /// Brings a conversation here piece by piece, so that answers and news get through in between. Viewers see
+    /// the newest part at once, as an update. Whoever asks while it is under way gets the same, with what is new.
+    private func transcript(_ id: Agent.ID) async throws -> [TranscriptItem] {
+        transcripts[id, default: .init()].mayBeBehind()
+        if let load = loads[id] { return try await load.task.value }
+        let load = UUID()
+        let task = Task {
+            defer { if loads[id]?.id == load { loads[id] = nil } }
+            while let step = transcripts[id]?.next {
+                guard case .transcriptPart(let part) = try await send(.loadTranscriptPart(id, since: step.since, before: step.before)) else { throw LinkError.badMessage }
+                // Closed meanwhile, and perhaps opened again by someone else.
+                try Task.checkCancellation()
+                let news = transcripts[id]?.take(part, for: step) ?? []
+                if !news.isEmpty { for viewer in viewers.values { viewer.yield(.transcript(id, news)) } }
+            }
+            return transcripts[id]?.items ?? []
+        }
+        loads[id] = (load, task)
+        return try await task.value
+    }
+
+    private func send(_ command: HostCommand) async throws -> HostResult {
         // Refused before it leaves: a sign-in token has no business on the network.
         guard !command.isForHostOnly else { throw HostError("Only \(name) itself can change this.") }
         guard !isStopped else { throw HostError("\(name) was removed from this device.") }
