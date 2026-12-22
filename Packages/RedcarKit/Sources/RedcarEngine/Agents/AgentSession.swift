@@ -403,7 +403,9 @@ final class AgentSession {
 
     /// Sends a message now, or lines it up behind the work in progress.
     private func send(_ text: String, images: [Data] = [], from actor: Requester) {
-        let isBusy = isTurnOpen || agent.state == .queued
+        // What it asked before Redcar was restarted is still to be answered, and the message comes after that.
+        let isAsking = agent.state == .waiting && prompts.isEmpty && work.openQuestion == nil && agent.request?.isAnsweredByChoice == true
+        let isBusy = isTurnOpen || agent.state == .queued || isAsking
         // The opening prompt comes first, if it hasn't been shown yet.
         let showsNow = !isBusy && work.start?.isInTranscript != false
         work.outbox.append(.init(text: text, images: images, answeredBy: actor.triggerName, isInTranscript: showsNow))
@@ -417,7 +419,7 @@ final class AgentSession {
         }
         syncQueuedMessages()
         save()
-        if agent.state == .queued { return }
+        if agent.state == .queued || isAsking { return }
         // A permission or plan is still waiting for its yes or no; the message comes after it.
         if !isBusy || agent.state == .waiting && prompts.isEmpty { setWorking(process == nil ? "Starting Claude Code" : "Thinking") }
         wake()
@@ -605,7 +607,8 @@ final class AgentSession {
     /// The process that asked has gone, and Claude Code does not ask again after `--resume`. A message
     /// that repeats the question does the job.
     private func answerAfterRestart(_ request: Agent.Request, _ answer: CheckedAnswer, from actor: Requester) {
-        work.outbox.append(.init(text: answer.repeating(request), images: answer.images, answeredBy: actor.triggerName, isInTranscript: true))
+        // Ahead of what was written for later.
+        work.outbox.insert(.init(text: answer.repeating(request), images: answer.images, answeredBy: actor.triggerName, isInTranscript: true), at: 0)
         transcript.add(.user(text: answer.words, answeredBy: actor.triggerName, imageCount: answer.images.count), at: now())
         setWorking("Starting Claude Code")
         if case .permission(let permission) = request.kind, case .yes(let always) = answer { givenYes = (permission, always) }
@@ -1309,5 +1312,15 @@ extension Agent.Request {
 extension String {
     var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
     var nonEmpty: String? { isEmpty ? nil : self }
+}
+
+private extension Agent.Request {
+    /// A yes, a no or a choice, and not just the next message.
+    var isAnsweredByChoice: Bool {
+        switch kind {
+        case .questions, .permission, .plan: true
+        case .start, .message: false
+        }
+    }
 }
 #endif

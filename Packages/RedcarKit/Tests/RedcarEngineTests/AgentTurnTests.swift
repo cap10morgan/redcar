@@ -86,6 +86,23 @@ import Testing
         }
     }
 
+    @Test(arguments: ["permit ls", "plan Do it", "ask Which color?"])
+    func alsoWhenRedcarWasRestarted(_ prompt: String) async throws {
+        let before = try TestHost()
+        let id = try await before.start(prompt)
+        try await before.wait(id, .waiting)
+        try await withHost(before.restarted()) { host in
+            let request = try #require(host.agent(id).request)
+            try await host.say(id, "say By the way")
+            #expect(host.agent(id).state == .waiting && host.agent(id).request == request)
+            #expect(host.agent(id).queuedMessages == ["say By the way"] && host.launches.count == 1)
+            try await host.reply(id, prompt.hasPrefix("ask") ? .answers(["Which color?": ["Blue"]]) : .allow)
+            try await host.wait("the end") { host.agent(id).outcome == "By the way" }
+            // First the answer, then what was written for later.
+            #expect(host.said.count >= 2 && host.said.last == "say By the way" && host.said.dropLast().last?.hasPrefix("You ") == true)
+        }
+    }
+
     @Test func anAnswerTakenBackLeavesTheQuestionOpen() async throws {
         try await withHost(TestHost()) { host in
             let id = try await host.start("aside works Which database should I use?")
