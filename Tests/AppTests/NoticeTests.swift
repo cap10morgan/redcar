@@ -191,6 +191,12 @@ private actor FakeHost: HostClient {
         #expect(model.screen == .agents && model.selectedAgent == .init(host: hostID, agent: one) && shown == 1)
         await notifier.respond(.option(9), to: .init(place: .morning, host: hostID))
         #expect(model.screen == .morning)
+        var pages: [URL] = []
+        notifier.openPage = { pages.append($0) }
+        let pull = URL(string: "https://github.com/example/shop/pull/7")!
+        await notifier.respond(.open, to: .init(place: .triggers, host: hostID, url: pull))
+        await notifier.respond(.open, to: .init(place: .triggers, host: hostID, url: URL(string: "file:///tmp/run.command")!))
+        #expect(pages == [pull] && model.screen == .triggers)
     }
 }
 

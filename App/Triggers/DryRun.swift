@@ -69,12 +69,17 @@ struct DryRun: View {
             let count = preview.matches.count
             Text(count == 1 ? "1 thing matches now, and won’t fire. It fires when something new matches." : "\(count) things match now, and won’t fire. It fires when something new matches.")
             ForEach(preview.matches.prefix(5)) { match in
-                if let url = match.url {
-                    Link(destination: url) { Text(match.title).frame(maxWidth: .infinity, alignment: .leading) }
-                        .foregroundStyle(.primary)
-                        .accessibilityHint("Opens in your browser")
-                } else {
-                    Text(match.title)
+                VStack(alignment: .leading, spacing: 2) {
+                    if let url = match.url {
+                        Link(destination: url) { Text(match.title).frame(maxWidth: .infinity, alignment: .leading) }
+                            .foregroundStyle(.primary)
+                            .accessibilityHint("Opens in your browser")
+                    } else {
+                        Text(match.title)
+                    }
+                    if let note = match.note {
+                        Label(note, systemImage: "exclamationmark.circle").font(.callout).foregroundStyle(.secondary)
+                    }
                 }
             }
             if count > 5 { Text("And \(count - 5) more").foregroundStyle(.secondary) }

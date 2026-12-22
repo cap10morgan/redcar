@@ -61,6 +61,11 @@ extension GitWorker {
     }
 
     public func pullRequests(project: String, branches: [String]) async -> [String: Agent.PullRequest] {
+        await pullRequests(project: project, branches: branches, includingEarlier: false)
+    }
+
+    /// With `includingEarlier`, also those that are over and that the branch has gone on from since.
+    func pullRequests(project: String, branches: [String], includingEarlier: Bool) async -> [String: Agent.PullRequest] {
         guard !branches.isEmpty, let git = try? await checkout(project), let remote = await git.remoteURL() else { return [:] }
         // Pull requests from the default branch are releases and the like, never an agent's.
         let base = await git.base()?.name
@@ -79,8 +84,9 @@ extension GitWorker {
             let own = candidates.filter { $0.isFrom(owner: origin?.owner) }
             if let open = own.first(where: { $0.state == "OPEN" }) {
                 found[branch] = open.model
-            } else if let latest = own.first, await !isStale(latest, branch: branch, in: git) {
-                found[branch] = latest.model
+            } else if let latest = own.first {
+                let isStale = includingEarlier ? false : await isStale(latest, branch: branch, in: git)
+                if !isStale { found[branch] = latest.model }
             }
         }
         return found

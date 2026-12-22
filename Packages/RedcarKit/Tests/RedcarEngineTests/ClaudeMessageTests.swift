@@ -61,6 +61,7 @@ import Testing
         let permission = AgentWords.permission(for: request)
         #expect(permission.detail == "mkdir one")
         #expect(permission.alwaysRule == "Bash(mkdir one *)")
+        #expect(permission.alwaysRules == ["Bash(mkdir one *)"])
         // Writing a file only comes with "accept all edits", which is never offered as a rule.
         let write = try #require(requests(try capture("perm_write_suggest")).first)
         #expect(AgentWords.permission(for: write).alwaysRule == nil)

@@ -120,7 +120,7 @@ import Testing
             let once = try await host.start("permit mkdir a")
             try await host.wait(once, .waiting)
             guard case .permission(let permission)? = host.agent(once).request?.kind else { Issue.record("No request"); return }
-            #expect(permission == .init(tool: "Bash", detail: "mkdir a", alwaysRule: "Bash(mkdir a *)"))
+            #expect(permission == .init(tool: "Bash", detail: "mkdir a", alwaysRule: "Bash(mkdir a *)", alwaysRules: ["Bash(mkdir a *)"]))
             try await host.reply(once, .allow)
             try await host.wait(once, .finished)
             #expect(host.decisions[0]["behavior"] == "allow")
@@ -194,7 +194,7 @@ import Testing
             try await host.say(id, "say Never")
             #expect(host.agent(id).queuedMessages == ["say Later", "say Never"])
             #expect(host.agent(id).state == .working)
-            _ = try await host.client.perform(.unqueueMessage(id, "say Never"))
+            #expect(try await host.client.perform(.unqueueMessage(id, "say Never")) == .message("say Never", images: []))
             #expect(host.agent(id).queuedMessages == ["say Later"])
             await #expect(throws: HostError.self) { _ = try await host.client.perform(.unqueueMessage(id, "say Never")) }
 

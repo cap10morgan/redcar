@@ -30,7 +30,7 @@ extension GitWorker {
         plan.suggestedMessage = title
         plan.suggestedTitle = subjects.count == 1 && status.isEmpty ? subjects[0] : title
         plan.suggestedBody = Self.body(for: agent, subjects: subjects, template: Self.pullRequestTemplate(in: top))
-        plan.pullRequest = await pullRequests(project: top, branches: [branch])[branch] ?? agent.pullRequest
+        plan.pullRequest = await pullRequests(project: top, branches: [branch], includingEarlier: agent.pullRequest != nil)[branch] ?? agent.pullRequest
         return plan
     }
 
@@ -42,7 +42,7 @@ extension GitWorker {
     /// An agent may have gone on working since the person looked. They said yes to what they saw.
     func check(_ plan: ShipPlan, in git: Git, _ parts: (ShipPlan) -> [String?]) async throws {
         guard parts(plan) == parts(try await facts(of: git)) else {
-            throw HostError("Something changed here after you looked, so nothing was done. Close this and open it again to see how things are now.")
+            throw HostError("Something changed here after you looked, so nothing was done. Have a look at how things are now, then try again.")
         }
     }
 

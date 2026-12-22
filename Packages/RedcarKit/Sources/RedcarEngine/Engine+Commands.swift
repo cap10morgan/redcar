@@ -11,7 +11,10 @@ extension Engine {
         case .reply(let id, let reply, let requestID):
             try await answer(id, reply, requestID: requestID, by: client)
         case .interrupt(let id): try session(id).stop(by: who, ending: false)
-        case .stop(let id): try session(id).stop(by: who, ending: true)
+        case .stop(let id):
+            let session = try session(id)
+            session.stop(by: who, ending: true)
+            await session.processEnds()
         case .resume(let id): try await resume(id, by: client)
         case .retitle(let id, let title):
             let session = try session(id)
@@ -34,8 +37,9 @@ extension Engine {
             note(client, "changed the effort of \(session.agent.title)", agent: id)
         case .unqueueMessage(let id, let text):
             let session = try session(id)
-            try await session.unqueue(text)
+            let images = try await session.unqueue(text)
             note(client, "took back a message to \(session.agent.title)", agent: id)
+            return .message(text, images: images)
         // Reading isn't recorded, not even from another device.
         case .markRead(let id): try session(id).markRead()
         case .remove(let id, let deletingWorktree): try await remove(id, deletingWorktree: deletingWorktree, by: client)

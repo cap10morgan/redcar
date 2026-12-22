@@ -308,17 +308,24 @@ private struct Recent: View {
 
 private struct ActivityRow: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
     let host: HostModel
     let activity: Activity
 
     var body: some View {
-        if let id = activity.agentID, host.agent(id) != nil {
-            Button { model.open(id, on: host.id) } label: { row }
-                .buttonStyle(.plain)
-                .accessibilityHint("Opens the conversation")
-        } else {
-            row
+        switch OverviewWords.destination(activity, in: host.state) {
+        case .agent(let id): button("Opens the conversation") { model.open(id, on: host.id) }
+        case .page(let url): button("Opens in your browser") { openURL(url) }
+        case .morning: button("Opens the morning summary") { model.screen = .morning }
+        case .trigger(let id): button("Opens the trigger") { model.open(trigger: id, on: host.id) }
+        case nil: row
         }
+    }
+
+    private func button(_ hint: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { row }
+            .buttonStyle(.plain)
+            .accessibilityHint(hint)
     }
 
     private var row: some View {

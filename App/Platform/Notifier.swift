@@ -27,6 +27,7 @@ final class Notifier {
     private var hasAsked = false
     private var watching: Task<Void, Never>?
     var showWindow: () -> Void = {}
+    var openPage: @MainActor (URL) -> Void = Notifier.openInBrowser
 
     /// - Parameter isLooking: whether Redcar's window is in front.
     init(model: AppModel, center: any NoticePosting = SystemNotices(), isLooking: @escaping @MainActor () -> Bool = Notifier.isWindowInFront) {
@@ -107,6 +108,7 @@ final class Notifier {
     }
 
     private func open(_ link: Notice.Link) {
+        if let url = link.url, url.scheme?.lowercased() == "https" { return openPage(url) }
         switch link.place {
         case .agent: if let agent = link.agent { model.open(agent, on: link.host) } else { model.screen = .agents }
         case .morning: model.screen = .morning
@@ -122,6 +124,14 @@ final class Notifier {
             do { try await Task.sleep(for: .milliseconds(250)) } catch { return nil }
         }
         return nil
+    }
+
+    static func openInBrowser(_ url: URL) {
+        #if os(macOS)
+        NSWorkspace.shared.open(url)
+        #else
+        UIApplication.shared.open(url)
+        #endif
     }
 
     static func isWindowInFront() -> Bool {

@@ -115,7 +115,8 @@ enum AgentWords {
         default:
             detail = input.text
         }
-        return Agent.Permission(tool: toolName(request.tool), detail: detail, alwaysRule: alwaysRule(in: request).map(ruleText))
+        let rules = alwaysRule(in: request).map(ruleTexts)
+        return Agent.Permission(tool: toolName(request.tool), detail: detail, alwaysRule: rules?.joined(separator: ", "), alwaysRules: rules)
     }
 
     /// The path of the file a tool wants to write, and the change as a unified diff.
@@ -162,15 +163,15 @@ enum AgentWords {
     /// next to others that switch the whole session's mode or open more folders; those are never sent.
     static func alwaysRule(in request: ClaudeMessage.ToolRequest) -> JSONValue? {
         request.suggestions.first {
-            $0["type"]?.string == "addRules" && $0["behavior"]?.string == "allow" && !ruleText($0).isEmpty
+            $0["type"]?.string == "addRules" && $0["behavior"]?.string == "allow" && !ruleTexts($0).isEmpty
         }
     }
 
-    private static func ruleText(_ suggestion: JSONValue) -> String {
+    private static func ruleTexts(_ suggestion: JSONValue) -> [String] {
         (suggestion["rules"]?.array ?? []).compactMap { rule in
             guard let tool = rule["toolName"]?.string else { return nil }
             return rule["ruleContent"]?.string.map { "\(tool)(\($0))" } ?? tool
-        }.joined(separator: ", ")
+        }
     }
 
     static func questions(in input: JSONValue) -> [Agent.Question] {
@@ -193,13 +194,14 @@ enum AgentWords {
     /// The request as an agent's one line in a list.
     static func asking(_ request: Agent.Request) -> String {
         guard case .permission(let permission) = request.kind else { return short(request.summary, 200) }
-        return switch permission.tool {
+        let words = switch permission.tool {
         case "Bash", "PowerShell": "Wants to run \(short(permission.detail, 120))"
         case "Edit", "MultiEdit", "NotebookEdit": "Wants to edit \((permission.path as NSString).lastPathComponent)"
         case "Write": "Wants to write \((permission.path as NSString).lastPathComponent)"
         case "Read": "Wants to read \((permission.path as NSString).lastPathComponent)"
         default: request.summary
         }
+        return words.showingHiddenCharacters
     }
 
     // MARK: How it ended

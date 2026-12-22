@@ -33,7 +33,18 @@ private struct ProjectRow: View {
 
     var body: some View {
         DisclosureGroup(isExpanded: $isOpen) {
-            if project.isGitRepository {
+            if project.isGitRepository, !host.isLocal {
+                // It runs with nobody asked, so the Mac takes it from nobody else.
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Setup script")
+                    if project.setupScript.isEmpty {
+                        Text("None").foregroundStyle(.secondary)
+                    } else {
+                        Text(project.setupScript).font(.callout.monospaced()).textSelection(.enabled)
+                    }
+                    Text("You can change this at \(host.state.host.name) itself.").font(.footnote).foregroundStyle(.secondary)
+                }
+            } else if project.isGitRepository {
                 WideField("Setup script", text: $script, prompt: "npm install", isCode: true, isWhole: true) {
                     Text("Runs in each new worktree before its agent starts.")
                 }

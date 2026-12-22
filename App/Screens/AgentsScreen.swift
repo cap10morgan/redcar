@@ -44,7 +44,7 @@ struct SelectedAgentView: View {
         if let ref = model.selectedAgent {
             OpenAgentView(ref: ref).id(ref)
         } else {
-            ContentUnavailableView("No Agent Selected", systemImage: "bubble.left.and.bubble.right", description: Text("Choose an agent to see its conversation."))
+            ContentUnavailableView("No agent selected", systemImage: "bubble.left.and.bubble.right", description: Text("Choose an agent to see its conversation."))
         }
     }
 }
@@ -67,7 +67,7 @@ struct OpenAgentView: View {
                     if isSeen { host.run(.markRead(agent.id)) }
                 }
         } else {
-            ContentUnavailableView("This Agent Is Gone", systemImage: "bubble.left.and.bubble.right", description: Text("It was removed, or its Mac isn’t connected."))
+            ContentUnavailableView("This agent is gone", systemImage: "bubble.left.and.bubble.right", description: Text("It was removed, or its Mac isn’t connected."))
         }
     }
 }

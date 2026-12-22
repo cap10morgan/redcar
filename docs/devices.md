@@ -21,6 +21,11 @@ success.
 To take access away, remove the device in the Mac's Devices list. Its connection ends at once, what
 it asked for and is still being prepared is cancelled, and it can't come back without pairing again.
 Agents it started before are ordinary agents and keep going; stop them yourself if you want to.
+Triggers it added or changed stay too, so look through Triggers after removing a device you no longer
+trust.
+
+A device can't turn on a trigger that runs a script, change the script of one that is on, or change a
+project's setup script. Those run with nobody asked, so they take someone at the Mac.
 
 ## Away from home, with Tailscale
 

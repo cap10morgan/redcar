@@ -38,7 +38,7 @@ struct TriggerEditor: View {
         _when = State(initialValue: ConditionParts(trigger.when))
         _then = State(initialValue: ActionParts(trigger.then, settings: editing.host.state.settings))
         _notes = State(initialValue: editing.draft.notes)
-        needsProject = if case .startAgent(let plan) = trigger.then { plan.projectPath.isEmpty } else { false }
+        needsProject = if case .startAgent(let plan) = trigger.then { plan.projectPath.isEmpty && !trigger.findsProject } else { false }
     }
 
     var body: some View {
@@ -119,8 +119,8 @@ struct TriggerEditor: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-            } else if let missing = trigger.missing {
-                Label(missing, systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
+            } else if let obstacle {
+                Label(obstacle, systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
             }
             if let problem {
                 ProblemLabel(problem)
@@ -178,11 +178,13 @@ struct TriggerEditor: View {
         #endif
         ToolbarItem(placement: .confirmationAction) {
             Button(isOnAlready ? "Save" : "Turn On") { save(turnedOn: true) }
-                .disabled(trigger.missing != nil || isSaving || changing != nil)
-                .help(trigger.missing ?? "")
-                .accessibilityHint(trigger.missing ?? "")
+                .disabled(obstacle != nil || isSaving || changing != nil)
+                .help(obstacle ?? "")
+                .accessibilityHint(obstacle ?? "")
         }
     }
+
+    private var obstacle: String? { trigger.missing ?? trigger.needsItsMac(host) }
 
     private var isOnAlready: Bool { !isNew && original.isOn }
 

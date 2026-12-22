@@ -177,6 +177,8 @@ struct ShipSheet: View {
                 await load()
             } catch {
                 problem = (step, error.localizedDescription)
+                // It may have failed because things are no longer as shown.
+                await load()
             }
             running = nil
         }

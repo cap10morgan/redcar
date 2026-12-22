@@ -5,13 +5,20 @@ import SwiftUI
 struct ProjectPicker: View {
     let host: HostModel
     @Binding var path: String
+    /// Leaving it open means the project that a pull request or issue belongs to.
+    var findsItself = false
     @State private var isAdding = false
 
     private static let add = " add"
 
     var body: some View {
         Picker("Project", selection: choice) {
-            if path.isEmpty { Text("Choose a project").tag("") }
+            if findsItself {
+                Text("The one it belongs to").tag("")
+                Divider()
+            } else if path.isEmpty {
+                Text("Choose a project").tag("")
+            }
             ForEach(host.state.projects) { Text($0.name).tag($0.path) }
             if !path.isEmpty, !host.state.projects.contains(where: { $0.path == path }) {
                 Text((path as NSString).lastPathComponent).tag(path)

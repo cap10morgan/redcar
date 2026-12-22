@@ -13,6 +13,8 @@ struct Notice: Equatable, Identifiable {
         var request: String?
         /// Set when the answer is to one of Claude's questions.
         var question: String?
+        /// The ticket or pull request to open instead of anything in Redcar.
+        var url: URL?
         /// Buttons, in order. Empty means a typed reply at most.
         var options: [String] = []
     }
@@ -79,7 +81,7 @@ struct NoticePlanner {
         // "Tell me" triggers.
         for activity in state.recent where activity.kind == .fired && !before.activities.contains(activity.id) {
             guard let status = state.triggers.first(where: { $0.id == activity.triggerID }), case .notify = status.trigger.then else { continue }
-            let link = Notice.Link(place: activity.agentID == nil ? .triggers : .agent, host: state.host.id, agent: activity.agentID)
+            let link = Notice.Link(place: activity.agentID == nil ? .triggers : .agent, host: state.host.id, agent: activity.agentID, url: activity.agentID == nil ? activity.webPage : nil)
             news.notices.append(Notice(id: activity.id.uuidString, title: status.trigger.name, body: activity.text, link: link, makesSound: true))
         }
         return news
@@ -116,7 +118,7 @@ struct NoticePlanner {
                 notice.takesReply = true
                 if !question.allowsSeveral { notice.link.options = question.options.map(\.label) }
             // These start or allow something, so they are answered where all of it can be read.
-            case .permission(let permission): notice.body = "Wants to use \(permission.tool): \(permission.detail)"
+            case .permission(let permission): notice.body = "\(permission.summary): \(permission.detail)".showingHiddenCharacters
             case .start(let prompt): notice.body = "Wants to start. \(prompt)"
             case .plan: break
             }

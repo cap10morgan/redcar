@@ -35,7 +35,8 @@ xcodebuild -scheme Redcar -configuration Release -destination 'platform=macOS' -
 cp -R build/Build/Products/Release/Redcar.app /Applications/
 ```
 
-Triggers only fire while Redcar is open, so turn on "Open at login" in Settings.
+Triggers only fire while Redcar is open, so turn on "Open at login" in Settings. The same goes for
+anything an agent plans to come back to by itself later.
 
 ### On an iPhone or iPad
 

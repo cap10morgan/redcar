@@ -39,6 +39,17 @@ enum OverviewWords {
         }
     }
 
+    /// What a row in Recent opens.
+    enum Destination: Equatable { case agent(Agent.ID), page(URL), morning, trigger(Trigger.ID) }
+
+    static func destination(_ activity: Activity, in state: HostState) -> Destination? {
+        if let id = activity.agentID, state.agents.contains(where: { $0.id == id }) { return .agent(id) }
+        if let url = activity.webPage { return .page(url) }
+        if activity.kind == .summary { return .morning }
+        if let id = activity.triggerID, state.triggers.contains(where: { $0.id == id }) { return .trigger(id) }
+        return nil
+    }
+
     static func symbol(_ kind: Activity.Kind) -> String {
         switch kind {
         case .fired: "bolt"
@@ -70,4 +81,9 @@ enum OverviewWords {
         case .problem: "Problem"
         }
     }
+}
+
+extension Activity {
+    /// Its ticket or pull request, if that is something a browser can open safely.
+    var webPage: URL? { url?.scheme?.lowercased() == "https" ? url : nil }
 }

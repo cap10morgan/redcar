@@ -5,7 +5,7 @@ import RedcarModel
 extension Trigger {
     /// "When a Jira issue is assigned to you and In Progress, start an agent in corner-shop."
     func sentence(among triggers: [TriggerStatus] = []) -> String {
-        let sentence = "\(when.sentence(among: triggers)), \(then.sentence)"
+        let sentence = "\(when.sentence(among: triggers)), \(then.sentence(findsProject: findsProject))"
         // Quoted words may bring their own.
         return [".”", "!”", "?”", "…”"].contains(String(sentence.suffix(2))) ? sentence : sentence + "."
     }
@@ -90,10 +90,10 @@ extension Trigger.Schedule {
 
 extension Trigger.Action {
     /// "start an agent in corner-shop", lower case and without a full stop.
-    var sentence: String {
+    func sentence(findsProject: Bool = false) -> String {
         switch self {
         case .startAgent(let plan):
-            let place = plan.projectPath.isEmpty ? "" : " in \((plan.projectPath as NSString).lastPathComponent)"
+            let place = plan.projectPath.isEmpty ? (findsProject ? " in its project" : "") : " in \((plan.projectPath as NSString).lastPathComponent)"
             return plan.asksFirst ? "ask you, then start an agent\(place)" : "start an agent\(place)"
         case .reply(let text): return "answer “\(text.oneLine)”"
         case .notify(let text):

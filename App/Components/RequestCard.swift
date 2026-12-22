@@ -211,9 +211,11 @@ private struct PermissionRequest: View {
 
     var body: some View {
         let detail = permission.detail.showingHiddenCharacters
+        // Changes and settings files take more reading than a command.
+        let isLong = permission.diff != nil || detail.utf8.count > 600
         RequestText(permission.summary.showingHiddenCharacters)
-        ReadingBox(maxHeight: 140) {
-            Text(detail)
+        ReadingBox(maxHeight: isLong ? 300 : 140) {
+            Text(ChangeText.colored(detail, tool: permission.tool))
                 .font(.callout.monospaced())
                 .textSelection(.enabled)
         }
@@ -356,7 +358,7 @@ private struct StartRequest: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             RequestText("Wants to start in \(agent.projectName)")
-            Text("\(AgentWords.model(agent.model)), \(AgentWords.permissionDetail(agent.permissionMode).lowercasedFirst)")
+            Text("\(AgentWords.model(agent.model)). \(AgentWords.permissionDetail(agent.permissionMode)).")
                 .font(.callout)
                 .foregroundStyle(.secondary)
         }
@@ -453,6 +455,4 @@ private extension String {
         let trimmed = trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
     }
-
-    var lowercasedFirst: String { prefix(1).lowercased() + dropFirst() }
 }

@@ -433,7 +433,8 @@ final class AgentSession {
         save()
     }
 
-    func unqueue(_ text: String) async throws {
+    /// Returns the images that went with it.
+    func unqueue(_ text: String) async throws -> [Data] {
         let taken = HostError("Claude has already picked that message up.")
         guard let message = work.outbox.last(where: { !$0.isInTranscript && $0.text == text }) else { throw taken }
         if inFlight.contains(message.id), process != nil {
@@ -445,6 +446,7 @@ final class AgentSession {
         syncQueuedMessages()
         save()
         settleIfDone()
+        return message.images
     }
 
     private static let carryOn = "Continue where you left off."
@@ -670,6 +672,13 @@ final class AgentSession {
         case .finished, .failed, .stopped: break
         }
         if endsAfterTurn { endProcess() }
+    }
+
+    /// Waits for a process that `stop` has asked to end, so that something else can take over the conversation.
+    /// A turn that was open ends in its own time.
+    func processEnds() async {
+        guard !isTurnOpen, process != nil else { return }
+        await listening?.wait(atMost: timing.stopPatience + .seconds(2))
     }
 
     /// The person said no to a start that asked first.

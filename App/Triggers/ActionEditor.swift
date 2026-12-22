@@ -34,7 +34,7 @@ struct ActionEditor: View {
 
     @ViewBuilder private var agent: some View {
         WideField("What to tell the agent", text: $parts.plan.prompt, prompt: "Review {{url}}. Ask me what to do with the findings.") { details($parts.plan.prompt) }
-        if !hidesProject { ProjectPicker(host: host, path: $parts.plan.projectPath) }
+        if !hidesProject { ProjectPicker(host: host, path: $parts.plan.projectPath, findsItself: condition == .github) }
         ModelField(model: $parts.plan.model)
         EffortField(effort: $parts.plan.effort)
         PermissionModeField(mode: $parts.plan.permissionMode)
