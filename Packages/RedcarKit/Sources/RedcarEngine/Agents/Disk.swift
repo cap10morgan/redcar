@@ -19,6 +19,10 @@ final class Disk: Sendable {
         perform { try $0.save(value, path) }
     }
 
+    func saveList<T: Codable & Sendable>(_ list: [T], _ path: String) {
+        perform { try $0.saveList(list, path) }
+    }
+
     func remove(_ path: String) {
         queue.async { [storage] in storage.remove(path) }
     }
@@ -46,12 +50,13 @@ final class Disk: Sendable {
     }
 
     /// Everything in a transcript, with only the latest version of each entry, in the order they
-    /// first appeared. Lines that can't be read are skipped. Rewrites the file when most of it is old versions.
+    /// first appeared. Lines that can't be read are skipped. Rewrites the file when most of it is old versions,
+    /// unless it holds something that a newer Redcar could read.
     func loadTranscript(_ path: String) async -> [TranscriptItem] {
         await withCheckedContinuation { continuation in
             queue.async { [storage] in
-                let (items, lineCount) = Self.read(storage.url(path))
-                if lineCount > 200, lineCount > items.count * 2, let data = try? Self.lines(items) {
+                let (items, lineCount, isAllRead) = Self.read(storage.url(path))
+                if isAllRead, lineCount > 200, lineCount > items.count * 2, let data = try? Self.lines(items) {
                     try? data.write(to: storage.url(path), options: .atomic)
                 }
                 continuation.resume(returning: items)
@@ -83,14 +88,19 @@ final class Disk: Sendable {
         }
     }
 
-    private static func read(_ url: URL) -> (items: [TranscriptItem], lineCount: Int) {
-        guard let data = try? Data(contentsOf: url) else { return ([], 0) }
+    private static func read(_ url: URL) -> (items: [TranscriptItem], lineCount: Int, isAllRead: Bool) {
+        guard let data = try? Data(contentsOf: url) else { return ([], 0, true) }
         let decoder = Storage.decoder
         var items: [TranscriptItem] = []
         var places: [String: Int] = [:]
+        var isAllRead = true
         let lines = data.split(separator: UInt8(ascii: "\n"))
         for line in lines {
-            guard let item = try? decoder.decode(TranscriptItem.self, from: Data(line)) else { continue }
+            guard let item = try? decoder.decode(TranscriptItem.self, from: Data(line)) else {
+                // Half a line is what a crash leaves behind, and no loss.
+                if JSONValue(data: Data(line)) != nil { isAllRead = false }
+                continue
+            }
             if let place = places[item.id] {
                 items[place] = item
             } else {
@@ -98,7 +108,7 @@ final class Disk: Sendable {
                 items.append(item)
             }
         }
-        return (items, lines.count)
+        return (items, lines.count, isAllRead)
     }
 }
 #endif

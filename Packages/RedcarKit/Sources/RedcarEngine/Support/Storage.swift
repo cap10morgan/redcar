@@ -23,7 +23,7 @@ public struct Storage: Sendable {
         let url = url(path)
         guard let data = try? Data(contentsOf: url) else {
             let folder = url.deletingLastPathComponent()
-            for name in Self.setAside(in: folder).filter({ $0.hasPrefix(url.lastPathComponent + ".") }).sorted().reversed() {
+            for name in Self.setAside(in: folder).filter({ $0.hasPrefix(url.lastPathComponent + ".unreadable-") }).sorted().reversed() {
                 let aside = folder.appending(path: name)
                 guard let data = try? Data(contentsOf: aside), let value = try? Self.decoder.decode(type, from: data) else { continue }
                 try? FileManager.default.moveItem(at: aside, to: url)
@@ -40,7 +40,48 @@ public struct Storage: Sendable {
         }
     }
 
-    /// Every file that was set aside and hasn't come back, below `root`.
+    /// A list, where something that can't be read costs only itself. `saveList` keeps it in the file for a version of
+    /// Redcar that can read it. The file as it was is copied as well, once.
+    func loadList<T: Codable & Identifiable>(_ type: T.Type, _ path: String) -> [T]? {
+        guard let entries = load([Entry<T>].self, path) else { return nil }
+        let unread = Set(entries.compactMap(\.unread)), url = url(path), folder = url.deletingLastPathComponent()
+        let copied = Self.setAside(in: folder).filter { $0.hasPrefix(url.lastPathComponent + Self.partly) }.flatMap {
+            (try? Self.decoder.decode([JSONValue].self, from: Data(contentsOf: folder.appending(path: $0)))) ?? []
+        }
+        if !unread.isSubset(of: copied) {
+            try? FileManager.default.copyItem(at: url, to: folder.appending(path: url.lastPathComponent + Self.partly + "\(Int(Date.now.timeIntervalSince1970))"))
+        }
+        // It may have been made anew while the old one couldn't be read.
+        var seen: Set<T.ID> = []
+        return entries.compactMap(\.value).filter { seen.insert($0.id).inserted }
+    }
+
+    static let partly = ".partly-unreadable-"
+
+    func saveList<T: Codable>(_ list: [T], _ path: String) throws {
+        let saved = (try? Self.decoder.decode([Entry<T>].self, from: Data(contentsOf: url(path)))) ?? []
+        try save(list.map(Entry.read) + saved.filter { $0.unread != nil }, path)
+    }
+
+    private enum Entry<Value: Codable>: Codable {
+        case read(Value), unread(JSONValue)
+
+        var value: Value? { if case .read(let value) = self { value } else { nil } }
+        var unread: JSONValue? { if case .unread(let json) = self { json } else { nil } }
+
+        init(from decoder: any Decoder) throws {
+            if let value = try? Value(from: decoder) { self = .read(value) } else { self = .unread(try JSONValue(from: decoder)) }
+        }
+
+        func encode(to encoder: any Encoder) throws {
+            switch self {
+            case .read(let value): try value.encode(to: encoder)
+            case .unread(let json): try json.encode(to: encoder)
+            }
+        }
+    }
+
+    /// Every file that was set aside or copied because of something in it that couldn't be read, below `root`.
     func setAside() -> Set<String> {
         let agents = (try? FileManager.default.contentsOfDirectory(atPath: url("agents").path)) ?? []
         return Set(["", "triggers/"] + agents.map { "agents/\($0)/" }).reduce(into: []) { found, folder in
@@ -49,7 +90,7 @@ public struct Storage: Sendable {
     }
 
     private static func setAside(in folder: URL) -> [String] {
-        ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0.contains(".unreadable-") }
+        ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0.contains("unreadable-") }
     }
 
     public func save(_ value: some Encodable, _ path: String) throws {

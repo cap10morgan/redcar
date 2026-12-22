@@ -318,7 +318,7 @@ extension Engine {
         guard projects != state.projects else { return }
         let hasMore = projects.count > state.projects.count
         publish(.projects(projects))
-        disk.save(projects, "projects.json")
+        disk.saveList(projects, "projects.json")
         if hasMore { Task { await findMissingProjects() } }
     }
 
