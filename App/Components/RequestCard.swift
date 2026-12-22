@@ -467,7 +467,7 @@ private struct ReadingBox<Content: View>: View {
 
     var body: some View {
         FittingScrollView(maxHeight: maxHeight, startsAtEnd: startsAtEnd) { content.padding(10) }
-            .background(.quinary, in: .rect(cornerRadius: 8))
+            .background(.quietFill, in: .rect(cornerRadius: 8))
     }
 }
 

@@ -268,7 +268,6 @@ struct Composer: View {
         .buttonStyle(.plain)
         .font(.callout)
         .foregroundStyle(.secondary)
-        .fixedSize()
         .help("These go with your next message")
     }
 

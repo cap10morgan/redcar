@@ -41,37 +41,61 @@ struct ChangesView: View {
     // MARK: Bar
 
     private var bar: some View {
-        HStack(spacing: 10) {
-            Picker("Show", selection: Binding(get: { model.scope }, set: { model.changeScope(to: $0) })) {
-                Text("Branch").tag(Changes.Scope.branch)
-                Text("Uncommitted").tag(Changes.Scope.uncommitted)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                scopePicker
+                summary
+                Spacer(minLength: 0)
+                shipButton
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
-            .help(model.scope == .branch ? "Everything since \(model.base.isEmpty ? "the branch began" : model.base)" : "Not committed yet")
-            if let files = model.files, !files.isEmpty {
-                if isWide {
-                    Text(files.count == 1 ? "1 file" : "\(files.count) files").foregroundStyle(.secondary)
-                    ChangeCounts(added: files.reduce(0) { $0 + $1.file.added }, removed: files.reduce(0) { $0 + $1.file.removed })
-                } else {
-                    Menu(files.count == 1 ? "1 file" : "\(files.count) files") {
-                        ForEach(files) { file in Button(file.name) { jump(to: file.id) } }
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
+            VStack(alignment: .leading, spacing: 8) {
+                scopePicker
+                HStack(spacing: 10) {
+                    summary
+                    Spacer(minLength: 0)
+                    shipButton
                 }
             }
-            if model.isLoading, model.files != nil { ProgressView().controlSize(.small) }
-            Spacer(minLength: 0)
-            Button(action: ship) {
-                if isWide { Text("Commit and Push…") } else { Text("Commit…") }
-            }
-            .fixedSize()
         }
         .font(.callout)
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
+    }
+
+    private var scopePicker: some View {
+        Picker("Show", selection: Binding(get: { model.scope }, set: { model.changeScope(to: $0) })) {
+            Text("Branch").tag(Changes.Scope.branch)
+            Text("Uncommitted").tag(Changes.Scope.uncommitted)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize()
+        .help(model.scope == .branch ? "Everything since \(model.base.isEmpty ? "the branch began" : model.base)" : "Not committed yet")
+    }
+
+    @ViewBuilder private var summary: some View {
+        if let files = model.files, !files.isEmpty {
+            let count = files.count == 1 ? "1 file" : "\(files.count) files"
+            if isWide {
+                Text(count).foregroundStyle(.secondary)
+                ChangeCounts(added: files.reduce(0) { $0 + $1.file.added }, removed: files.reduce(0) { $0 + $1.file.removed })
+            } else {
+                Menu {
+                    ForEach(files) { file in Button(file.name) { jump(to: file.id) } }
+                } label: {
+                    MenuLabel(title: count)
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .fixedSize()
+            }
+        }
+        if model.isLoading, model.files != nil { ProgressView().controlSize(.small) }
+    }
+
+    private var shipButton: some View {
+        Button(isWide ? "Commit and Push…" : "Commit…", action: ship).fixedSize()
     }
 
     // MARK: Content
@@ -301,7 +325,7 @@ private struct DiffLineView: View, @MainActor Equatable {
             .foregroundStyle(.secondary)
             .padding(.horizontal, 12)
             .padding(.vertical, 5)
-            .background(.quinary)
+            .background(.quietFill)
         case .note:
             Text(line.text)
                 .font(.caption)

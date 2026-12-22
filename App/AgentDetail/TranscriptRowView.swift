@@ -16,7 +16,7 @@ struct TranscriptRowView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
                 if model.currentMatch == row.item, !isGroup {
-                    RoundedRectangle(cornerRadius: 8).fill(.quinary).padding(.horizontal, -8)
+                    RoundedRectangle(cornerRadius: 8).fill(.quietFill).padding(.horizontal, -8)
                 }
             }
             .sheet(item: $selecting) { SelectableTextSheet(content: $0) }
@@ -116,7 +116,7 @@ private struct UserMessage: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .background(.quinary, in: .rect(cornerRadius: 14))
+            .background(.quietFill, in: .rect(cornerRadius: 14))
         }
         .help(date.formatted(date: .abbreviated, time: .shortened))
         .padding(.leading, 48)
@@ -135,10 +135,10 @@ private struct ToolGroupLine: View {
     var body: some View {
         DisclosureLine(isExpanded: isExpanded, toggle: toggle) {
             if let running = group.running {
-                ProgressView().controlSize(.mini).frame(width: 16)
+                ProgressView().controlSize(.mini).frame(minWidth: 16)
                 Text(running).lineLimit(1).truncationMode(.middle)
             } else {
-                Image(systemName: "square.stack.3d.up").frame(width: 16)
+                Image(systemName: "square.stack.3d.up").frame(minWidth: 16)
                 Text(group.summary).lineLimit(2)
             }
             if group.failures > 0 {
@@ -162,8 +162,8 @@ private struct ToolLine: View {
         VStack(alignment: .leading, spacing: 4) {
             DisclosureLine(isExpanded: isExpanded, toggle: toggle) {
                 switch tool.status {
-                case .running: ProgressView().controlSize(.mini).frame(width: 16)
-                case .done, .failed, .denied: Image(systemName: tool.verb.symbol).frame(width: 16)
+                case .running: ProgressView().controlSize(.mini).frame(minWidth: 16)
+                case .done, .failed, .denied: Image(systemName: tool.verb.symbol).frame(minWidth: 16)
                 }
                 Text("\(tool.verbText) \(Text(firstLine).font(.callout.monospaced()))")
                     .lineLimit(1)
@@ -213,7 +213,7 @@ private struct ToolLine: View {
         }
         .font(.callout.monospaced())
         .padding(10)
-        .background(.quinary, in: .rect(cornerRadius: 8))
+        .background(.quietFill, in: .rect(cornerRadius: 8))
         .padding(.leading, 24)
         .padding(.bottom, 6)
     }

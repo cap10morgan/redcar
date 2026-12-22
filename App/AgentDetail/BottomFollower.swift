@@ -5,6 +5,7 @@ import CoreGraphics
 struct BottomFollower: Equatable, Sendable {
     struct Position: Equatable, Sendable {
         var offset: CGFloat
+        /// Negative when scrolled past the end, as when the content has shrunk.
         var distanceToEnd: CGFloat
     }
 
@@ -14,17 +15,22 @@ struct BottomFollower: Equatable, Sendable {
     private var last: Position?
 
     /// Takes a new scroll position. Returns true if the view should scroll to the end now.
-    mutating func moved(to position: Position) -> Bool {
+    /// `isScrolling` is true while a person's finger, or the bounce after it, moves the view.
+    mutating func moved(to position: Position, isScrolling: Bool = false) -> Bool {
         defer { last = position }
-        if position.distanceToEnd <= Self.closeEnough {
-            isFollowing = true
-            return false
+        if let last {
+            let back = last.offset - position.offset
+            let farther = position.distanceToEnd - last.distanceToEnd
+            // Going back by exactly as much as the end got farther away is a person scrolling. Growing content
+            // and bars that change size also move the end, but not like that. A plain mouse wheel sends no phases,
+            // so `isScrolling` alone can't tell.
+            if back > 0.5, isScrolling ? farther > 0 : abs(farther - back) < 1 {
+                isFollowing = position.distanceToEnd <= Self.closeEnough
+                return false
+            }
         }
-        // Growing content increases the distance but doesn't move the offset back. Only a person does both.
-        if let last, position.offset < last.offset - 1, position.distanceToEnd > last.distanceToEnd {
-            isFollowing = false
-        }
-        return isFollowing
+        if position.distanceToEnd <= Self.closeEnough { isFollowing = true }
+        return isFollowing && !isScrolling && abs(position.distanceToEnd) > 1
     }
 
     /// For when something opens in place: what the person is looking at must stay put.

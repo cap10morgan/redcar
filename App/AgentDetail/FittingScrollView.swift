@@ -1,5 +1,10 @@
 import SwiftUI
 
+extension ShapeStyle where Self == Color {
+    /// Sets text apart from what is around it. Looks the same in lists, where `.quinary` turns darker.
+    static var quietFill: Color { .primary.opacity(0.055) }
+}
+
 /// As tall as its content up to `maxHeight`, then it scrolls. Nothing is ever cut off.
 struct FittingScrollView<Content: View>: View {
     let maxHeight: CGFloat

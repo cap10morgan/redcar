@@ -9,7 +9,8 @@ struct TranscriptView: View {
     /// Puts a queued message back in the composer.
     var takeBack: (String) -> Void
 
-    @State private var position = ScrollPosition(edge: .bottom)
+    private static let end = "end-of-conversation"
+    @State private var isScrolling = false
     @State private var follower = BottomFollower()
     @State private var showsJump = false
 
@@ -27,57 +28,58 @@ struct TranscriptView: View {
     }
 
     private func conversation(_ rows: [TranscriptRow]) -> some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(rows) { row in
-                    TranscriptRowView(row: row, isFirst: row.id == rows.first?.id, model: model) { follower.hold() }
-                }
-                // A running tool says what is going on by itself.
-                if agent.state == .working, rows.last?.isRunning != true { WorkingLine(activity: agent.activity) }
-                ForEach(Array(agent.queuedMessages.enumerated()), id: \.offset) { _, text in
-                    QueuedMessage(text: text) {
-                        host.run(.unqueueMessage(agent.id, text))
-                        takeBack(text)
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(rows) { row in
+                        TranscriptRowView(row: row, isFirst: row.id == rows.first?.id, model: model) { follower.hold() }
                     }
+                    // A running tool says what is going on by itself.
+                    if agent.state == .working, rows.last?.isRunning != true { WorkingLine(activity: agent.activity) }
+                    ForEach(Array(agent.queuedMessages.enumerated()), id: \.offset) { _, text in
+                        QueuedMessage(text: text) {
+                            host.run(.unqueueMessage(agent.id, text))
+                            takeBack(text)
+                        }
+                    }
+                    Color.clear.frame(height: 12).id(Self.end)
+                }
+                .readingColumn()
+                .padding(.top, 12)
+            }
+            .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .defaultScrollAnchor(.top, for: .alignment)
+            .onScrollPhaseChange { _, phase in isScrolling = phase != .idle }
+            .onScrollGeometryChange(for: BottomFollower.Position.self) { geometry in
+                let end = geometry.contentSize.height + geometry.contentInsets.bottom
+                // Short conversations never reach the end of the view.
+                let isShort = geometry.contentSize.height <= geometry.visibleRect.height - geometry.contentInsets.top - geometry.contentInsets.bottom
+                return .init(offset: geometry.visibleRect.minY, distanceToEnd: isShort ? 0 : end - geometry.visibleRect.maxY)
+            } action: { _, new in
+                if follower.moved(to: new, isScrolling: isScrolling) { proxy.scrollTo(Self.end, anchor: .bottom) }
+                if showsJump == follower.isFollowing { showsJump = !follower.isFollowing }
+            }
+            .onChange(of: model.target) { _, target in
+                guard let target else { return }
+                follower.hold()
+                proxy.scrollTo(target, anchor: .center)
+                model.target = nil
+            }
+            .overlay(alignment: .bottom) {
+                if showsJump {
+                    Button("Jump to Latest", systemImage: "arrow.down") {
+                        follower.resume()
+                        showsJump = false
+                        proxy.scrollTo(Self.end, anchor: .bottom)
+                    }
+                    .buttonStyle(.glass)
+                    .controlSize(.small)
+                    .padding(.bottom, 10)
+                    .transition(.opacity)
                 }
             }
-            .scrollTargetLayout()
-            .readingColumn()
-            .padding(.vertical, 12)
+            .animation(.easeOut(duration: 0.15), value: showsJump)
         }
-        .scrollPosition($position)
-        .defaultScrollAnchor(.bottom, for: .initialOffset)
-        .defaultScrollAnchor(.top, for: .alignment)
-        .onScrollGeometryChange(for: BottomFollower.Position.self) { geometry in
-            let end = geometry.contentSize.height + geometry.contentInsets.bottom
-            return .init(offset: geometry.visibleRect.minY, distanceToEnd: max(0, end - geometry.visibleRect.maxY))
-        } action: { _, new in
-            if follower.moved(to: new) { position.scrollTo(edge: .bottom) }
-            guard showsJump == follower.isFollowing else { return }
-            showsJump = !follower.isFollowing
-            // Otherwise the position still says "end", and the next message pulls the person back down.
-            if showsJump { position = ScrollPosition(idType: String.self) }
-        }
-        .onChange(of: model.target) { _, target in
-            guard let target else { return }
-            follower.hold()
-            position.scrollTo(id: target, anchor: .center)
-            model.target = nil
-        }
-        .overlay(alignment: .bottom) {
-            if showsJump {
-                Button("Jump to Latest", systemImage: "arrow.down") {
-                    follower.resume()
-                    showsJump = false
-                    withAnimation { position.scrollTo(edge: .bottom) }
-                }
-                .buttonStyle(.glass)
-                .controlSize(.small)
-                .padding(.bottom, 10)
-                .transition(.opacity)
-            }
-        }
-        .animation(.easeOut(duration: 0.15), value: showsJump)
         .environment(\.highlightedText, model.query)
         .accessibilityLabel("Conversation")
     }

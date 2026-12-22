@@ -156,7 +156,7 @@ private struct AgentPage: View {
     @ViewBuilder private var why: some View {
         if case .trigger(_, let name, let event, let url) = agent.reason {
             if let url {
-                Link(destination: url) { Text("\(event) \(Image(systemName: "arrow.up.right"))") }
+                Link(destination: url) { Text("\(event) \(Image(systemName: "arrow.up.right"))").multilineTextAlignment(.leading) }
                     .foregroundStyle(.secondary)
                     .help("Started by “\(name)”. Open \(url.absoluteString)")
             } else {
@@ -169,6 +169,12 @@ private struct AgentPage: View {
 
     private var place: some View {
         HStack(spacing: 14) {
+            if let used = agent.contextUsed {
+                Text("\(used, format: .percent.precision(.fractionLength(0))) context")
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+                    .help("How much of what Claude can keep in mind is used")
+            }
             if let branch = agent.branch {
                 Label(branch, systemImage: "arrow.triangle.branch")
                     .lineLimit(1)
@@ -432,7 +438,7 @@ private struct FindBar: View {
         .buttonStyle(.borderless)
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(.quinary, in: .rect(cornerRadius: 9))
+        .background(.quietFill, in: .rect(cornerRadius: 9))
         .onAppear { isFocused = true }
     }
 }

@@ -132,7 +132,7 @@ private struct CodeBlock: View {
             }
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         }
-        .background(.quinary, in: .rect(cornerRadius: 8))
+        .background(.quietFill, in: .rect(cornerRadius: 8))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Code block")
     }

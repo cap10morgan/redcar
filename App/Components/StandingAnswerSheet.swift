@@ -76,7 +76,7 @@ struct StandingAnswerSheet: View {
                 }
             }
             .formStyle(.grouped)
-            .navigationTitle("Always Answer Like This")
+            .navigationTitle("Always Answer")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
