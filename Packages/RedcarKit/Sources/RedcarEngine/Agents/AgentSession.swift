@@ -192,6 +192,12 @@ final class AgentSession {
     }
 
     func retitle(_ title: String) { update(touching: false) { $0.title = title } }
+    /// The project for `work.start?.repository`, now that there is one.
+    func setProject(_ path: String) {
+        work.start?.repository = nil
+        update(touching: false) { $0.projectPath = path; $0.workingPath = path }
+        save()
+    }
     func markRead() { update(touching: false) { $0.isUnread = false } }
     func setChanges(_ changes: Agent.ChangeCount?) { update(touching: false) { $0.changes = changes } }
     func setPullRequest(_ pull: Agent.PullRequest?) { update(touching: false) { $0.pullRequest = pull } }

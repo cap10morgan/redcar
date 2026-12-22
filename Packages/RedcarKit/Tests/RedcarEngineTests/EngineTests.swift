@@ -339,6 +339,67 @@ import Testing
         }
     }
 
+    @Test func signingInTriesTriggersAgainAtOnce() async throws {
+        try await withHost(TestHost()) { host in
+            _ = try await host.client.perform(.refreshServices)
+            var calls = host.watcher.watchCalls
+            _ = try await host.client.perform(.refreshServices)
+            #expect(host.watcher.watchCalls == calls)
+            _ = try await host.client.perform(.signInToJira(site: "acme", email: "me@example.com", token: "x"))
+            #expect(host.watcher.watchCalls > calls)
+            // As after “gh auth login” and Check Again.
+            host.services.claudeWorks.withLock { $0 = false }
+            _ = try await host.client.perform(.refreshServices)
+            calls = host.watcher.watchCalls
+            host.services.claudeWorks.withLock { $0 = true }
+            _ = try await host.client.perform(.refreshServices)
+            #expect(host.watcher.watchCalls > calls)
+        }
+    }
+
+    // MARK: Which project
+
+    private func pull(_ repo: String) -> TriggerEvent {
+        TriggerEvent(id: repo, title: "Add export", url: URL(string: "https://github.com/\(repo)/pull/212"), fields: ["repo": repo, "number": "212", "key": "x#212"], summary: "Pull request x#212 from sam")
+    }
+
+    @Test func aPullRequestIsReviewedInItsOwnProject() async throws {
+        try await withHost(TestHost()) { host in
+            let website = host.root.appending(path: "website").path
+            try FileManager.default.createDirectory(atPath: website, withIntermediateDirectories: true)
+            _ = try await host.client.perform(.addProject(path: host.project))
+            _ = try await host.client.perform(.addProject(path: website))
+            host.git.set { $0.repositories = [host.project: ["sam/shop", "acme/website"], website: ["Acme/Website"]] }
+            let trigger = try await host.add(Trigger(name: "Review", isOn: true, when: .github(query: "x"), then: .startAgent(AgentPlan(prompt: "say Reviewed", projectPath: "", usesWorktree: false))))
+            host.watcher.onFire?(trigger, pull("acme/website"))
+            try await host.wait("the agent") { host.engine.state.agents.first?.state == .finished }
+            #expect(host.engine.state.agents.first?.projectPath == website)
+            #expect(host.engine.state.recent.first { $0.kind == .fired }?.url?.absoluteString == "https://github.com/acme/website/pull/212")
+        }
+    }
+
+    @Test func withoutAProjectForItAnAgentWaits() async throws {
+        try await withHost(TestHost()) { host in
+            _ = try await host.client.perform(.addProject(path: host.project))
+            host.git.set { $0.repositories = [host.project: ["sam/shop"]] }
+            let trigger = try await host.add(Trigger(name: "Review", isOn: true, when: .github(query: "x"), then: .startAgent(AgentPlan(prompt: "say Reviewed", projectPath: ""))))
+            host.watcher.onFire?(trigger, pull("acme/tools"))
+            try await host.wait("the agent") { !host.engine.state.agents.isEmpty }
+            let id = host.engine.state.agents[0].id
+            #expect(host.agent(id).state == .waiting && host.agent(id).activity == "Add acme/tools as a project first")
+            await #expect(throws: HostError.self) { try await host.reply(id, .allow) }
+            #expect(host.agent(id).state == .waiting && host.launches.isEmpty)
+
+            let tools = host.root.appending(path: "tools").path
+            try FileManager.default.createDirectory(atPath: tools, withIntermediateDirectories: true)
+            host.git.set { $0.repositories[tools] = ["acme/tools"] }
+            _ = try await host.client.perform(.addProject(path: tools))
+            try await host.reply(id, .allow)
+            try await host.wait(id, .finished)
+            #expect(host.agent(id).projectPath == tools && host.agent(id).workingPath.hasPrefix(tools))
+        }
+    }
+
     // MARK: After a restart
 
     @Test func workThatWasCutOffCanBeResumed() async throws {

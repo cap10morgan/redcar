@@ -48,6 +48,16 @@ extension GitWorker {
         }.first
     }
 
+    public func repositories(at path: String) async -> [String] {
+        // "origin<TAB>git@github.com:owner/name.git (fetch)"
+        let remotes = ((try? await git(path).text(["remote", "-v"])) ?? "").split(separator: "\n").compactMap { line -> (name: Substring, address: String)? in
+            let parts = line.split(whereSeparator: \.isWhitespace)
+            return parts.count == 3 && parts[2] == "(fetch)" ? (parts[0], String(parts[1])) : nil
+        }
+        return (remotes.filter { $0.name == "origin" } + remotes.filter { $0.name != "origin" })
+            .compactMap { GitHubAddress($0.address) }.map { "\($0.owner)/\($0.name)" }
+    }
+
     public func pullRequests(project: String, branches: [String]) async -> [String: Agent.PullRequest] {
         guard !branches.isEmpty, let git = try? await checkout(project), let remote = await git.remoteURL() else { return [:] }
         // Pull requests from the default branch are releases and the like, never an agent's.
@@ -181,16 +191,17 @@ enum PullRequestQuery {
     }
 }
 
-/// Host and owner from any form a remote's address can take.
+/// Host, owner and name from any form a remote's address can take.
 struct GitHubAddress: Equatable {
     var host: String
     var owner: String
+    var name: String
 
     init?(_ remote: String) {
         // https://host/owner/repo.git, ssh://git@host:22/owner/repo.git or git@host:owner/repo.git
-        let match = remote.firstMatch(of: /^(?:[a-z+]+:\/\/)?(?:[^\/@]+@)?([^\/:@]+)(?::[0-9]+(?=\/))?[\/:]\/?([^\/]+)\/[^\/]+\/?$/)
+        let match = remote.firstMatch(of: /^(?:[a-z+]+:\/\/)?(?:[^\/@]+@)?([^\/:@]+)(?::[0-9]+(?=\/))?[\/:]\/?([^\/]+)\/([^\/]+?)(?:\.git)?\/?$/)
         guard let match else { return nil }
-        (host, owner) = (String(match.output.1).lowercased(), String(match.output.2))
+        (host, owner, name) = (String(match.output.1).lowercased(), String(match.output.2), String(match.output.3))
     }
 
     /// Nil for github.com, and for an alias from the ssh configuration, which `gh` can't use.

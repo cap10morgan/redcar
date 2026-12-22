@@ -12,9 +12,19 @@ struct FoundItem: Hashable, Sendable {
     /// What the service itself calls this item, for fetching more about it.
     var remoteID = ""
 
+    /// What it is remembered by. A key or an address changes when its project or repository is renamed.
+    var lastingID: String { remoteID.isEmpty ? id : remoteID }
+
     var event: TriggerEvent {
         TriggerEvent(id: id, title: title, url: url, fields: fields, summary: summary)
     }
+}
+
+/// Everything that matches one search.
+struct FoundList: Hashable, Sendable {
+    var items: [FoundItem]
+    /// Whose list it is, since "assigned to me" is someone else's after switching accounts. Empty if unknown.
+    var account = ""
 }
 
 /// Why a check didn't work, in words the user can act on.
@@ -22,10 +32,13 @@ struct CheckFailure: Error, Equatable {
     var message: String
     /// The service said not to come back sooner than this.
     var retryAfter: TimeInterval?
+    /// Nobody answered, as when the Mac has just woken and isn't online yet.
+    var isOffline = false
 
-    init(_ message: String, retryAfter: TimeInterval? = nil) {
+    init(_ message: String, retryAfter: TimeInterval? = nil, isOffline: Bool = false) {
         self.message = message
         self.retryAfter = retryAfter
+        self.isOffline = isOffline
     }
 
     init(_ error: any Error) {
@@ -41,7 +54,7 @@ struct CheckFailure: Error, Equatable {
 /// Somewhere that can be searched. Answers are all or nothing: a list that couldn't be read to
 /// the end is a failure, because a short list would look like items leaving.
 protocol ItemSource: Sendable {
-    func matches(_ queries: [String]) async -> [String: Result<[FoundItem], CheckFailure>]
+    func matches(_ queries: [String]) async -> [String: Result<FoundList, CheckFailure>]
     /// The same items with `details` filled in.
     func addingDetails(to items: [FoundItem]) async throws -> [FoundItem]
 }

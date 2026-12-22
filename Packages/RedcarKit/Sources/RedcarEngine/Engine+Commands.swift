@@ -9,10 +9,10 @@ extension Engine {
         case .startAgent(let title, let plan, let images):
             return .agent(try startAgent(title: title, plan, images: images, by: client))
         case .reply(let id, let reply, let requestID):
-            try answer(id, reply, requestID: requestID, by: client)
+            try await answer(id, reply, requestID: requestID, by: client)
         case .interrupt(let id): try session(id).stop(by: who, ending: false)
         case .stop(let id): try session(id).stop(by: who, ending: true)
-        case .resume(let id): try resume(id, by: client)
+        case .resume(let id): try await resume(id, by: client)
         case .retitle(let id, let title):
             let session = try session(id)
             let title = AgentWords.oneLine(title)
@@ -104,6 +104,8 @@ extension Engine {
         case .saveSettings(let settings): save(settings)
         case .signInToJira(let site, let email, let token):
             try await services.signInToJira(site: site, email: email, token: token)
+            // Its triggers may have been told to wait a while because nobody was signed in.
+            watchTriggers()
             await checkServices().value
         case .signOutOfJira:
             try await services.signOutOfJira()
@@ -144,23 +146,48 @@ extension Engine {
             agent.request = Agent.Request(kind: .start(prompt: plan.prompt))
             agent.activity = "Wants to start"
         }
-        let work = PendingWork(
+        var work = PendingWork(
             start: .init(prompt: plan.prompt, images: images, needsWorktree: plan.usesWorktree, slug: AgentWords.slug(title: title, event: event)),
             lineage: lineage, queuedAt: now()
         )
+        if plan.projectPath.isEmpty, let repository = event?.fields["repo"] {
+            // Starting it in another project would be worse than not starting it.
+            work.start?.repository = repository
+            agent.projectPath = repository
+            agent.workingPath = repository
+            agent.state = .waiting
+            agent.request = Agent.Request(kind: .start(prompt: plan.prompt))
+            agent.activity = "Add \(repository) as a project first"
+        }
         sessions[agent.id] = makeSession(SavedAgent(agent: agent, work: work), isNew: true)
         publish(.agent(agent))
-        if plan.asksFirst { record(.asked, "\(title) wants to start", agent: agent.id) }
-        touchProject(plan.projectPath)
+        if let repository = work.start?.repository {
+            record(.asked, "\(title) can’t start until \(repository) is a project", agent: agent.id)
+        } else {
+            if plan.asksFirst { record(.asked, "\(title) wants to start", agent: agent.id) }
+            touchProject(plan.projectPath)
+        }
         startQueued()
     }
 
-    private func answer(_ id: Agent.ID, _ reply: Reply, requestID: String?, by client: EngineClient) throws {
+    /// Finds the project of an agent that had none when it was made.
+    private func requireProject(_ session: AgentSession) async throws {
+        guard let repository = session.work.start?.repository else { return }
+        guard let path = await project(for: repository) else {
+            throw HostError("None of your projects is a checkout of \(repository). Add one, then start this agent.")
+        }
+        session.setProject(path)
+    }
+
+    private func answer(_ id: Agent.ID, _ reply: Reply, requestID: String?, by client: EngineClient) async throws {
         let session = try session(id)
         let title = session.agent.title
         if case .start = session.agent.request?.kind, let requestID, session.agent.request?.id == requestID {
             switch reply {
             case .allow, .allowAlways:
+                try await requireProject(session)
+                // Someone else may have answered meanwhile.
+                guard session.agent.request?.id == requestID else { return }
                 session.enqueue()
                 record(.started, "\(client.requester.name) let \(title) start", agent: id)
                 startQueued()
@@ -178,8 +205,9 @@ extension Engine {
         }
     }
 
-    private func resume(_ id: Agent.ID, by client: EngineClient) throws {
+    private func resume(_ id: Agent.ID, by client: EngineClient) async throws {
         let session = try session(id)
+        try await requireProject(session)
         try session.resume(by: client.requester)
         startQueued()
         note(client, "resumed \(session.agent.title)", agent: id)
@@ -314,17 +342,21 @@ extension Engine {
             }
             let found = await self.services.check(claudePath: self.state.settings.claudePath)
             guard !self.isShuttingDown else { return }
+            let ready = Self.ready(in: found), wasReady = Self.ready(in: self.state.services)
             if found != self.state.services { self.publish(.services(found)) }
+            if !ready.isSubset(of: wasReady) { self.watchTriggers() }
             self.releaseHeldStarters()
         }
         serviceCheck = task
         return task
     }
 
+    private static func ready(in services: [ServiceStatus]) -> Set<ServiceStatus.Service> {
+        Set(services.filter { if case .ready = $0.condition { true } else { false } }.map(\.service))
+    }
+
     private func releaseHeldStarters() {
-        guard !heldStarters.isEmpty, state.services.contains(where: {
-            if case .ready = $0.condition { $0.service == .claude } else { false }
-        }) else { return }
+        guard !heldStarters.isEmpty, Self.ready(in: state.services).contains(.claude) else { return }
         for var status in state.triggers where heldStarters.contains(status.id) {
             status.trigger.isOn = true
             publish(.trigger(status))

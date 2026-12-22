@@ -14,6 +14,8 @@ public struct Worktree: Hashable, Sendable {
 /// Everything Redcar does with git and `gh` in a project folder.
 public protocol GitWorking: Sendable {
     func project(at path: String) async throws -> Project
+    /// The GitHub repositories this is a checkout of, as `owner/name`, origin's first.
+    func repositories(at path: String) async -> [String]
     /// A peer folder `<repo>-<name>` on a new branch `redcar/<name>` from the freshly fetched default branch.
     func makeWorktree(for project: Project, name: String) async throws -> Worktree
     /// Throws, and removes nothing, if there is uncommitted or unpushed work.

@@ -55,6 +55,8 @@ struct PendingWork: Codable, Sendable {
         /// Name for the worktree and branch.
         var slug: String
         var isInTranscript = false
+        /// The GitHub repository it is about, as `owner/name`, when no project was found for it yet.
+        var repository: String?
     }
 
     struct Outgoing: Codable, Sendable {

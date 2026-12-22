@@ -199,8 +199,13 @@ public final class Engine {
     }
 
     @discardableResult
-    func record(_ kind: Activity.Kind, _ text: String, agent: Agent.ID? = nil, trigger: Trigger.ID? = nil) -> Activity {
-        let activity = Activity(date: now(), kind: kind, text: text, agentID: agent, triggerID: trigger)
+    func record(_ kind: Activity.Kind, _ text: String, agent: Agent.ID?, trigger: Trigger.ID?) -> Activity {
+        record(kind, text, agent: agent, trigger: trigger, url: nil)
+    }
+
+    @discardableResult
+    func record(_ kind: Activity.Kind, _ text: String, agent: Agent.ID? = nil, trigger: Trigger.ID? = nil, url: URL? = nil) -> Activity {
+        let activity = Activity(date: now(), kind: kind, text: text, agentID: agent, triggerID: trigger, url: url?.scheme == "https" ? url : nil)
         publish(.activity(activity))
         if saveRecent == nil, !isShuttingDown {
             saveRecent = Task { [weak self] in

@@ -295,6 +295,7 @@ import Testing
     }
 
     @Test func remotesOnDiskHaveNoOwnerToMatch() {
+        #expect(GitHubAddress("git@github.com:acme/web.site.git")?.name == "web.site" && GitHubAddress("https://github.com/acme/web/")?.name == "web")
         #expect(GitHubAddress("nonsense") == nil)
         #expect(GitHubAddress("") == nil)
         #expect(GitHubAddress("/Users/sam/origin.git") == nil)

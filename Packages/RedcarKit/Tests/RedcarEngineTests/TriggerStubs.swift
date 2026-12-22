@@ -31,7 +31,7 @@ final class StubClaude: ClaudeAnswering {
 /// A Jira or GitHub whose lists the test sets.
 final class StubSource: ItemSource {
     private struct State {
-        var lists: [String: Result<[FoundItem], CheckFailure>] = [:]
+        var lists: [String: Result<FoundList, CheckFailure>] = [:]
         var checks: [[String]] = []
         var detailsFailure: CheckFailure?
         var interruption: (@MainActor @Sendable () -> Void)?
@@ -39,13 +39,16 @@ final class StubSource: ItemSource {
     private let state = Mutex(State())
 
     var checks: [[String]] { state.withLock { $0.checks } }
-    func set(_ query: String, _ ids: [String]) { state.withLock { $0.lists[query] = .success(ids.map { FoundItem(id: $0, title: "Title \($0)", summary: "\($0) is ready") }) } }
+    func set(_ query: String, _ ids: [String], account: String = "") {
+        set(query, items: ids.map { FoundItem(id: $0, title: "Title \($0)", summary: "\($0) is ready") }, account: account)
+    }
+    func set(_ query: String, items: [FoundItem], account: String = "") { state.withLock { $0.lists[query] = .success(FoundList(items: items, account: account)) } }
     func fail(_ query: String, _ failure: CheckFailure) { state.withLock { $0.lists[query] = .failure(failure) } }
     func failDetails(_ failure: CheckFailure?) { state.withLock { $0.detailsFailure = failure } }
     /// Runs once, in the middle of the next check.
     func duringNextCheck(_ action: @escaping @MainActor @Sendable () -> Void) { state.withLock { $0.interruption = action } }
 
-    func matches(_ queries: [String]) async -> [String: Result<[FoundItem], CheckFailure>] {
+    func matches(_ queries: [String]) async -> [String: Result<FoundList, CheckFailure>] {
         let interruption = state.withLock { state in
             defer { state.interruption = nil }
             return state.interruption

@@ -169,6 +169,8 @@ final class FakeGit: GitWorking {
         var removed: [String] = []
         var pulls: [String: Agent.PullRequest] = [:]
         var pullCalls = 0
+        /// By project path.
+        var repositories: [String: [String]] = [:]
     }
 
     private let state = Mutex(Behaviour())
@@ -191,6 +193,7 @@ final class FakeGit: GitWorking {
         set { $0.removed.append(path) }
         try FileManager.default.removeItem(atPath: path)
     }
+    func repositories(at path: String) async -> [String] { behaviour.repositories[path] ?? [] }
     func changeCount(at path: String) async -> Agent.ChangeCount? { .init(files: 1, added: 2, removed: 3) }
     func changes(at path: String, scope: Changes.Scope) async throws -> Changes { Changes(base: path) }
     func shipPlan(for agent: Agent) async throws -> ShipPlan { ShipPlan(branch: agent.branch ?? "") }
@@ -212,6 +215,7 @@ final class FakeWatcher: TriggerWatching {
     var onFire: ((Trigger, TriggerEvent) -> Void)?
     var onStatus: ((TriggerStatus) -> Void)?
     var watched: [Trigger] = []
+    var watchCalls = 0
     var isStopped = false
     var asked: [(moment: Trigger.AgentCondition.Moment, text: String, among: [Trigger])] = []
     /// Matches slowly when set, so that a person can get in first.
@@ -219,7 +223,7 @@ final class FakeWatcher: TriggerWatching {
     /// Whether anything matches at all.
     var answers = true
 
-    func watch(_ triggers: [Trigger], everySeconds: Int) { watched = triggers }
+    func watch(_ triggers: [Trigger], everySeconds: Int) { watched = triggers; watchCalls += 1 }
     func stop() { isStopped = true }
     func checkNow(_ id: Trigger.ID) async {}
     func preview(_ trigger: Trigger) async -> TriggerPreview { TriggerPreview(problem: "previewed") }

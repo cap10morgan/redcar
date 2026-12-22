@@ -170,17 +170,18 @@ struct TriggerLiveTests {
     @Test func gitHubSearches() async throws {
         let client = GitHubClient()
         #expect(try await !client.login().isEmpty)
-        let results = await client.matches(["is:pr author:@me", "is:pr is:open review-requested:@me", "is:pr is:merged repo:cli/cli created:2024-01-01..2024-05-31", "is:pr", "is:pr status:bogus"])
+        let results = await client.matches(["is:pr author:@me", "is:pr is:open review-requested:@me", "is:pr is:merged repo:cli/cli created:2024-01-01..2024-05-31", "is:pr", "is:pr status:bogus", "is:issue is:open (repo:cli/go-gh OR repo:cli/oauth)"])
         for (query, result) in results.sorted(by: { $0.key < $1.key }) {
             switch result {
-            case .success(let items): print("GITHUB:", query, "->", items.count)
+            case .success(let list): print("GITHUB:", query, "->", list.items.count)
             case .failure(let failure): print("GITHUB:", query, "->", failure.message)
             }
         }
         #expect(results["is:pr"] == .failure(.tooMany))
-        let known = try #require(try results["is:pr is:merged repo:cli/cli created:2024-01-01..2024-05-31"]?.get())
+        #expect(try results["is:issue is:open (repo:cli/go-gh OR repo:cli/oauth)"]?.get().items.isEmpty == false)
+        let known = try #require(try results["is:pr is:merged repo:cli/cli created:2024-01-01..2024-05-31"]?.get().items)
         #expect(known.count > 100)
-        #expect(throws: CheckFailure.self) { try results["is:pr status:bogus"]?.get() }
+        #expect(throws: CheckFailure.self) { try results["is:pr status:bogus"]?.get().items }
         let detailed = try await client.addingDetails(to: Array(known.prefix(60)))
         #expect(detailed.contains { $0.fields["details"]?.isEmpty == false })
     }

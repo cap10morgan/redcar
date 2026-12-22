@@ -106,6 +106,8 @@ struct JiraClient: Sendable {
             struct History: Decodable, Sendable { var created: String; var author: Author?; var items: [Item] }
             var histories: [History]
         }
+        /// Stays the same when the issue moves to another project.
+        var id: String?
         var key: String
         var fields: Fields
         var changelog: Changelog?
@@ -152,10 +154,10 @@ struct JiraClient: Sendable {
         do {
             (data, response) = try await http.send(request)
         } catch let error as URLError where error.code == .cannotFindHost {
-            throw CheckFailure("Couldn’t find \(account.site.host() ?? "Jira"). Check the site name and your connection.")
+            throw CheckFailure("Couldn’t find \(account.site.host() ?? "Jira"). Check the site name and your connection.", isOffline: true)
         } catch {
             try Task.checkCancellation()
-            throw CheckFailure("Couldn’t reach Jira. Redcar will keep trying.")
+            throw CheckFailure("Couldn’t reach Jira. Redcar will keep trying.", isOffline: true)
         }
         // With a bad token Jira may answer as if nobody had asked, which looks like an empty list.
         let login = response.value(forHTTPHeaderField: "X-Seraph-LoginReason") ?? ""
@@ -182,7 +184,7 @@ struct JiraClient: Sendable {
 }
 
 extension JiraClient: ItemSource {
-    func matches(_ queries: [String]) async -> [String: Result<[FoundItem], CheckFailure>] {
+    func matches(_ queries: [String]) async -> [String: Result<FoundList, CheckFailure>] {
         let account: JiraAccount
         do {
             guard let saved = try self.account() else { throw CheckFailure(Self.signedOut) }
@@ -195,7 +197,8 @@ extension JiraClient: ItemSource {
                 group.addTask {
                     do {
                         let issues = try await search(Self.stableOrder(query), fields: ["summary", "status", "reporter"], as: account)
-                        return (query, Result<[FoundItem], CheckFailure>.success(issues.map { Self.item($0, site: account.site) }))
+                        let list = FoundList(items: issues.map { Self.item($0, site: account.site) }, account: "\(account.email) at \(account.site.absoluteString)")
+                        return (query, Result<FoundList, CheckFailure>.success(list))
                     } catch {
                         return (query, .failure(CheckFailure(error)))
                     }
@@ -228,7 +231,8 @@ extension JiraClient: ItemSource {
         fields["number"] = issue.key.split(separator: "-").last.map(String.init)
         return FoundItem(
             id: issue.key, title: issue.fields.summary ?? issue.key, url: site.appending(path: "browse/\(issue.key)"),
-            fields: fields, summary: issue.fields.status.map { "\(issue.key) is \($0.name)" } ?? issue.key
+            fields: fields, summary: issue.fields.status.map { "\(issue.key) is \($0.name)" } ?? issue.key,
+            remoteID: issue.id ?? ""
         )
     }
 

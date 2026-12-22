@@ -124,7 +124,7 @@ public struct TriggerWriter: TriggerWriting {
     Placeholders, filled in when it fires. jira: {{key}} {{title}} {{url}} {{author}} {{number}} {{details}}. github: {{key}} {{title}} {{url}} {{author}} {{number}} {{repo}} {{details}}. script: {{title}} {{url}} {{details}}. Agent events: {{title}} is what the agent was working on, {{details}} is what it said; a reply rarely needs them. schedule: none. Use no others.
 
     # Settings for startAgent
-    - `project`: the project the sentence names, also if it is named loosely. If it names none, or none fits, use null. Never guess from the subject.
+    - `project`: the project the sentence names, also if it is named loosely. If it names none, or none fits, use null; an agent for a github event then works in the project of that pull request or issue. Never guess from the subject.
     - `model`, `effort`, `permissionMode`, `ownWorktree`, `asksFirst`: null unless the sentence says something about them. "Ask me before starting" is asksFirst true. "Just make a plan" or "don’t change anything" is permissionMode plan. "Work directly in my folder" is ownWorktree false.
 
     # Name and notes
@@ -317,13 +317,14 @@ struct WrittenTrigger: Codable, Hashable, Sendable {
             if case .startAgent(let before)? = old?.then { plan = before }
             plan.prompt = Self.trimmed(text)
             if let project = context.project(project) { plan.projectPath = project.path }
-            else if plan.projectPath.isEmpty, context.projects.count == 1 { plan.projectPath = context.projects[0].path }
+            else if plan.projectPath.isEmpty, event != .github, context.projects.count == 1 { plan.projectPath = context.projects[0].path }
             if let model, !model.isEmpty { plan.model = model }
             if let effort { plan.effort = effort }
             if let permissionMode { plan.permissionMode = permissionMode }
             if let ownWorktree { plan.usesWorktree = ownWorktree }
             if let asksFirst { plan.asksFirst = asksFirst }
-            if plan.projectPath.isEmpty { notes.append("Choose the project the agent should work in.") }
+            // An agent for a pull request or issue works in the project it is in.
+            if plan.projectPath.isEmpty, event != .github { notes.append("Choose the project the agent should work in.") }
             then = .startAgent(plan)
         }
         let name = PromptTemplate.oneLine(name, limit: 80)

@@ -81,7 +81,8 @@ public struct Trigger: Codable, Hashable, Identifiable, Sendable {
 public struct AgentPlan: Codable, Hashable, Sendable {
     /// May contain `{{title}}`, `{{url}}`, `{{key}}`, `{{repo}}`, `{{number}}`, `{{author}}`, `{{details}}`.
     public var prompt: String
-    /// Folder on the host. Empty means "not chosen yet"; a trigger can't be turned on like that.
+    /// Folder on the host. Empty in a `github` trigger means the project whose repository the pull
+    /// request or issue is in. Elsewhere it means "not chosen yet", and the trigger can't be turned on.
     public var projectPath: String
     /// A Claude Code model alias or full name. Nil uses Claude Code's own default.
     public var model: String?

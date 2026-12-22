@@ -81,6 +81,7 @@ extension Engine {
         switch trigger.then {
         case .startAgent(let plan):
             guard !plan.prompt.trimmed.isEmpty else { throw HostError("Say what the agent should do before turning this on.") }
+            if case .github = trigger.when, plan.projectPath.isEmpty { break }
             guard !plan.projectPath.isEmpty else { throw HostError("Choose a project before turning this on.") }
             try requireFolder(plan.projectPath)
         case .reply(let text):
@@ -104,20 +105,40 @@ extension Engine {
         switch trigger.then {
         case .startAgent(var plan):
             let id = UUID()
-            record(.fired, event.summary, agent: id, trigger: trigger.id)
+            record(.fired, event.summary, agent: id, trigger: trigger.id, url: event.url)
             plan.prompt = render(trigger, event)
             var title = AgentWords.title(for: event)
             // Two agents with the same name would be hard to tell apart.
             if event.agentID != nil { title = AgentWords.short("\(trigger.name): \(title)", 80) }
-            launch(id: id, title: title, plan, images: [], reason: .trigger(id: trigger.id, name: trigger.name, event: event.summary, url: event.url), event: event, lineage: lineage)
+            let reason = Agent.Reason.trigger(id: trigger.id, name: trigger.name, event: event.summary, url: event.url)
+            guard plan.projectPath.isEmpty, let repository = event.fields["repo"] else {
+                return launch(id: id, title: title, plan, images: [], reason: reason, event: event, lineage: lineage)
+            }
+            Task { [plan, title] in
+                var plan = plan
+                plan.projectPath = await project(for: repository) ?? ""
+                guard !isShuttingDown else { return }
+                launch(id: id, title: title, plan, images: [], reason: reason, event: event, lineage: lineage)
+            }
         case .notify:
-            let activity = record(.fired, render(trigger, event), agent: event.agentID, trigger: trigger.id)
+            let activity = record(.fired, render(trigger, event), agent: event.agentID, trigger: trigger.id, url: event.url)
             onNotify?(activity)
         case .morningSummary:
             record(.fired, event.summary, agent: event.agentID, trigger: trigger.id)
             writeSummary()
         case .reply: break
         }
+    }
+
+    /// The project that is a checkout of this repository, by its origin first and then by its other remotes.
+    func project(for repository: String) async -> String? {
+        var second: String?
+        for project in state.projects where project.isGitRepository {
+            let remotes = await git.repositories(at: project.path).map { $0.lowercased() }
+            if remotes.first == repository.lowercased() { return project.path }
+            if second == nil, remotes.contains(repository.lowercased()) { second = project.path }
+        }
+        return second
     }
 
     private func markFired(_ id: Trigger.ID) {
