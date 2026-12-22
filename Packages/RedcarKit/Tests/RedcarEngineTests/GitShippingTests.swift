@@ -244,7 +244,7 @@ import Testing
     @Test func fillsInTheRepositorysTemplate() async throws {
         let box = try await GitSandbox().makeShop()
         let url = URL(string: "https://example.com/browse/SHOP-148")!
-        let agent = agent(box, outcome: "Gift cards come off the subtotal.", reason: .trigger(id: UUID(), name: "T", event: "SHOP-148", url: url))
+        let agent = agent(box, outcome: "Gift cards come off the subtotal. I didn’t push it.", reason: .trigger(id: UUID(), name: "T", event: "SHOP-148", url: url))
         #expect(GitWorker.body(for: agent, subjects: ["B", "A"], template: nil) == "Gift cards come off the subtotal.\n\nFor \(url)")
         #expect(GitWorker.body(for: self.agent(box), subjects: ["B", "A"], template: nil) == "- A\n- B")
         #expect(GitWorker.pullRequestTemplate(in: box.shop) == nil)
