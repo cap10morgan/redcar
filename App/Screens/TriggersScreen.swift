@@ -11,7 +11,7 @@ struct TriggersScreen: View {
 private struct TriggerList: View {
     let host: HostModel
     @Environment(AppModel.self) private var model
-    @State private var editing: TriggerEditing?
+    @Environment(ShellModel.self) private var shell
     @State private var highlighted: Trigger.ID?
 
     private var triggers: [TriggerStatus] { host.state.triggers }
@@ -34,11 +34,10 @@ private struct TriggerList: View {
     }
 
     private var form: some View {
-        Form {
+        let description = shell.description(for: host)
+        return Form {
             Section {
-                TriggerComposer(host: host, showsExamples: triggers.count < 8) { draft in
-                    editing = TriggerEditing(draft: draft, isNew: true)
-                }
+                TriggerComposer(host: host, description: description, showsExamples: triggers.count < 8)
             } header: {
                 if triggers.isEmpty { introduction }
             } footer: {
@@ -48,10 +47,11 @@ private struct TriggerList: View {
                     }
                     Button("Fill One In Yourself…") {
                         let blank = Trigger(name: "", when: .jira(query: ""), then: .notify(text: ""))
-                        editing = TriggerEditing(draft: TriggerDraft(trigger: blank), isNew: true)
+                        shell.editing = TriggerEditing(host: host, draft: TriggerDraft(trigger: blank), isNew: true)
                     }
                     #if os(macOS)
-                    .buttonStyle(.link)
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.tint)
                     #endif
                     .font(.callout)
                 }
@@ -62,7 +62,7 @@ private struct TriggerList: View {
                 if !members.isEmpty {
                     Section {
                         ForEach(members) { status in
-                            TriggerRow(host: host, status: status) { editing = $0 }
+                            TriggerRow(host: host, status: status)
                                 .id(status.id)
                                 .listRowBackground(highlighted == status.id ? Color.accentColor.opacity(0.15) : nil)
                         }
@@ -77,7 +77,10 @@ private struct TriggerList: View {
             }
         }
         .formStyle(.grouped)
-        .sheet(item: $editing) { TriggerEditor($0, host: host) }
+        // A draft that is finished while another screen or trigger is open waits instead of interrupting.
+        .onChange(of: model.screen == .triggers && shell.editing == nil ? description.draft : nil, initial: true) { _, draft in
+            if draft != nil, let draft = description.takeDraft() { shell.editing = TriggerEditing(host: host, draft: draft, isNew: true) }
+        }
     }
 
     private var introduction: some View {
@@ -107,21 +110,15 @@ private struct ServiceTrouble: View {
     let host: HostModel
     let service: Trigger.Group
     let text: String
-    #if os(macOS)
-    @Environment(\.openSettings) private var openSettings
-    @AppStorage("settingsTab") private var settingsTab = ""
-    #endif
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
             Text("\(service.title) can’t be checked. \(text)")
             #if os(macOS)
             if host.isLocal {
-                Button("Open Settings") {
-                    settingsTab = service == .jira ? "jira" : "github"
-                    openSettings()
-                }
-                .buttonStyle(.link)
+                SettingsButton("Open Settings", tab: service == .jira ? .jira : .github)
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.tint)
             }
             #endif
         }

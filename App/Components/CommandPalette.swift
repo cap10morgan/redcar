@@ -6,6 +6,7 @@ struct PaletteItem: Identifiable {
     enum Action {
         case open(AppModel.AgentRef)
         case show(AppModel.Screen)
+        case showTrigger(AppModel.TriggerRef)
         case newAgent, addProject, nextWaiting
         case run(HostCommand, on: HostModel)
     }
@@ -45,7 +46,7 @@ struct PaletteItem: Identifiable {
         items += agentItems.dropFirst(model.waitingCount)
         for host in model.hosts {
             items += host.state.triggers.map { status in
-                PaletteItem(id: "trigger-\(host.id)-\(status.id)", title: status.trigger.name, detail: (status.trigger.isOn ? "Trigger, on" : "Trigger, off") + (model.hostLabel(host).map { " · \($0)" } ?? ""), symbol: "bolt", action: .show(.triggers), alsoKnownAs: "trigger")
+                PaletteItem(id: "trigger-\(host.id)-\(status.id)", title: status.trigger.name, detail: (status.trigger.isOn ? "Trigger, on" : "Trigger, off") + (model.hostLabel(host).map { " · \($0)" } ?? ""), symbol: "bolt", action: .showTrigger(.init(host: host.id, trigger: status.id)), alsoKnownAs: "trigger")
             }
         }
         return items

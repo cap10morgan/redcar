@@ -140,6 +140,14 @@ private actor FakeHost: HostClient {
 }
 
 @Suite @MainActor struct NotifierTests {
+    @Test func answeringFromANotificationTakesUnlocking() throws {
+        let asking = agent(.waiting, request: .init(id: "q", kind: .questions([question])))
+        let notice = try #require(NoticePlanner.notice(for: asking, host: hostID, hostLabel: nil))
+        let actions = try #require(SystemNotices.category(for: notice)).actions
+        #expect(actions.map(\.title) == ["Red", "Blue", "Reply"])
+        #expect(actions.allSatisfy { $0.options.contains(.authenticationRequired) })
+    }
+
     @Test func watchesHostsAndRespectsWhatIsOnScreen() async {
         var a = agent(.working), b = agent(.working)
         let client = FakeHost(state([a, b])), center = FakeCenter(), model = AppModel()
@@ -188,9 +196,22 @@ private actor FakeHost: HostClient {
 
 @Suite @MainActor struct WordsTests {
     @Test func headline() {
-        #expect(OverviewWords.headline([DemoHost.sampleState()]) == "2 agents working, 2 waiting for you, watching 4 triggers")
+        #expect(OverviewWords.headline([DemoHost.sampleState()]) == "2 agents working, 2 waiting for you, 1 finished since you last looked, watching 4 triggers")
         #expect(OverviewWords.headline([state([agent(.waiting)])]) == "1 agent waiting for you, no triggers on")
         #expect(OverviewWords.headline([state()]) == "No agents working, no triggers on")
+        let unseen = [agent(.failed, unread: true), agent(.finished, unread: true), agent(.finished, unread: true), agent(.failed)]
+        #expect(OverviewWords.headline([state(unseen)]) == "1 agent failed, 2 finished since you last looked, no triggers on")
+    }
+
+    @Test func firstStepsNeverHideAnAgent() async {
+        func startsWith(_ agents: [Agent]) async -> Bool? {
+            let host = HostModel(info: HostInfo(id: hostID, name: "Studio", appVersion: "1"), isLocal: true, client: FakeHost(state(agents)))
+            host.start()
+            defer { host.stop() }
+            return await eventually { host.connection == .connected } ? host.needsGettingStarted : nil
+        }
+        #expect(await startsWith([]) == true)
+        #expect(await startsWith([agent(.waiting)]) == false)
     }
 
     @Test func ages() {
@@ -228,6 +249,10 @@ private actor FakeHost: HostClient {
         #expect(PaletteItem.matching("trig", in: items).first?.id == "screen-triggers")
         #expect(PaletteItem.matching("redcar/shop-148", in: items).first?.title.hasPrefix("SHOP-148") == true)
         #expect(PaletteItem.matching("qqq", in: items).isEmpty)
+        let trigger = DemoHost.sampleState().triggers[0]
+        let found = PaletteItem.matching(trigger.trigger.name, in: items).first
+        guard case .showTrigger(let ref)? = found?.action else { Issue.record("A trigger only opens \(String(describing: found))"); return }
+        #expect(ref == .init(host: DemoHost.sampleState().host.id, trigger: trigger.id))
         #expect(PaletteItem.matching("  ", in: items).map(\.id) == items.map(\.id))
     }
 }
@@ -246,10 +271,25 @@ private actor FakeHost: HostClient {
         #expect(picked.data.starts(with: [0x89, 0x50]))
     }
 
-    @Test func choicesSurviveBeingSaved() throws {
-        var choices = NewAgentChoices(HostSettings(defaultModel: "opus", defaultUsesWorktree: false))
-        choices.projectPath = "/p"
-        #expect(try JSONDecoder().decode(NewAgentChoices.self, from: JSONEncoder().encode(choices)) == choices)
-        #expect(NewAgentChoices.models(including: "claude-x").last == "claude-x")
+}
+
+@Suite struct NewAgentChoicesTests {
+    @Test func onlyThePlaceIsRemembered() throws {
+        let last = NewAgentChoices(host: hostID, projectPath: "/p", model: "opus", effort: .max, permissionMode: .plan, usesWorktree: false)
+        let saved = try JSONDecoder().decode(NewAgentChoices.self, from: JSONEncoder().encode(last))
+        #expect(saved == NewAgentChoices(host: hostID, projectPath: "/p"))
+    }
+
+    @Test func settingsAreFollowedUntilSomethingIsChosen() {
+        let old = HostSettings(defaultModel: "opus"), new = HostSettings(defaultModel: "sonnet", defaultPermissionMode: .manual)
+        var choices = NewAgentChoices(projectPath: "/p")
+        choices.take(old)
+        var chosen = choices
+        chosen.permissionMode = .plan
+        choices.follow(new, insteadOf: old)
+        #expect(choices == NewAgentChoices(projectPath: "/p", model: "sonnet", permissionMode: .manual))
+        let before = chosen
+        chosen.follow(new, insteadOf: old)
+        #expect(chosen == before)
     }
 }

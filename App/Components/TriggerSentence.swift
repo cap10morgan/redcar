@@ -6,7 +6,8 @@ extension Trigger {
     /// "When a Jira issue is assigned to you and In Progress, start an agent in corner-shop."
     func sentence(among triggers: [TriggerStatus] = []) -> String {
         let sentence = "\(when.sentence(among: triggers)), \(then.sentence)"
-        return sentence.hasSuffix("”") ? sentence : sentence + "."
+        // Quoted words may bring their own.
+        return [".”", "!”", "?”", "…”"].contains(String(sentence.suffix(2))) ? sentence : sentence + "."
     }
 }
 
@@ -37,17 +38,27 @@ extension Trigger.AgentCondition {
         let who = if let fromTrigger {
             "an agent started by “\(triggers.first { $0.id == fromTrigger }?.trigger.name ?? "a deleted trigger")”"
         } else {
-            "any agent"
+            "an agent"
         }
         let about = about.flatMap { $0.withoutPadding.isEmpty ? nil : $0.withoutPadding }
         return switch (moment, about) {
         case (.asks, nil): "When \(who) asks something"
-        case (.asks, let about?): "When \(who) asks something like “\(about.oneLine)”"
+        case (.asks, let about?): "When \(who) asks \(Self.asked(about))"
         case (.finishes, nil): "When \(who) finishes"
         case (.finishes, let about?): "When \(who) finishes and its answer fits “\(about.oneLine)”"
         case (.fails, nil): "When \(who) fails"
         case (.fails, let about?): "When \(who) fails and the reason fits “\(about.oneLine)”"
         }
+    }
+
+    /// The description of a question, made to follow "asks": "whether to post the findings".
+    static func asked(_ about: String) -> String {
+        let words = about.oneLine
+        // Someone may have typed the question itself.
+        if words.hasSuffix("?") { return "“\(words)”" }
+        let first = words.prefix { $0.isLetter }.lowercased()
+        let startsPlainly = ["a", "about", "an", "how", "if", "the", "what", "when", "where", "whether", "which", "who", "why"].contains(first)
+        return (startsPlainly ? first + words.dropFirst(first.count) : words).trimmingSuffix(".")
     }
 }
 
@@ -129,17 +140,20 @@ extension Trigger {
 extension String {
     var withoutPadding: String { trimmingCharacters(in: .whitespacesAndNewlines) }
     var oneLine: String { split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+    fileprivate func trimmingSuffix(_ suffix: String) -> String { hasSuffix(suffix) ? String(dropLast(suffix.count)) : self }
 }
 
 // MARK: - Searches
 
 /// Reads the common parts of a Jira or GitHub search aloud. Any part it doesn't know is
-/// quoted as it is, so the sentence never claims less than the search does.
+/// quoted as it is, so the sentence never claims less than the search does. Only leaving out
+/// archived repositories goes unsaid: nobody expects work there.
 private enum QueryWords {
     static func github(_ query: String) -> String {
         var noun = "issue or pull request"
         var adjectives: [String] = []
         var owner = ""
+        var isNoDraft = false
         var facts: [String] = []
         for term in split(query, on: { $0.isWhitespace }) {
             let isNot = term.hasPrefix("-") && term.count > 1
@@ -157,12 +171,13 @@ private enum QueryWords {
             case ("is", "closed", false), ("state", "closed", false): adjectives.append("closed")
             case ("is", "merged", false): adjectives.append("merged")
             case ("is", "draft", false), ("draft", "true", false): adjectives.append("draft")
-            case ("is", "draft", true), ("draft", "false", false), ("draft", "true", true): facts.append("is not a draft")
+            case ("is", "draft", true), ("draft", "false", false), ("draft", "true", true): isNoDraft = true
+            case ("archived", "false", false), ("archived", "true", true): break
             case ("author", let name, false) where owner.isEmpty: owner = name == "@me" ? " of yours" : " by \(value)"
             default: facts.append(githubFact(parts[0].lowercased(), value, isNot) ?? "matches “\(term)”")
             }
         }
-        let subject = (adjectives + [noun]).joined(separator: " ") + owner
+        let subject = (adjectives + [noun]).joined(separator: " ") + owner + (isNoDraft ? " that isn’t a draft" : "")
         let article = "aeiou".contains(subject.first ?? "x") ? "an" : "a"
         return "When \(article) \(subject) " + (facts.isEmpty ? "appears" : joined(facts))
     }
