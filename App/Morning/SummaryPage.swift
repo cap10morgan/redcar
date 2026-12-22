@@ -105,7 +105,6 @@ struct SummaryPage: View {
             }
             .buttonStyle(.borderless)
             .foregroundStyle(agent.state.color)
-            .fixedSize()
             .accessibilityLabel("Open agent \(agent.title), \(agent.state.title)")
             .help("Open “\(agent.title)”")
         }
