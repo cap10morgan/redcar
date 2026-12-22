@@ -18,15 +18,16 @@ import Testing
             let id = try await host.start("aside \(then) The tests are running. Which database should I use?")
             try await host.wait(id, .waiting)
             let request = try #require(host.agent(id).request)
-            var changed = false
-            let end = ContinuousClock.now + .seconds(2)
-            while ContinuousClock.now < end {
+            var changed = false, news = 0
+            for _ in 0..<2000 where news < 3 || (try? host.session(id).turnNumber) != 2 {
                 changed = changed || host.agent(id).request != request || host.agent(id).state != .waiting
+                news = try await host.transcript(id).count
                 try await Task.sleep(for: .milliseconds(10))
             }
-            #expect(!changed)
-            let news = try await host.transcript(id).count
             #expect(news == 3)
+            // The end of that turn comes just after its words.
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(!changed && host.agent(id).request == request && host.agent(id).state == .waiting)
             #expect(asked(host) == 1)
             #expect(!host.engine.state.recent.contains { $0.kind == .finished })
 

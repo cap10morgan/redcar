@@ -549,14 +549,31 @@ import Testing
 
             host.git.set { $0.removalProblem = nil }
             let folder = host.agent(id).workingPath
+            host.git.set { $0.kept = "Redcar kept its branch." }
             _ = try await host.client.perform(.remove(id, deletingWorktree: true))
             #expect(host.engine.state.agents.isEmpty)
+            #expect(host.engine.state.recent.first?.text == "Redcar kept its branch.")
             #expect(host.git.behaviour.removed == [folder])
             host.engine.disk.flush()
             #expect(!FileManager.default.fileExists(atPath: host.root.appending(path: "store/agents/\(id.uuidString)").path))
 
             let busy = try await host.start("slow")
             await #expect(throws: HostError.self) { _ = try await host.client.perform(.remove(busy, deletingWorktree: false)) }
+        }
+    }
+
+    @Test func whatIsSentIsWhatThisViewerWasShown() async throws {
+        try await withHost(TestHost()) { host in
+            let id = try await host.start("say Hello", worktree: true)
+            try await host.wait(id, .finished)
+            let commands: [HostCommand] = [.commit(id, message: "x"), .push(id), .openPullRequest(id, title: "x", body: "", draft: true)]
+            for command in commands { await #expect(throws: HostError.self) { _ = try await host.client.perform(command) } }
+            // What was shown on another device doesn't count here.
+            _ = try await host.engine.client(deviceName: "Phone").perform(.loadShipPlan(id))
+            await #expect(throws: HostError.self) { _ = try await host.client.perform(.push(id)) }
+            guard case .shipPlan(let plan) = try await host.client.perform(.loadShipPlan(id)) else { Issue.record("No plan"); return }
+            for command in commands { _ = try await host.client.perform(command) }
+            #expect(host.git.behaviour.shipped == [plan, plan, plan])
         }
     }
 

@@ -47,7 +47,8 @@ public enum HostCommand: Codable, Hashable, Sendable {
     case openTranscript(Agent.ID)
     case closeTranscript(Agent.ID)
     case loadChanges(Agent.ID, Changes.Scope)
-    /// Reads only. Each step below changes something, and only when the user presses its button.
+    /// Reads only. Each step below changes something, and only when the user presses its button. It is
+    /// refused if things are no longer as the plan this viewer loaded last said.
     case loadShipPlan(Agent.ID)
     case commit(Agent.ID, message: String)
     case push(Agent.ID)

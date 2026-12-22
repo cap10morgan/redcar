@@ -50,20 +50,22 @@ extension Engine {
         case .loadChanges(let id, let scope):
             return .changes(try await git.changes(at: try session(id).agent.workingPath, scope: scope))
         case .loadShipPlan(let id):
-            return .shipPlan(try await git.shipPlan(for: try session(id).agent))
+            let plan = try await git.shipPlan(for: try session(id).agent)
+            client.shownPlans[id] = plan
+            return .shipPlan(plan)
         case .commit(let id, let message):
             let agent = try session(id).agent
-            try await git.commit(at: agent.workingPath, message: message)
+            try await git.commit(at: agent.workingPath, message: message, asShown: client.shownPlan(id))
             note(client, "committed the changes of \(agent.title)", agent: id)
             refresh(id)
         case .push(let id):
             let agent = try session(id).agent
-            try await git.push(at: agent.workingPath)
+            try await git.push(at: agent.workingPath, asShown: client.shownPlan(id))
             note(client, "pushed \(agent.branch ?? agent.title)", agent: id)
             refresh(id)
         case .openPullRequest(let id, let title, let body, let draft):
             let session = try session(id)
-            let pull = try await git.openPullRequest(at: session.agent.workingPath, title: title, body: body, draft: draft)
+            let pull = try await git.openPullRequest(at: session.agent.workingPath, title: title, body: body, draft: draft, asShown: client.shownPlan(id))
             session.setPullRequest(pull)
             note(client, "opened pull request #\(pull.number) for \(session.agent.title)", agent: id)
         case .searchFiles(let folder, let query):
@@ -233,9 +235,10 @@ extension Engine {
         removing.insert(id)
         defer { removing.remove(id) }
         await session.quit()
+        var kept: String?
         if deletingWorktree, agent.workingPath != agent.projectPath {
             do {
-                try await git.removeWorktree(at: agent.workingPath, project: agent.projectPath)
+                kept = try await git.removeWorktree(at: agent.workingPath, project: agent.projectPath)
             } catch {
                 sessions[id] = makeSession(SavedAgent(agent: session.agent, work: session.work), isNew: false)
                 throw error
@@ -246,6 +249,7 @@ extension Engine {
         publish(.agentRemoved(id))
         for feed in feeds.values { feed.viewer.openTranscripts.remove(id) }
         note(client, "removed \(agent.title)")
+        if let kept { record(.problem, kept) }
     }
 
     private func draftStandingAnswer(_ id: Agent.ID, answer: String) async throws -> TriggerDraft {

@@ -186,10 +186,13 @@ struct TriggerLiveTests {
         #expect(detailed.contains { $0.fields["details"]?.isEmpty == false })
     }
 
+    /// Not signed in to Jira: a test has no business in anyone's Keychain.
+    private static let collector = SummaryCollector(jira: JiraClient(secrets: StubSecrets()))
+
     @Test func summaryFromTheRealGitHub() async throws {
         let now = Date.now
         let agent = Agent(title: "Tidy the settings screen", reason: .person(device: nil), state: .waiting, activity: "", request: .init(kind: .message("Keep the old layout for narrow windows?")), projectPath: "/code/storefront")
-        let summary = try await SummaryWriter().write(since: SummaryWriter.previousWorkday(before: now), agents: [agent], recent: [], waitsForNetwork: false)
+        let summary = try await SummaryWriter(claude: ClaudeOneShot(), collector: Self.collector).write(since: SummaryWriter.previousWorkday(before: now), agents: [agent], recent: [], waitsForNetwork: false)
         print("SUMMARY:", summary.state, "yesterday", summary.yesterday.count, "today", summary.today.count, "blockers", summary.blockers.count, "needs", summary.needsYou.count, "linked", (summary.yesterday + summary.today + summary.needsYou).filter { $0.url != nil || $0.agentID != nil }.count, "gaps", summary.gaps.count)
         #expect(summary.state == .ready && !summary.headline.isEmpty)
         #expect(!summary.gaps.contains { $0.contains("plain list") })
@@ -221,7 +224,7 @@ struct TriggerLiveTests {
     }
 
     @Test func servicesOnThisMac() async throws {
-        for status in await Services().check(claudePath: "") {
+        for status in await Services(run: { try await Shell.run($0, $1) }, github: GitHubClient(), jira: JiraClient(secrets: StubSecrets())).check(claudePath: "") {
             let word = switch status.condition { case .ready: "ready"; case .needsSetup(let text): "needs setup: \(text)"; case .problem(let text): "problem: \(text)"; case .checking: "checking" }
             print("SERVICE:", status.service.rawValue, word)
         }

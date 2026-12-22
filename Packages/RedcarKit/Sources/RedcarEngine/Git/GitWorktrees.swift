@@ -108,15 +108,16 @@ extension GitWorker {
         }
     }
 
-    public func removeWorktree(at path: String, project: String) async throws {
+    public func removeWorktree(at path: String, project: String) async throws -> String? {
         let main = try await checkout(project)
-        try await turns.take(main) { try await removeWorktree(at: path, of: main) }
+        return try await turns.take(main) { try await removeWorktree(at: path, of: main) }
     }
 
-    private func removeWorktree(at path: String, of main: Git) async throws {
+    private func removeWorktree(at path: String, of main: Git) async throws -> String? {
         let name = "“\((path as NSString).lastPathComponent)”"
         let wanted = path.realPath
-        guard let entry = try await main.worktrees().dropFirst().first(where: { $0.path.realPath == wanted }) else {
+        let worktrees = try await main.worktrees()
+        guard let entry = worktrees.dropFirst().first(where: { $0.path.realPath == wanted }) else {
             throw HostError("\(name) isn't a worktree of “\((main.folder as NSString).lastPathComponent)”, so Redcar won't remove it.")
         }
         guard let branch = entry.branch, branch.hasPrefix(Self.branchPrefix) else {
@@ -125,15 +126,22 @@ extension GitWorker {
         if let reason = entry.lockReason {
             throw HostError("\(name) is locked\(reason.isEmpty ? "" : " (\(reason))"), so Redcar won't remove it.")
         }
+        var hasSubmodules = false
         // Someone may have deleted the folder by hand; then only git's record of it is left.
         if FileManager.default.fileExists(atPath: entry.path) {
-            let uncommitted = try await main.at(entry.path).status().count
+            let checkout = main.at(entry.path)
+            let uncommitted = try await checkout.status().count
             guard uncommitted == 0 else {
                 throw HostError("\(name) has \(uncommitted == 1 ? "1 file that isn't" : "\(uncommitted) files that aren't") committed. Commit or discard \(uncommitted == 1 ? "it" : "them") first.")
             }
+            try await checkFlaggedFiles(in: checkout, name)
+            hasSubmodules = try await checkRepositories(inside: checkout, worktrees, name)
         }
         let base = await main.base()
-        let unsaved = try await commitsOnly(on: branch, base: base, in: main)
+        await main.learnRemoteBranch(branch)
+        let ref = "refs/heads/" + branch, isMerged = await isMerged(ref, into: base, in: main)
+        // How many commits would be lost with this branch: neither on origin nor merged.
+        let unsaved = isMerged ? 0 : try await main.countCommits(on: ref, notOn: ["--remotes=origin"] + (base.map { [$0.ref] } ?? []))
         guard unsaved == 0 else {
             let commits = unsaved == 1 ? "1 commit that isn't" : "\(unsaved) commits that aren't"
             guard await main.remoteURL() != nil else {
@@ -141,20 +149,91 @@ extension GitWorker {
             }
             throw HostError("\(name) has \(commits) pushed. Push \(unsaved == 1 ? "it" : "them") first.")
         }
-        // Without --force, so git checks once more that nothing changed since.
-        let removed = try await main.change(["worktree", "remove", entry.path], timeout: .seconds(300))
+        // What git remembers of origin may be out of date: a branch deleted there lives only here, and only
+        // until the next `git fetch --prune`.
+        var isBranchSaved = isMerged
+        if !isMerged, let head = await main.remoteHead(of: branch), await main.commit(head) != nil {
+            isBranchSaved = try await main.countCommits(on: ref, notOn: [head]) == 0
+        }
+        let left = FileManager.default.fileExists(atPath: entry.path) ? try await saveDetachedCommits(of: main.at(entry.path)) : []
+        // Without --force, so git checks once more that nothing changed since. Only then it won't touch submodules at all.
+        let removed = try await main.change(["worktree", "remove"] + (hasSubmodules ? ["--force"] : []) + [entry.path], timeout: .seconds(300))
         guard removed.succeeded else { throw HostError("Git couldn't remove \(name).\(removed.output.asDetail)") }
-        _ = try? await main.change(["branch", "-D", branch], timeout: .seconds(60))
+        var kept: [String] = []
+        if isBranchSaved {
+            _ = try? await main.change(["branch", "-D", branch], timeout: .seconds(60))
+        } else {
+            kept.append("its branch \(branch), because origin doesn’t have it any more or couldn’t be asked")
+        }
+        if !left.isEmpty { kept.append("commits that were on no branch, now on \(left.joined(separator: " and "))") }
+        return kept.isEmpty ? nil : "\(name) was removed. Redcar kept \(kept.joined(separator: ", and "))."
     }
 
-    /// How many commits would be lost with this branch: neither on origin nor merged.
-    private func commitsOnly(on branch: String, base: GitBase?, in main: Git) async throws -> Int {
-        let ref = "refs/heads/" + branch
-        var saved = ["--remotes=origin"]
-        if let base { saved += [base.ref] + (await main.existing(["refs/heads/" + base.name])) }
-        let count = try await main.countCommits(on: ref, notOn: saved)
-        guard count > 0, let base else { return count }
-        return await isSquashed(ref, into: base.ref, in: main) ? 0 : count
+    // MARK: Work that `git status` doesn't show
+
+    /// Refuses if files git was told to ignore changes to have been changed.
+    private func checkFlaggedFiles(in checkout: Git, _ name: String) async throws {
+        // "S" is skip-worktree and small letters are assume-unchanged. Sparse checkouts flag files that aren't there.
+        let flagged = try await checkout.list(["ls-files", "-v", "-z"]).filter { $0.first == "S" || $0.first?.isLowercase == true }.map { String($0.dropFirst(2)) }
+            .filter { (try? FileManager.default.attributesOfItem(atPath: checkout.folder + "/" + $0)[.type] as? FileAttributeType) == .typeRegular }
+        guard !flagged.isEmpty else { return }
+        // "100644 <hash> 0<TAB>path"
+        let recorded = try await checkout.list(["ls-files", "--stage", "-z"]).reduce(into: [String: String]()) { recorded, line in
+            let parts = line.split(separator: "\t", maxSplits: 1), facts = parts[0].split(separator: " ")
+            if parts.count == 2, facts.count == 3 { recorded[String(parts[1])] = String(facts[1]) }
+        }
+        for path in flagged {
+            guard try await checkout.text(["hash-object", "--", path]) != recorded[path] else { continue }
+            throw HostError("\(name) has changes in “\(path)” that git was told to ignore. Copy them somewhere else or undo them first.")
+        }
+    }
+
+    /// Refuses if another repository inside the folder has work that is nowhere else: a submodule, a clone
+    /// in a folder git ignores, or a worktree of its own. Returns whether there are submodules.
+    private func checkRepositories(inside checkout: Git, _ worktrees: [GitWorktreeEntry], _ name: String) async throws -> Bool {
+        let top = checkout.folder.realPath + "/"
+        if let inner = worktrees.first(where: { ($0.path.realPath + "/").hasPrefix(top) && $0.path.realPath + "/" != top && FileManager.default.fileExists(atPath: $0.path) }) {
+            throw HostError("Another worktree, “\(inner.path.realPath.dropFirst(top.count))”, is inside \(name). Remove that one first.")
+        }
+        let found = try await Shell.run("/usr/bin/find", [checkout.folder, "-mindepth", "2", "-name", ".git", "-prune", "-print0"], timeout: .seconds(300))
+        for path in found.stdout.split(separator: 0).map({ String(decoding: $0, as: UTF8.self) }) {
+            let folder = (path as NSString).deletingLastPathComponent, inner = checkout.at(folder)
+            // Something may only be called ".git".
+            guard (try? await inner.topLevel())??.realPath == folder.realPath else { continue }
+            let shown = "“\(folder.realPath.dropFirst(top.count))” inside \(name)"
+            guard try await inner.status().isEmpty else { throw HostError("\(shown) has changes that aren't committed. Commit or discard them first.") }
+            let stash = await inner.existing(["refs/stash"]), head = await inner.commit("HEAD") == nil ? [] : ["HEAD"]
+            guard try await inner.list(["log", "-z", "--format=%H", "--max-count=1", "--branches"] + stash + head + ["--not", "--remotes"]).isEmpty else {
+                throw HostError("\(shown) has work that isn't pushed anywhere. Push it first.")
+            }
+        }
+        return try await checkout.list(["ls-files", "--stage", "-z"]).contains { $0.hasPrefix("160000 ") && FileManager.default.fileExists(atPath: checkout.folder + "/" + ($0.split(separator: "\t", maxSplits: 1).last ?? "") + "/.git") }
+    }
+
+    /// Commits made without a branch are known only to this worktree's own log. Gives those that were left
+    /// behind by switching away a branch, and returns the names. Commits an amend or rebase replaced are not work.
+    private func saveDetachedCommits(of checkout: Git) async throws -> [String] {
+        guard let log = try? await checkout.text(["log", "--walk-reflogs", "--format=%H %gs", "HEAD"]) else { return [] }
+        let entries = log.split(separator: "\n").map { $0.split(separator: " ", maxSplits: 1) }
+        var left: [String] = []
+        // Newest first, so what a checkout left is in the entry after it.
+        for (entry, before) in zip(entries, entries.dropFirst()) where entry.count == 2 && entry[1].hasPrefix("checkout: moving from ") {
+            let sha = String(before[0])
+            guard try await checkout.countCommits(on: sha, notOn: ["--all"]) > 0 else { continue }
+            let branch = "\(Self.branchPrefix)kept-\(sha.prefix(8))"
+            let made = try await checkout.change(["branch", "--no-track", branch, sha], timeout: .seconds(60))
+            guard made.succeeded else { throw HostError("Commit \(sha.prefix(8)) is on no branch, and Git couldn't make one for it.\(made.output.asDetail)") }
+            left.append(branch)
+        }
+        return left
+    }
+
+    /// Whether the branch's work is in the default branch, here or on origin.
+    private func isMerged(_ ref: String, into base: GitBase?, in main: Git) async -> Bool {
+        guard let base else { return false }
+        let saved = [base.ref] + (await main.existing(["refs/heads/" + base.name]))
+        if (try? await main.countCommits(on: ref, notOn: saved)) == 0 { return true }
+        return await isSquashed(ref, into: base.ref, in: main)
     }
 
     /// Whether a squash or rebase already brought the branch's work to `base` under other commits.
@@ -166,10 +245,23 @@ extension GitWorker {
         if let merged = try? await main.text(["merge-tree", "--write-tree", "--no-messages", base, ref]),
            merged == (try? await main.text(["rev-parse", base + "^{tree}"])) { return true }
         // ...or `base` has one commit with exactly this change, even if later ones touched it again.
-        let author = ["GIT_AUTHOR_NAME": "Redcar", "GIT_AUTHOR_EMAIL": "redcar@localhost", "GIT_COMMITTER_NAME": "Redcar", "GIT_COMMITTER_EMAIL": "redcar@localhost"]
-        guard let squashed = try? await main.run(["commit-tree", tree, "-p", fork, "-m", "Squashed"], extra: author), squashed.succeeded,
-              let cherry = try? await main.text(["cherry", base, squashed.text.trimmingCharacters(in: .whitespacesAndNewlines)]) else { return false }
-        return cherry.hasPrefix("-")
+        // `git cherry` would find it faster, but takes a change in spaces alone for no change at all.
+        let plain = ["--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--binary", "--full-index", "--unified=3", "--src-prefix=a/", "--dst-prefix=b/"]
+        guard let change = try? await main.data(["diff"] + plain + [fork, ref]), let files = try? await main.list(["diff", "--name-only", "--no-renames", "-z", fork, ref]),
+              let commits = try? await main.text(["rev-list", "--no-merges", "--max-count=300", "\(fork)..\(base)", "--"] + files.map { ":(top,literal)" + $0 }) else { return false }
+        for commit in commits.split(separator: "\n") {
+            guard let other = try? await main.data(["diff"] + plain + ["\(commit)^", String(commit)]) else { continue }
+            if Self.withoutPlaces(other) == Self.withoutPlaces(change) { return true }
+        }
+        return false
+    }
+
+    /// A diff without line numbers and object names, which differ when other work came in between.
+    private static func withoutPlaces(_ diff: Data) -> [Data.SubSequence] {
+        diff.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false).compactMap { line in
+            if line.starts(with: Data("@@ ".utf8)) { return Data("@@".utf8)[...] }
+            return line.starts(with: Data("index ".utf8)) ? nil : line
+        }
     }
 }
 
@@ -207,7 +299,12 @@ actor GitTurns {
             let result = try await turns.take(git) {
                 try await git.change(["fetch", "--no-write-fetch-head", "--no-recurse-submodules", "origin"], timeout: .seconds(120))
             }
-            return result.succeeded ? nil : "Couldn't fetch from origin.\(result.output.asDetail)"
+            guard result.succeeded else { return "Couldn't fetch from origin.\(result.output.asDetail)" }
+            // The default branch may have another name by now. Git notes it when cloning and never looks again.
+            if !(await git.existing(["refs/remotes/origin/HEAD"])).isEmpty {
+                _ = try? await git.change(["remote", "set-head", "origin", "--auto"], timeout: .seconds(60))
+            }
+            return nil
         } catch {
             return error.localizedDescription
         }

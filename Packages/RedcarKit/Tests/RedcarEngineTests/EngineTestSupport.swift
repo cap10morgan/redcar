@@ -167,6 +167,9 @@ final class FakeGit: GitWorking {
         var asked = 0
         var made: [String] = []
         var removed: [String] = []
+        var kept: String?
+        /// What was pushed, committed or opened, as the person saw it.
+        var shipped: [ShipPlan] = []
         var pulls: [String: Agent.PullRequest] = [:]
         var pullCalls = 0
         /// By project path.
@@ -188,19 +191,21 @@ final class FakeGit: GitWorking {
         set { $0.made.append(name) }
         return Worktree(path: path, branch: "redcar/\(name)")
     }
-    func removeWorktree(at path: String, project: String) async throws {
+    func removeWorktree(at path: String, project: String) async throws -> String? {
         if let problem = behaviour.removalProblem { throw HostError(problem) }
         set { $0.removed.append(path) }
         try FileManager.default.removeItem(atPath: path)
+        return behaviour.kept
     }
     func repositories(at path: String) async -> [String] { behaviour.repositories[path] ?? [] }
     func changeCount(at path: String) async -> Agent.ChangeCount? { .init(files: 1, added: 2, removed: 3) }
     func changes(at path: String, scope: Changes.Scope) async throws -> Changes { Changes(base: path) }
     func shipPlan(for agent: Agent) async throws -> ShipPlan { ShipPlan(branch: agent.branch ?? "") }
-    func commit(at path: String, message: String) async throws {}
-    func push(at path: String) async throws {}
-    func openPullRequest(at path: String, title: String, body: String, draft: Bool) async throws -> Agent.PullRequest {
-        .init(number: 7, url: try #require(URL(string: "https://example.com/7")), state: draft ? .draft : .open)
+    func commit(at path: String, message: String, asShown plan: ShipPlan) async throws { set { $0.shipped.append(plan) } }
+    func push(at path: String, asShown plan: ShipPlan) async throws { set { $0.shipped.append(plan) } }
+    func openPullRequest(at path: String, title: String, body: String, draft: Bool, asShown plan: ShipPlan) async throws -> Agent.PullRequest {
+        set { $0.shipped.append(plan) }
+        return .init(number: 7, url: try #require(URL(string: "https://example.com/7")), state: draft ? .draft : .open)
     }
     func pullRequests(project: String, branches: [String]) async -> [String: Agent.PullRequest] {
         set { $0.pullCalls += 1 }

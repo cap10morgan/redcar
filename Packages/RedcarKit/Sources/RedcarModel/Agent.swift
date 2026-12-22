@@ -282,6 +282,8 @@ public struct ShipPlan: Codable, Hashable, Sendable {
     public var base: String
     /// `origin`'s address, so it is clear where a push goes.
     public var remote: String?
+    /// The commit the branch is at. What is sent is this one, or nothing.
+    public var head: String?
     public var uncommittedFiles: [String]
     /// Subjects of commits not on the remote yet, newest first.
     public var unpushedCommits: [String]
@@ -292,8 +294,9 @@ public struct ShipPlan: Codable, Hashable, Sendable {
     /// Why shipping isn't possible, for example "Not a git repository".
     public var problem: String?
 
-    public init(branch: String = "", base: String = "", remote: String? = nil, uncommittedFiles: [String] = [], unpushedCommits: [String] = [], suggestedMessage: String = "", suggestedTitle: String = "", suggestedBody: String = "", pullRequest: Agent.PullRequest? = nil, problem: String? = nil) {
+    public init(branch: String = "", base: String = "", remote: String? = nil, uncommittedFiles: [String] = [], unpushedCommits: [String] = [], suggestedMessage: String = "", suggestedTitle: String = "", suggestedBody: String = "", pullRequest: Agent.PullRequest? = nil, problem: String? = nil, head: String? = nil) {
         self.branch = branch
+        self.head = head
         self.base = base
         self.remote = remote
         self.uncommittedFiles = uncommittedFiles

@@ -15,13 +15,15 @@ extension GitWorker {
         return try await Shell.run("gh", arguments, in: folder, environment: environment, input: input, timeout: .seconds(60))
     }
 
-    public func openPullRequest(at path: String, title: String, body: String, draft: Bool) async throws -> Agent.PullRequest {
+    public func openPullRequest(at path: String, title: String, body: String, draft: Bool, asShown plan: ShipPlan) async throws -> Agent.PullRequest {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { throw HostError("Give the pull request a title first.") }
         let git = try await checkout(path)
         guard let branch = await git.currentBranch() else { throw HostError("No branch is checked out here, so there is nothing to open a pull request for.") }
         guard let base = await git.base(), await git.remoteURL() != nil else { throw HostError("This repository has no remote called origin to open a pull request on.") }
         guard branch != base.name else { throw HostError("This is “\(branch)” itself. A pull request needs a branch of its own.") }
+        try await check(plan, in: git) { [$0.branch, $0.head, $0.remote, $0.base] }
+        await git.learnRemoteBranch(branch)
         let pushed = await git.existing(["refs/remotes/origin/" + branch])
         guard !pushed.isEmpty, try await git.countCommits(on: "HEAD", notOn: pushed) == 0 else {
             throw HostError("Push the branch first, so the pull request has everything in it.")
