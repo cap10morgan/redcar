@@ -12,7 +12,6 @@ struct NewAgentSheet: View {
 
     @State private var choices = NewAgentChoices()
     @State private var hostID: UUID?
-    @State private var images: [PickedImage] = []
     @State private var photos: [PhotosPickerItem] = []
     @State private var isChoosingFiles = false
     @State private var isChoosingPhotos = false
@@ -29,7 +28,7 @@ struct NewAgentSheet: View {
 
     var body: some View {
         #if os(macOS)
-        form.frame(width: 560, height: images.isEmpty ? 520 : 610)
+        form.frame(width: 560, height: shell.newAgentImages.isEmpty ? 520 : 610)
         #else
         NavigationStack { form.navigationBarTitleDisplayMode(.inline) }
         #endif
@@ -48,20 +47,9 @@ struct NewAgentSheet: View {
                 }
             }
             Section {
-                Picker("Model", selection: $choices.model) {
-                    Text("Claude Code’s default").tag(String?.none)
-                    ForEach(NewAgentChoices.models(including: choices.model), id: \.self) { Text(NewAgentChoices.title(model: $0)).tag(String?.some($0)) }
-                }
-                Picker("Effort", selection: $choices.effort) {
-                    Text("Claude Code’s default").tag(Effort?.none)
-                    ForEach(Effort.allCases, id: \.self) { Text(NewAgentChoices.title($0)).tag(Effort?.some($0)) }
-                }
-                Picker(selection: $choices.permissionMode) {
-                    ForEach(PermissionMode.allCases, id: \.self) { Text(NewAgentChoices.title($0)).tag($0) }
-                } label: {
-                    Text("Permissions")
-                    Text(NewAgentChoices.detail(choices.permissionMode))
-                }
+                ModelField(model: $choices.model)
+                EffortField(effort: $choices.effort)
+                PermissionModeField(mode: $choices.permissionMode)
             }
         }
         .formStyle(.grouped)
@@ -81,6 +69,8 @@ struct NewAgentSheet: View {
             // On the same Mac, a folder that was just added is the one they want.
             if old.first == new.first, let added = new.first(where: { !old.contains($0) }) { choices.projectPath = added } else { chooseProject() }
         }
+        // Another Mac has its own settings, and this one's may still be on their way.
+        .onChange(of: host?.state.settings) { old, new in if let new { choices.follow(new, insteadOf: old) } }
         .fileImporter(isPresented: $isChoosingFiles, allowedContentTypes: [.image], allowsMultipleSelection: true) { result in
             if case .success(let files) = result { add(files: files) }
         }
@@ -122,7 +112,7 @@ struct NewAgentSheet: View {
                     press.modifiers == .command && paste() ? .handled : .ignored
                 }
                 #endif
-            if !images.isEmpty { imageStrip }
+            if !shell.newAgentImages.isEmpty { imageStrip }
             Menu("Add Images", systemImage: "photo.badge.plus") {
                 Button("Photo Library…", systemImage: "photo.on.rectangle") { isChoosingPhotos = true }
                 Button("Choose Files…", systemImage: "folder") { isChoosingFiles = true }
@@ -150,14 +140,14 @@ struct NewAgentSheet: View {
     private var imageStrip: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 10) {
-                ForEach(Array(images.enumerated()), id: \.element.id) { index, image in
+                ForEach(Array(shell.newAgentImages.enumerated()), id: \.element.id) { index, image in
                     Image(decorative: image.preview, scale: 1)
                         .resizable()
                         .scaledToFill()
                         .frame(width: 72, height: 72)
                         .clipShape(.rect(cornerRadius: 8))
                         .overlay(alignment: .topTrailing) {
-                            Button("Remove image \(index + 1)", systemImage: "xmark.circle.fill") { images.removeAll { $0.id == image.id } }
+                            Button("Remove image \(index + 1)", systemImage: "xmark.circle.fill") { shell.newAgentImages.removeAll { $0.id == image.id } }
                                 .labelStyle(.iconOnly)
                                 .buttonStyle(.plain)
                                 .symbolRenderingMode(.palette)
@@ -231,9 +221,9 @@ struct NewAgentSheet: View {
 
     private func restore() {
         isWriting = true
-        let saved = try? JSONDecoder().decode(NewAgentChoices.self, from: remembered)
-        hostID = saved?.host.flatMap(model.host)?.id ?? model.hosts.first?.id
-        choices = saved ?? host.map { NewAgentChoices($0.state.settings) } ?? NewAgentChoices()
+        choices = (try? JSONDecoder().decode(NewAgentChoices.self, from: remembered)) ?? NewAgentChoices()
+        hostID = choices.host.flatMap(model.host)?.id ?? model.hosts.first?.id
+        if let host { choices.take(host.state.settings) }
         chooseProject()
     }
 
@@ -253,8 +243,9 @@ struct NewAgentSheet: View {
         Task {
             defer { isStarting = false }
             do {
-                let result = try await host.perform(.startAgent(title: nil, plan, images: images.map(\.data)))
+                let result = try await host.perform(.startAgent(title: nil, plan, images: shell.newAgentImages.map(\.data)))
                 shell.newAgentPrompt = ""
+                shell.newAgentImages = []
                 dismiss()
                 if case .agent(let id) = result { model.open(id, on: host.id) }
             } catch {
@@ -299,12 +290,12 @@ struct NewAgentSheet: View {
     private func add(_ items: [Data]) async {
         problem = nil
         for data in items {
-            if let image = await PickedImage.make(from: data) { images.append(image) } else { problem = "That isn’t an image Redcar can read." }
+            if let image = await PickedImage.make(from: data) { shell.newAgentImages.append(image) } else { problem = "That isn’t an image Redcar can read." }
         }
     }
 }
 
-/// What was chosen last time.
+/// Where and how the next agent starts. Only where is remembered: how comes from the Mac's settings each time.
 struct NewAgentChoices: Codable, Equatable {
     static let key = "newAgentChoices"
 
@@ -315,48 +306,19 @@ struct NewAgentChoices: Codable, Equatable {
     var permissionMode = PermissionMode.acceptEdits
     var usesWorktree = true
 
-    init() {}
+    private enum CodingKeys: CodingKey { case host, projectPath }
 
-    init(_ settings: HostSettings) {
+    mutating func take(_ settings: HostSettings) {
         model = settings.defaultModel
         effort = settings.defaultEffort
         permissionMode = settings.defaultPermissionMode
         usesWorktree = settings.defaultUsesWorktree
     }
 
-    /// Claude Code's names for its latest models, plus one set by hand in Settings.
-    static func models(including other: String?) -> [String] {
-        let known = ["fable", "opus", "sonnet", "haiku"]
-        return known + (other.map { known.contains($0) ? [] : [$0] } ?? [])
-    }
-
-    static func title(model: String) -> String { models(including: nil).contains(model) ? model.capitalized : model }
-
-    static func title(_ effort: Effort) -> String {
-        switch effort {
-        case .low: "Low"
-        case .medium: "Medium"
-        case .high: "High"
-        case .xhigh: "Extra high"
-        case .max: "Max"
-        }
-    }
-
-    static func title(_ mode: PermissionMode) -> String {
-        switch mode {
-        case .manual: "Ask"
-        case .acceptEdits: "Accept edits"
-        case .auto: "Auto"
-        case .plan: "Plan"
-        }
-    }
-
-    static func detail(_ mode: PermissionMode) -> String {
-        switch mode {
-        case .manual: "Asks before edits and commands."
-        case .acceptEdits: "Edits files freely, asks before other things."
-        case .auto: "Claude Code decides what is safe to do without asking."
-        case .plan: "Reads and plans only, then asks you to approve the plan."
-        }
+    /// Takes the new settings unless something was chosen that differs from the old ones.
+    mutating func follow(_ new: HostSettings, insteadOf old: HostSettings?) {
+        var untouched = self
+        if let old { untouched.take(old) }
+        if untouched == self { take(new) }
     }
 }

@@ -258,10 +258,25 @@ private actor FakeHost: HostClient {
         #expect(picked.data.starts(with: [0x89, 0x50]))
     }
 
-    @Test func choicesSurviveBeingSaved() throws {
-        var choices = NewAgentChoices(HostSettings(defaultModel: "opus", defaultUsesWorktree: false))
-        choices.projectPath = "/p"
-        #expect(try JSONDecoder().decode(NewAgentChoices.self, from: JSONEncoder().encode(choices)) == choices)
-        #expect(NewAgentChoices.models(including: "claude-x").last == "claude-x")
+}
+
+@Suite struct NewAgentChoicesTests {
+    @Test func onlyThePlaceIsRemembered() throws {
+        let last = NewAgentChoices(host: hostID, projectPath: "/p", model: "opus", effort: .max, permissionMode: .plan, usesWorktree: false)
+        let saved = try JSONDecoder().decode(NewAgentChoices.self, from: JSONEncoder().encode(last))
+        #expect(saved == NewAgentChoices(host: hostID, projectPath: "/p"))
+    }
+
+    @Test func settingsAreFollowedUntilSomethingIsChosen() {
+        let old = HostSettings(defaultModel: "opus"), new = HostSettings(defaultModel: "sonnet", defaultPermissionMode: .manual)
+        var choices = NewAgentChoices(projectPath: "/p")
+        choices.take(old)
+        var chosen = choices
+        chosen.permissionMode = .plan
+        choices.follow(new, insteadOf: old)
+        #expect(choices == NewAgentChoices(projectPath: "/p", model: "sonnet", permissionMode: .manual))
+        let before = chosen
+        chosen.follow(new, insteadOf: old)
+        #expect(chosen == before)
     }
 }
