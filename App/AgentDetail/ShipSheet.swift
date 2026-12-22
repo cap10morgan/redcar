@@ -50,7 +50,7 @@ struct ShipSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.disabled(running != nil) }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.disabled(running != nil).tint(.carRedFill) }
             }
         }
         #if os(macOS)
@@ -271,7 +271,7 @@ private struct StepButton: View {
     var body: some View {
         HStack(spacing: 8) {
             Button(current == step ? runningTitle : title, action: action)
-                .buttonStyle(.borderedProminent)
+                .primaryButton()
                 .disabled(!isReady || current != nil)
             if current == step { ProgressView().controlSize(.small) }
         }

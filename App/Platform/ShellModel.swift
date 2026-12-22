@@ -14,10 +14,12 @@ final class ShellModel {
     var removing: AppModel.AgentRef?
     /// What was put into New Agent, so closing the sheet by accident loses nothing.
     var newAgentPrompt = ""
-    var newAgentImages: [PickedImage] = []
+    var newAgentImages: [AgentDraft.Image] = []
     /// The trigger being reviewed or changed. It belongs to the window, so it stays open when the screen behind it changes.
     var editing: TriggerEditing?
     @ObservationIgnored private var descriptions: [HostModel.ID: TriggerDescription] = [:]
+    /// The agent's page that is open, for the menus.
+    @ObservationIgnored var page: PageActions?
     /// Brings the main window back after it was closed. Set by the window when it first appears.
     @ObservationIgnored var showWindow: () -> Void = {}
 
@@ -28,6 +30,15 @@ final class ShellModel {
         descriptions[host.id] = new
         return new
     }
+}
+
+/// What the menus can do with an agent's page.
+struct PageActions {
+    let agent: Agent.ID
+    let find: () -> Void
+    /// To the next match, or with -1 the one before.
+    let step: (Int) -> Void
+    let toggleInfo: () -> Void
 }
 
 extension AppModel.Screen {

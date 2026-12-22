@@ -51,13 +51,13 @@ struct AgentRow: View {
     private var quiet: AnyShapeStyle { prominence == .increased ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.secondary) }
 
     private var whyAndWhere: String {
-        "\(AgentRowWords.why(agent)) · \(AgentRowWords.place(agent, hostLabel: model.hostLabel(host)))"
+        "\(AgentWords.reason(agent.reason)) · \(AgentRowWords.place(agent, hostLabel: model.hostLabel(host)))"
     }
 
     private var spoken: String {
-        [agent.title, agent.state.title, agent.isUnread ? "Unread" : nil, AgentRowWords.activity(agent), AgentRowWords.why(agent),
+        [agent.title, agent.state.title, agent.isUnread ? "Unread" : nil, AgentRowWords.activity(agent), AgentWords.reason(agent.reason),
          AgentRowWords.place(agent, hostLabel: model.hostLabel(host)), UnpushedWords.what(agent.unpushed).map { "\(UnpushedWords.title(agent.unpushed)): \($0)" }, agent.pullRequest.map { "Pull request " + AgentRowWords.pullRequest($0) },
-         AgeText.spoken(from: agent.updatedAt, to: .now)]
+         TimeWords.ago(agent.updatedAt)]
             .compactMap(\.self).joined(separator: ", ")
     }
 }

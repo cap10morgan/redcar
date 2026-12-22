@@ -11,10 +11,18 @@ struct AgentDetail: View {
             AgentPage(host: host, agent: agent)
                 // Each agent has its own draft, scroll position and open tab.
                 .id(AppModel.AgentRef(host: host.id, agent: agentID))
-        } else if host.connection == .connecting {
-            ProgressView("Connecting to \(host.state.host.name)…")
         } else {
-            ContentUnavailableView("This agent is gone", systemImage: "person.crop.circle.badge.xmark", description: Text("It was removed from \(host.state.host.name)."))
+            // Only a host that is there can say that it doesn't have the agent.
+            switch host.connection {
+            case .connecting:
+                ProgressView("Connecting to \(host.state.host.name)…")
+            case .lost(let reason):
+                ContentUnavailableView("Can’t reach \(host.state.host.name)", systemImage: "wifi.exclamationmark", description: Text("\(reason.asSentence) Redcar keeps trying."))
+            case .notAllowed(let reason):
+                ContentUnavailableView("Can’t reach \(host.state.host.name)", systemImage: "lock", description: Text(reason))
+            case .connected:
+                ContentUnavailableView("This agent is gone", systemImage: "person.crop.circle.badge.xmark", description: Text("It was removed from \(host.state.host.name)."))
+            }
         }
     }
 }
@@ -28,6 +36,8 @@ private struct AgentPage: View {
     @Environment(AppModel.self) private var app
     @Environment(ShellModel.self) private var shell
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.verticalSizeClass) private var heightClass
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.scenePhase) private var scenePhase
     @State private var tab = Tab.conversation
     @State private var transcript = TranscriptModel()
@@ -38,10 +48,17 @@ private struct AgentPage: View {
     @State private var wantedTrigger: Trigger.ID?
     @State private var isShipping = false
     @State private var height: CGFloat = 600
+    @State private var headerHeight: CGFloat = 60
+    @State private var composerHeight: CGFloat = 90
+    /// Someone is writing on the card, or a comment on the changes.
+    @State private var isAnswering = false
+    @State private var isCommenting = false
     @State private var isRenaming = false
     @State private var newTitle = ""
 
     private var isCompact: Bool { sizeClass == .compact }
+    /// An iPhone on its side.
+    private var isShort: Bool { heightClass == .compact }
     private var message: MessageModel { host.message(to: agent.id) }
 
     var body: some View {
@@ -53,6 +70,7 @@ private struct AgentPage: View {
                 ChangesView(host: host, agent: agent, model: changes, draft: Bindable(message).draft) { isShipping = true }
             }
         }
+        .onPreferenceChange(IsWriting.self) { [$isCommenting] in $isCommenting.wrappedValue = $0 }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // The whole page, so that nobody can miss it. The bar in the header says what the colour means.
         .background { if agent.hasUnpushedWork { Color.unpushedPage.ignoresSafeArea() } }
@@ -61,10 +79,13 @@ private struct AgentPage: View {
                 header
                 UnpushedBar(agent: agent, isCompact: isCompact) { isShipping = true }
             }
+            .onGeometryChange(for: CGFloat.self, of: \.size.height) { headerHeight = $0 }
         }
-        .safeAreaBar(edge: .bottom, spacing: 0) { footer }
-        // In steps, because the card's limit depends on this and can change it.
-        .onGeometryChange(for: CGFloat.self) { ($0.size.height / 100).rounded(.down) * 100 } action: { height = $0 }
+        .safeAreaBar(edge: .bottom, spacing: 0) {
+            footer.onPreferenceChange(IsWriting.self) { [$isAnswering] in $isAnswering.wrappedValue = $0 }
+        }
+        .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
+        .scrollDismissesKeyboard(.interactively)
         #if os(macOS)
         // The window's title is above the list, so this page has its own.
         .onExitCommand(perform: escape)
@@ -73,7 +94,6 @@ private struct AgentPage: View {
         .navigationTitle(agent.title)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        .toolbar { toolbar }
         .inspector(isPresented: $showsInfo) {
             AgentInfo(host: host, agent: agent) { trigger in
                 if isCompact { wantedTrigger = trigger; showsInfo = false } else { app.open(trigger: trigger, on: host.id) }
@@ -85,6 +105,8 @@ private struct AgentPage: View {
                 .inspectorColumnWidth(min: 250, ideal: 290, max: 380)
                 .presentationDetents([.medium, .large])
         }
+        // After the inspector: an iPad leaves out the toolbar of what is inside one.
+        .toolbar { toolbar }
         .sheet(isPresented: $isShipping) { ShipSheet(host: host, agent: agent) }
         .alert("Rename Agent", isPresented: $isRenaming) {
             TextField("Title", text: $newTitle)
@@ -94,7 +116,6 @@ private struct AgentPage: View {
             }
             Button("Cancel", role: .cancel) {}
         }
-        .background { shortcuts }
         .modifier(SafeLinks())
         .environment(\.linkFolder, LinkFolder(agent, on: host))
         .background { TranscriptFeed(host: host, agentID: agent.id, model: transcript) }
@@ -103,7 +124,14 @@ private struct AgentPage: View {
             isComposing = true
             #endif
         }
-        .onDisappear { message.save() }
+        .onAppear {
+            shell.page = PageActions(agent: agent.id, find: find, step: { if transcript.isFinding { transcript.step($0) } }, toggleInfo: { showsInfo.toggle() })
+        }
+        .onDisappear {
+            message.save()
+            // The next page may be there already.
+            if shell.page?.agent == agent.id { shell.page = nil }
+        }
         .onChange(of: scenePhase) { _, phase in if phase != .active { message.save() } }
         .onChange(of: host.leftovers[agent.id], initial: true) { _, words in
             guard words != nil else { return }
@@ -131,29 +159,59 @@ private struct AgentPage: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 14) {
-                    state
-                    why.lineLimit(1)
-                    Spacer(minLength: 12)
-                    place
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        state
-                        Spacer(minLength: 8)
-                        if let pull = agent.pullRequest { pullRequest(pull) }
-                    }
-                    why.lineLimit(2)
-                }
+            if isShort {
+                // Beside a keyboard there is no room even for one line.
+                if !isWriting { shortFacts }
+            } else {
+                facts
+                if isCompact { tabs.frame(maxWidth: .infinity) }
             }
-            if isCompact { tabs.frame(maxWidth: .infinity) }
             if transcript.isFinding { FindBar(model: transcript) }
         }
         .font(.callout)
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
     }
+
+    @ViewBuilder private var facts: some View {
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 4) {
+                state
+                why.lineLimit(2)
+                if let pull = agent.pullRequest { pullRequest(pull) }
+            }
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 14) {
+                    state.fixedSize()
+                    why.lineLimit(1)
+                    Spacer(minLength: 12)
+                    place
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        state.fixedSize()
+                        Spacer(minLength: 8)
+                        if let pull = agent.pullRequest { pullRequest(pull) }
+                    }
+                    why.lineLimit(2)
+                }
+            }
+        }
+    }
+
+    private var shortFacts: some View {
+        HStack(spacing: 14) {
+            state.layoutPriority(1)
+            why
+            Spacer(minLength: 0)
+            if let pull = agent.pullRequest { pullRequest(pull) }
+            if isCompact { tabs.fixedSize() }
+        }
+        .lineLimit(1)
+    }
+
+    private var isWriting: Bool { isComposing || isAnswering || isCommenting }
 
     private var state: some View {
         Label {
@@ -162,7 +220,6 @@ private struct AgentPage: View {
             Image(systemName: agent.state.symbol)
         }
         .foregroundStyle(agent.state.color)
-        .fixedSize()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(agent.state.title)
     }
@@ -229,15 +286,17 @@ private struct AgentPage: View {
                 // Checked again every minute, for when the limit passes.
                 TimelineView(.everyMinute) { context in notice(at: context.date) }
             }
-            if showsCard {
-                FittingScrollView(maxHeight: max(180, height * 0.55)) {
+            if showsCard, !(isShort && isComposing) {
+                AtMost(height: cardLimit) {
                     RequestCard(host: host, agent: agent, showsLeftover: false).padding(14)
                 }
+                .environment(\.cardRoom, isShort || typeSize.isAccessibilitySize ? .tight : .limited)
                 .background(.background, in: .rect(cornerRadius: 18))
                 .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Color.brass.opacity(0.55)))
             }
-            if !agent.isAskingToStart {
+            if showsComposer {
                 Composer(host: host, agent: agent, message: message, isFocused: $isComposing, onEscape: escape)
+                    .onGeometryChange(for: CGFloat.self, of: \.size.height) { composerHeight = $0 }
             }
         }
         .readingColumn()
@@ -271,6 +330,21 @@ private struct AgentPage: View {
         }
     }
 
+    /// Beside the keyboard there is room for one thing to write in, and on an iPhone's side for this or the card.
+    private var showsComposer: Bool {
+        if agent.isAskingToStart { return false }
+        #if os(iOS)
+        if isAnswering || isCommenting || (isShort && showsCard && !isComposing) { return false }
+        #endif
+        return true
+    }
+
+    /// The conversation keeps some room, unless there is little or the keyboard is there for the card.
+    private var cardLimit: CGFloat {
+        let left = height - headerHeight - (showsComposer ? composerHeight + 10 : 0) - 18
+        return max(60, isShort || (isAnswering && !showsComposer) ? left : min(left, height * 0.55))
+    }
+
     // MARK: Toolbar
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
@@ -281,7 +355,7 @@ private struct AgentPage: View {
             Menu("Actions", systemImage: "ellipsis") { actions }
                 .menuIndicator(.hidden)
             Button("Info", systemImage: "info.circle") { showsInfo.toggle() }
-                .help("Show or hide details")
+                .help("Show or hide details (⌥⌘I)")
         }
     }
 
@@ -296,7 +370,7 @@ private struct AgentPage: View {
             Button("Commit and Push…", systemImage: "arrow.up.doc") { isShipping = true }
         }
         Section {
-            Button("Find in Conversation", systemImage: "magnifyingglass", action: find)
+            Button("Find in Conversation", systemImage: "magnifyingglass", action: find).keyboardShortcut("f")
             Button("Rename…", systemImage: "pencil") {
                 newTitle = agent.title
                 isRenaming = true
@@ -347,18 +421,6 @@ private struct AgentPage: View {
     #endif
 
     // MARK: Behaviour
-
-    /// Shortcuts for things that live in menus, which only listen while they are open.
-    private var shortcuts: some View {
-        Group {
-            Button("Find in Conversation", action: find).keyboardShortcut("f")
-            Button("Find Next") { transcript.step(1) }.keyboardShortcut("g").disabled(!transcript.isFinding)
-            Button("Find Previous") { transcript.step(-1) }.keyboardShortcut("g", modifiers: [.command, .shift]).disabled(!transcript.isFinding)
-            Button("Info") { showsInfo.toggle() }.keyboardShortcut("i", modifiers: [.command, .option])
-        }
-        .opacity(0)
-        .accessibilityHidden(true)
-    }
 
     private func find() {
         tab = .conversation

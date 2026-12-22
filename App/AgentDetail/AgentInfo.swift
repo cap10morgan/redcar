@@ -60,37 +60,26 @@ struct PullRequestLabel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Label("#\(String(pull.number)) \(state)", systemImage: "arrow.triangle.pull")
-            if let checks { Label(checks.text, systemImage: checks.symbol).foregroundStyle(checks.color) }
-            if let review { Label(review.text, systemImage: review.symbol).foregroundStyle(Color.secondary) }
+            Label("#\(String(pull.number)) \(pull.state.rawValue)", systemImage: "arrow.triangle.pull")
+            if let checks = AgentRowWords.checks(pull) { Label(checks.capitalizedFirst, systemImage: look.symbol).foregroundStyle(look.color) }
+            if let review = AgentRowWords.review(pull) { Label(review.capitalizedFirst, systemImage: reviewSymbol).foregroundStyle(Color.secondary) }
         }
         .labelStyle(.titleAndIcon)
     }
 
-    private var state: String {
-        switch pull.state {
-        case .draft: "Draft"
-        case .open: "Open"
-        case .merged: "Merged"
-        case .closed: "Closed"
-        }
-    }
-
-    private var checks: (text: String, symbol: String, color: Color)? {
+    private var look: (symbol: String, color: Color) {
         switch pull.checks {
-        case .none: nil
-        case .running: ("Checks running", "circle.dotted", .secondary)
-        case .passed: ("Checks passed", "checkmark.circle.fill", .signalGreen)
-        case .failed: ("Checks failed", "exclamationmark.triangle.fill", .red)
+        case .none, .running: ("circle.dotted", .secondary)
+        case .passed: ("checkmark.circle.fill", .signalGreen)
+        case .failed: ("exclamationmark.triangle.fill", .red)
         }
     }
 
-    private var review: (text: String, symbol: String)? {
+    private var reviewSymbol: String {
         switch pull.review {
-        case .none: nil
-        case .waiting: ("Waiting for review", "clock")
-        case .approved: ("Approved", "checkmark")
-        case .changesRequested: ("Changes requested", "arrow.uturn.left")
+        case .none, .waiting: "clock"
+        case .approved: "checkmark"
+        case .changesRequested: "arrow.uturn.left"
         }
     }
 }

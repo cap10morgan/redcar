@@ -43,22 +43,23 @@ struct JiraForm: View {
                         if isBusy { ProgressView().controlSize(.small) }
                         Button(isBusy ? "Checking…" : "Sign In", action: signIn)
                             .keyboardShortcut(.defaultAction)
+                            .tint(.carRedFill)
                             .disabled(isBusy || site.withoutPadding.isEmpty || email.withoutPadding.isEmpty || token.withoutPadding.isEmpty)
                     }
                 } header: {
                     Text("Sign in")
                 } footer: {
-                    Text("Redcar tries the token before saving it in this Mac’s keychain. It only reads Jira.")
+                    Text("Redcar tries the token before saving it in this Mac’s Keychain. It only reads Jira.")
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .autocorrectionDisabled()
             }
         }
         .formStyle(.grouped)
-        .confirmationDialog("Sign out of Jira?", isPresented: $isSigningOut) {
+        .confirmationDialog("Sign out of Jira?", isPresented: $isSigningOut, titleVisibility: .visible) {
             Button("Sign Out", role: .destructive) { host.run(.signOutOfJira) }
         } message: {
-            Text("The token is deleted from this Mac’s keychain. Jira triggers stop until you sign in again.")
+            Text("The token is deleted from this Mac’s Keychain. Jira triggers stop until you sign in again.")
         }
     }
 

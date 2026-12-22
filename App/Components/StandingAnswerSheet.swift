@@ -8,7 +8,8 @@ struct StandingAnswerSheet: View {
     let answer: String
     /// What to send now, when it is more than the words in `answer`.
     var reply: Reply?
-    var onSent: () -> Void = {}
+    /// The card it was typed on. Without one it is the agent's message.
+    var card: AnswerModel?
 
     @Environment(\.dismiss) private var dismiss
     /// Claude's draft: the fields the sheet doesn't show stay as it wrote them.
@@ -25,12 +26,12 @@ struct StandingAnswerSheet: View {
     /// The question being answered when the sheet opened.
     @State private var request: Agent.Request?
 
-    init(host: HostModel, agent: Agent, answer: String, reply: Reply? = nil, onSent: @escaping () -> Void = {}) {
+    init(host: HostModel, agent: Agent, answer: String, reply: Reply? = nil, card: AnswerModel? = nil) {
         self.host = host
         self.agent = agent
         self.answer = answer
         self.reply = reply
-        self.onSent = onSent
+        self.card = card
         _text = State(initialValue: answer)
         _request = State(initialValue: agent.request)
     }
@@ -88,6 +89,7 @@ struct StandingAnswerSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button(hasSaved ? "Close" : "Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(isSaving ? "Saving…" : saveTitle, action: save)
+                        .tint(.carRedFill)
                         .disabled(!canSave)
                 }
             }
@@ -169,8 +171,12 @@ struct StandingAnswerSheet: View {
             }
             do {
                 let sent = text.trimmed == answer.trimmed ? reply ?? .text(answer) : .text(text.trimmed)
-                _ = try await host.perform(.reply(agent.id, sent, requestID: request?.id))
-                onSent()
+                if let card {
+                    try await card.sendNow(sent, on: host)
+                } else {
+                    _ = try await host.perform(.reply(agent.id, sent, requestID: request?.id))
+                    host.message(to: agent.id).draft.text = ""
+                }
                 dismiss()
             } catch {
                 problem = "Saved for next time, but this answer wasn’t sent. \(error.localizedDescription)"

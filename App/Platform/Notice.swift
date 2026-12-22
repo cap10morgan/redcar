@@ -109,7 +109,7 @@ struct NoticePlanner {
             guard let request = agent.request else { break }
             // It may be answered in a moment without anyone. If not, that is when to say so.
             if request.isBeingChecked { return nil }
-            notice.body = request.summary
+            notice.body = request.oneLine
             switch request.kind {
             case .message: notice.takesReply = true
             case .questions(let questions):
@@ -119,7 +119,7 @@ struct NoticePlanner {
                 if !question.allowsSeveral { notice.link.options = question.options.map(\.label) }
             // These start or allow something, so they are answered where all of it can be read.
             case .permission(let permission): notice.body = "\(permission.summary): \(permission.detail)".showingHiddenCharacters
-            case .start(let prompt): notice.body = "Wants to start. \(prompt)"
+            case .start(let prompt): notice.body = "\(agent.activity). \(prompt)"
             case .plan: break
             }
         }

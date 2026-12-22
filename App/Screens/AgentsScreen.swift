@@ -31,7 +31,7 @@ private struct NoAgentsView: View {
         } description: {
             Text("Start one yourself, or turn on a trigger and Redcar starts them for you.")
         } actions: {
-            Button("New Agent…") { model.isStartingAgent = true }.buttonStyle(.borderedProminent)
+            Button("New Agent…") { model.isStartingAgent = true }.primaryButton()
             Button("Go to Triggers") { model.screen = .triggers }
         }
     }
@@ -61,10 +61,10 @@ struct OpenAgentView: View {
     let ref: AppModel.AgentRef
 
     var body: some View {
-        if let (host, agent) = model.resolve(ref) {
-            AgentDetail(host: host, agentID: agent.id)
-                .onChange(of: agent.isUnread && isInFront, initial: true) { _, isSeen in
-                    if isSeen { host.run(.markRead(agent.id)) }
+        if let host = model.host(ref.host) {
+            AgentDetail(host: host, agentID: ref.agent)
+                .onChange(of: host.agent(ref.agent)?.isUnread == true && isInFront, initial: true) { _, isSeen in
+                    if isSeen { host.run(.markRead(ref.agent)) }
                 }
         } else {
             ContentUnavailableView("This agent is gone", systemImage: "bubble.left.and.bubble.right", description: Text("It was removed, or its Mac isn’t connected."))
@@ -118,6 +118,7 @@ struct AgentsList: View {
         }
         #else
         List(selection: opensInPlace ? nil : Bindable(model).selectedAgent) { sections(groups) }
+            .tint(.carRedFill)
         #endif
     }
 
@@ -190,12 +191,14 @@ struct AgentsList: View {
 
 private struct AgentListRow: View {
     @Environment(ShellModel.self) private var shell
+    @Environment(AppModel.self) private var model
     let item: AgentGroups.Item
     let opensInPlace: Bool
 
     var body: some View {
         let (host, agent) = item
         let ref = AppModel.AgentRef(host: host.id, agent: agent.id)
+        let isSelected = !opensInPlace && model.selectedAgent == ref
         Group {
             if opensInPlace {
                 NavigationLink(value: ref) { AgentRow(host: host, agent: agent) }
@@ -204,6 +207,10 @@ private struct AgentListRow: View {
             }
         }
         .tag(ref)
+        #if os(iOS)
+        // The system doesn't always say so.
+        .environment(\.backgroundProminence, isSelected ? .increased : .standard)
+        #endif
         .contextMenu { AgentActions(host: host, agent: agent) }
         .swipeActions(edge: .leading) {
             if agent.isUnread {
@@ -250,7 +257,7 @@ struct AgentGroups {
     }
 
     static func matches(_ agent: Agent, _ search: String) -> Bool {
-        let text = [agent.title, agent.activity, AgentRowWords.why(agent), agent.projectName, agent.branch ?? "", agent.pullRequest.map { "#\($0.number)" } ?? "", agent.state.title, agent.hasUnpushedWork ? UnpushedWords.title : ""].joined(separator: " ")
+        let text = [agent.title, agent.activity, AgentWords.reason(agent.reason), agent.projectName, agent.branch ?? "", agent.pullRequest.map { "#\($0.number)" } ?? "", agent.state.title, agent.hasUnpushedWork ? UnpushedWords.title : ""].joined(separator: " ")
         return search.split(whereSeparator: \.isWhitespace).allSatisfy { text.localizedStandardContains($0) }
     }
 }

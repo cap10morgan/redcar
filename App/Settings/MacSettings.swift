@@ -1,5 +1,4 @@
 #if os(macOS)
-import RedcarEngine
 import RedcarModel
 import ServiceManagement
 import SwiftUI
@@ -134,7 +133,6 @@ private struct GeneralForm: View {
 private struct ClaudeForm: View {
     let host: HostModel
     @State private var path = ""
-    @State private var found: String?
     @State private var isChoosing = false
 
     var body: some View {
@@ -172,17 +170,12 @@ private struct ClaudeForm: View {
         .fileImporter(isPresented: $isChoosing, allowedContentTypes: [.unixExecutable, .item]) { result in
             if case .success(let url) = result { save(url.path(percentEncoded: false)) }
         }
-        .task {
-            // The demo has no real Claude Code to point at.
-            guard LaunchOptions.current.demo == nil else { return }
-            found = UserEnvironment.find("claude", in: await UserEnvironment.shared.values)
-        }
     }
 
     private var location: String {
         let chosen = host.state.settings.claudePath
         if !chosen.isEmpty { return chosen }
-        return found ?? "Looks where your terminal does"
+        return host.state.services.first { $0.service == .claude }?.location ?? "Looks where your terminal does"
     }
 
     private func save(_ path: String) {
@@ -244,7 +237,7 @@ private struct GitHubForm: View {
     private func command(_ title: String, _ text: String) -> some View {
         LabeledContent(title) {
             Text(text).monospaced().textSelection(.enabled)
-            CopyTextButton(text: text)
+            CopyButton(text: text, name: text)
         }
     }
 }

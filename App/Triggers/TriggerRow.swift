@@ -22,7 +22,7 @@ struct TriggerRow: View {
         }
         .padding(.vertical, 4)
         .contextMenu { actions }
-        .confirmationDialog("Delete “\(trigger.name)”?", isPresented: $isDeleting) {
+        .confirmationDialog("Delete “\(trigger.name)”?", isPresented: $isDeleting, titleVisibility: .visible) {
             Button("Delete", role: .destructive) { host.run(.deleteTrigger(trigger.id)) }
         } message: {
             Text("Agents it already started carry on.")
@@ -122,10 +122,10 @@ struct TriggerRow: View {
         if isChecking { return "Checking…" }
         var facts: [String] = []
         if !trigger.isOn { facts.append("Off") }
-        if let fired = status.lastFired { facts.append("Last fired \(fired.ago)") } else if trigger.isOn { facts.append("Hasn’t fired yet") }
+        if let fired = status.lastFired { facts.append("Last fired \(TimeWords.ago(fired))") } else if trigger.isOn { facts.append("Hasn’t fired yet") }
         if trigger.isOn {
             if case .schedule = trigger.when {
-                if let next = status.nextCheck { facts.append("Runs \(next.dayAndTime)") }
+                if let next = status.nextCheck { facts.append("Runs \(TimeWords.soon(next))") }
             } else if status.problem == nil, let count = status.matchCount {
                 facts.append("\(count == 0 ? "Nothing matches" : count == 1 ? "1 match" : "\(count) matches") now")
             }

@@ -62,7 +62,7 @@ struct Composer: View {
         .onAppear { message.isOnScreen = true }
         .onDisappear { message.isOnScreen = false }
         .sheet(item: Binding(get: { standingAnswer.map(StandingAnswer.init) }, set: { standingAnswer = $0?.text })) {
-            StandingAnswerSheet(host: host, agent: agent, answer: $0.text) { message.draft.text = "" }
+            StandingAnswerSheet(host: host, agent: agent, answer: $0.text)
         }
     }
 
@@ -119,13 +119,19 @@ struct Composer: View {
 
     // MARK: Controls
 
+    #if os(iOS)
+    private static let controlSpacing: CGFloat = 2
+    #else
+    private static let controlSpacing: CGFloat = 12
+    #endif
+
     private var controls: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: Self.controlSpacing) {
             Menu {
                 Button("Photos…", systemImage: "photo.on.rectangle") { isPickingPhotos = true }
                 Button("Image Files…", systemImage: "folder") { isPickingFiles = true }
             } label: {
-                Label("Add Images", systemImage: "plus").labelStyle(.iconOnly)
+                Label("Add Images", systemImage: "plus").labelStyle(.iconOnly).fingerSized()
             }
             .menuIndicator(.hidden)
             .fixedSize()
@@ -159,15 +165,20 @@ struct Composer: View {
         .foregroundStyle(.secondary)
         .menuStyle(.button)
         .buttonStyle(.plain)
+        #if os(iOS)
+        // What makes these large enough for a finger comes out of the empty space around them.
+        .padding(.horizontal, -8)
+        .padding(.top, -8)
+        .padding(.bottom, -6)
+        #endif
     }
 
     private struct RoundButton: ViewModifier {
         func body(content: Content) -> some View {
             content
                 .labelStyle(.iconOnly)
-                .buttonStyle(.plain)
+                .quietButton()
                 .font(.title)
-                .contentShape(.circle)
         }
     }
 
@@ -244,7 +255,7 @@ struct Composer: View {
                 if let image = await ComposerImage.prepare(item) {
                     message.draft.images.append(.init(data: image))
                 } else {
-                    message.problem = "That image couldn’t be read."
+                    message.problem = ComposerImage.unreadable
                 }
             }
         }

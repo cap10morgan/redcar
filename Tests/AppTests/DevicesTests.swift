@@ -41,6 +41,22 @@ private final class RefusingStore: IdentityStore {
         _ = link
     }
 
+    @Test(arguments: [LaunchOptions.Demo.full, .empty]) func theDemoAnswersEveryButton(_ demo: LaunchOptions.Demo) async throws {
+        let devices = DevicesModel()
+        devices.playDemo(demo)
+        #expect(!devices.addresses.isEmpty && devices.allowed.isEmpty == (demo == .empty))
+        devices.setAcceptingDevices(false)
+        devices.answerIncoming(false)
+        devices.setAcceptingDevices(true)
+        #expect(devices.isAcceptingDevices)
+        try await eventually { devices.incoming != nil }
+        devices.answerIncoming(true)
+        #expect(!devices.isAcceptingDevices && devices.allowed.last?.isConnected == true)
+        devices.pairWithAddress("studio")
+        #expect(devices.pairing == .connecting(name: "studio"))
+        #expect(DemoHost.sampleState().settings.allowsDevices)
+    }
+
     @Test func closingOneOfTwoScreensStopsNothing() {
         let devices = DevicesModel(), window = UUID(), settings = UUID()
         var isLooking = false, isAccepting = true

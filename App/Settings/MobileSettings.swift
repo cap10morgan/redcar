@@ -44,7 +44,7 @@ struct MobileSettings: View {
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.tint(.carRedFill) }
             }
         }
         .showsProblem(of: model.hosts.first { $0.problem != nil })

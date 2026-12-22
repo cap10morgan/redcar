@@ -92,6 +92,17 @@ private let question = Agent.Question(text: "Which one?", options: [.init(label:
         #expect(try !notice(.plan("Do it")).takesReply)
     }
 
+    @Test func whatIsMissingAndMarkdownAreSaidInPlainWords() throws {
+        func words(_ request: Agent.Request.Kind, activity: String, path: String = "/tmp/p") throws -> (row: String, notice: String) {
+            var one = agent(.waiting, request: .init(id: "1", kind: request))
+            (one.activity, one.projectPath) = (activity, path)
+            return (AgentRowWords.activity(one), try #require(NoticePlanner.notice(for: one, host: hostID, hostLabel: nil)).body)
+        }
+        #expect(try words(.start(prompt: "Review it"), activity: "Wants to start") == ("Wants to start", "Wants to start. Review it"))
+        #expect(try words(.start(prompt: "Review it"), activity: "Add acme/tools as a project first", path: "acme/tools") == ("Add acme/tools as a project first", "Add acme/tools as a project first. Review it"))
+        #expect(try words(.message("**What next?** I could:\n- fix `a`\n- stop"), activity: "What next?** I could") == ("What next? I could: • fix a • stop", "What next? I could: • fix a • stop"))
+    }
+
     @Test func summariesAndTellMeTriggers() {
         var planner = NoticePlanner()
         let tell = TriggerStatus(trigger: Trigger(name: "Checks failed", when: .github(query: "x"), then: .notify(text: "t")))
@@ -224,7 +235,7 @@ private actor FakeHost: HostClient {
         let now = Date.now
         #expect([10, 60, 3_599, 3_600, 86_400 * 3].map { AgeText.short(from: now.addingTimeInterval(-$0), to: now) } == ["now", "1m", "59m", "1h", "3d"])
         #expect(AgeText.short(from: now.addingTimeInterval(60), to: now) == "now")
-        #expect(AgeText.spoken(from: now.addingTimeInterval(-120), to: now) == "2 minutes ago")
+        #expect(TimeWords.ago(now.addingTimeInterval(-120), now: now) == "2 minutes ago")
     }
 }
 
@@ -265,18 +276,18 @@ private actor FakeHost: HostClient {
 
 @Suite struct ImageTests {
     @Test func junkIsRefusedAndPicturesShrink() async throws {
-        #expect(await PickedImage.make(from: Data([1, 2, 3])) == nil)
-        #expect(await PickedImage.make(from: Data()) == nil)
+        #expect(await ComposerImage.prepare(Data([1, 2, 3])) == nil)
+        #expect(await ComposerImage.prepare(Data()) == nil)
         let context = try #require(CGContext(data: nil, width: 4000, height: 1000, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         let big = try #require(context.makeImage())
         let data = NSMutableData()
         let destination = try #require(CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil))
         CGImageDestinationAddImage(destination, big, nil); CGImageDestinationFinalize(destination)
-        let picked = try #require(await PickedImage.make(from: data as Data))
-        #expect(picked.preview.width == 240)
-        #expect(picked.data.starts(with: [0x89, 0x50]))
+        let picked = try #require(await ComposerImage.prepare(data as Data))
+        let source = try #require(CGImageSourceCreateWithData(picked as CFData, nil))
+        #expect(CGImageSourceCreateImageAtIndex(source, 0, nil)?.width == ComposerImage.longestSide)
+        #expect(picked.starts(with: [0x89, 0x50]))
     }
-
 }
 
 @Suite struct NewAgentChoicesTests {

@@ -8,6 +8,7 @@ import UniformTypeIdentifiers
 enum ComposerImage {
     /// Claude scales anything larger down to this itself.
     static let longestSide = 1_568
+    static let unreadable = "That image couldn’t be read."
 
     /// Nil if the data isn't a picture.
     @concurrent static func prepare(_ data: Data) async -> Data? {
@@ -23,6 +24,28 @@ enum ComposerImage {
         if let png, png.count < 700_000 { return png }
         return encode(image, as: .jpeg) ?? png
     }
+
+    /// Files that are images, or else an image. Copied text can carry a picture of itself, so text wins.
+    @MainActor static func onClipboard() -> [Data] {
+        #if os(macOS)
+        let board = NSPasteboard.general
+        let files = board.readObjects(forClasses: [NSURL.self], options: imageFiles) as? [URL] ?? []
+        if !files.isEmpty { return files.compactMap { try? Data(contentsOf: $0) } }
+        guard board.string(forType: .string) == nil else { return [] }
+        return (board.pasteboardItems ?? []).compactMap { item in
+            item.types.first { UTType($0.rawValue)?.conforms(to: .image) == true }.flatMap(item.data)
+        }
+        #else
+        return UIPasteboard.general.hasStrings ? [] : (UIPasteboard.general.images ?? []).compactMap { $0.pngData() }
+        #endif
+    }
+
+    #if os(macOS)
+    @MainActor static let imageFiles: [NSPasteboard.ReadingOptionKey: Any] = [
+        .urlReadingFileURLsOnly: true,
+        .urlReadingContentsConformToTypes: [UTType.image.identifier],
+    ]
+    #endif
 
     private static func encode(_ image: CGImage, as type: UTType) -> Data? {
         let data = NSMutableData()

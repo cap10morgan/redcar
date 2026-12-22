@@ -59,7 +59,7 @@ struct DryRun: View {
             problem(text)
         } else if case .schedule = trigger.when {
             if let next = preview.nextRun {
-                Text("It next runs \(next.dayAndTime).")
+                Text("It next runs \(TimeWords.soon(next)).")
             } else {
                 Text("It has no next time. Choose at least one day.")
             }

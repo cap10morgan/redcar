@@ -11,6 +11,8 @@ struct ChangesView: View {
 
     @State private var width: CGFloat = 0
     @State private var position = ScrollPosition(idType: String.self)
+    @State private var isCommenting = false
+    @State private var editorHeight: CGFloat = 0
     /// The file last chosen in the list.
     @State private var selected: String?
 
@@ -89,7 +91,7 @@ struct ChangesView: View {
     }
 
     private var shipButton: some View {
-        Button(isWide ? "Commit and Push…" : "Commit…", action: ship).fixedSize()
+        Button(action: ship) { Text(isWide ? "Commit and Push…" : "Commit…").fingerSized() }.fixedSize()
     }
 
     // MARK: Content
@@ -161,20 +163,27 @@ struct ChangesView: View {
     }
 
     private func diffs(_ files: [FileDiff]) -> some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0, pinnedViews: .sectionHeaders) {
-                ForEach(files) { file in
-                    Section {
-                        if !model.isFolded(file) { lines(of: file) }
-                    } header: {
-                        header(file)
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: .sectionHeaders) {
+                    ForEach(files) { file in
+                        Section {
+                            if !model.isFolded(file) { lines(of: file) }
+                        } header: {
+                            header(file)
+                        }
+                        .id(file.id)
                     }
-                    .id(file.id)
                 }
             }
+            .scrollPosition($position)
+            // The keyboard comes and goes, and the comment grows.
+            .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height - $0.contentInsets.bottom } action: { _, _ in
+                if isCommenting { proxy.scrollTo(CommentEditor.id) }
+            }
+            .onChange(of: editorHeight) { if isCommenting { proxy.scrollTo(CommentEditor.id) } }
+            .onPreferenceChange(IsWriting.self) { [$isCommenting] in $isCommenting.wrappedValue = $0 }
         }
-        .scrollPosition($position)
-        .accessibilityLabel("Changes")
     }
 
     private func header(_ file: FileDiff) -> some View {
@@ -240,11 +249,13 @@ struct ChangesView: View {
     }
 
     private var editor: some View {
-        CommentEditor(text: Binding { draft.unfinished?.text ?? "" } set: { draft.unfinished?.text = $0 }) {
+        CommentEditor(text: Binding { draft.unfinished?.text ?? "" } set: { draft.unfinished?.text = $0 }, isContinued: isCommenting) {
             draft.finishComment()
         } cancel: {
             draft.unfinished = nil
         }
+        .onGeometryChange(for: CGFloat.self, of: \.size.height) { editorHeight = $0 }
+        .id(CommentEditor.id)
     }
 
     /// A comment being written on another line is kept.
@@ -452,8 +463,11 @@ private struct CommentView: View {
             Spacer(minLength: 0)
             Button("Remove Comment", systemImage: "xmark", action: remove)
                 .labelStyle(.iconOnly)
-                .buttonStyle(.plain)
+                .quietButton()
                 .foregroundStyle(.secondary)
+                #if os(iOS)
+                .padding(-12)
+                #endif
         }
         .font(.callout)
         .padding(10)
@@ -464,11 +478,21 @@ private struct CommentView: View {
 }
 
 private struct CommentEditor: View {
+    static let id = "comment being written"
     @Binding var text: String
     let add: () -> Void
     let cancel: () -> Void
     @State private var cursor = 0
-    @State private var isFocused = true
+    @State private var isFocused: Bool
+
+    /// Someone who starts a comment wants to write, and goes on writing when the agent's work moves it to another line.
+    /// Scrolling back to one from earlier shouldn't bring up a keyboard.
+    init(text: Binding<String>, isContinued: Bool, add: @escaping () -> Void, cancel: @escaping () -> Void) {
+        _text = text
+        self.add = add
+        self.cancel = cancel
+        _isFocused = State(initialValue: isContinued || text.wrappedValue.isEmpty)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -487,14 +511,17 @@ private struct CommentEditor: View {
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.separator))
             HStack {
                 Button("Add Comment", action: add)
-                    .buttonStyle(.borderedProminent)
+                    .primaryButton()
                     .disabled(!canAdd)
                 Button("Cancel", action: cancel)
                 Spacer(minLength: 0)
             }
+            #if os(macOS)
             .controlSize(.small)
+            #endif
         }
         .padding(12)
+        .preference(key: IsWriting.self, value: isFocused)
     }
 
     private var canAdd: Bool { !text.allSatisfy(\.isWhitespace) }

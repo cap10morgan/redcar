@@ -15,8 +15,7 @@ struct PairingCode: View {
     }
 }
 
-/// Asks whether a device may control this Mac. Also shown over the window when
-/// the Devices screen isn't open.
+/// Asks whether a device may control this Mac. `RootView` goes to the Devices screen for it.
 struct IncomingPairing: View {
     let incoming: DevicesModel.Incoming
     @Environment(DevicesModel.self) private var devices
@@ -33,8 +32,7 @@ struct IncomingPairing: View {
                 Button("Don’t Allow") { devices.answerIncoming(false) }
                     .buttonStyle(.bordered)
                 Button("Allow") { devices.answerIncoming(true) }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.carRed)
+                    .primaryButton()
             }
             .controlSize(.large)
         }
@@ -93,8 +91,7 @@ struct PairingSheet: View {
                 case .compare:
                     Button("Cancel", role: .cancel) { devices.cancelPairing() }.buttonStyle(.bordered).tint(.primary)
                     Button("They Match") { devices.confirmCode() }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.carRed)
+                        .primaryButton()
                         .keyboardShortcut(.defaultAction)
                 case .failed, .alreadyConnected:
                     Button("Close") { close() }.buttonStyle(.bordered).tint(.primary).keyboardShortcut(.defaultAction)

@@ -108,6 +108,7 @@ struct MenuLabel: View {
             Image(systemName: "chevron.up.chevron.down").font(.caption2).imageScale(.small)
         }
         .contentShape(.rect)
+        .fingerSized()
     }
 }
 

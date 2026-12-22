@@ -29,8 +29,11 @@ final class MessageModel {
         draft = storage.load(host: host, agent: agent)
     }
 
-    /// Adds to the end of what is there.
-    func add(_ more: AgentDraft) { draft = draft.followed(by: more) }
+    /// Adds to the end of what is there. Kept at once, because it may exist nowhere else by now.
+    func add(_ more: AgentDraft) {
+        draft = draft.followed(by: more)
+        save()
+    }
 
     /// `requestID` is the question this answers, if it answers one.
     @discardableResult
@@ -110,18 +113,32 @@ final class AnswerModel {
         return Task {
             defer { isSending = false }
             do {
-                _ = try await host.perform(.reply(agent, reply, requestID: request))
-                clear()
+                try await deliver(reply, on: host)
                 // Normally the request goes away now. If it doesn't, let the person try again.
                 try? await Task.sleep(for: .seconds(3))
             } catch {
                 problem = error.localizedDescription
-                let isOpen = host.isOpen(self)
-                if !isOpen { host.keepWords(of: self) }
-                if !isOpen || cards == 0 {
+                if !host.isOpen(self) || cards == 0 {
                     host.problem = "Your answer to “\(host.agent(agent)?.title ?? "the agent")” wasn’t sent. \(error.localizedDescription)"
                 }
             }
+        }
+    }
+
+    /// For the sheet that sends the answer and shows any failure itself.
+    func sendNow(_ reply: Reply, on host: HostModel) async throws {
+        isSending = true
+        defer { isSending = false }
+        try await deliver(reply, on: host)
+    }
+
+    private func deliver(_ reply: Reply, on host: HostModel) async throws {
+        do {
+            _ = try await host.perform(.reply(agent, reply, requestID: request))
+            clear()
+        } catch {
+            if !host.isOpen(self) { host.keepWords(of: self) }
+            throw error
         }
     }
 }

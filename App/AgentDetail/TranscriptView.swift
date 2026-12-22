@@ -70,6 +70,9 @@ struct TranscriptView: View {
                 .readingColumn()
                 .padding(.top, 12)
             }
+            #if os(iOS)
+            .onTapGesture { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
+            #endif
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .defaultScrollAnchor(.top, for: .alignment)
             .onScrollPhaseChange { _, phase in isScrolling = phase != .idle }
@@ -104,7 +107,6 @@ struct TranscriptView: View {
             .animation(.easeOut(duration: 0.15), value: showsJump)
         }
         .environment(\.highlightedText, model.query)
-        .accessibilityLabel("Conversation")
     }
 
     @ViewBuilder private var empty: some View {
@@ -112,7 +114,7 @@ struct TranscriptView: View {
         case .queued:
             ContentUnavailableView("In the queue", systemImage: Agent.State.queued.symbol, description: Text("This agent starts when another one finishes."))
         case .waiting where agent.isAskingToStart:
-            ContentUnavailableView("Not started yet", systemImage: Agent.State.waiting.symbol, description: Text("It starts when you say so."))
+            ContentUnavailableView("Not started yet", systemImage: Agent.State.waiting.symbol, description: Text(agent.missingRepository.map { "It needs \($0) as a project first." } ?? "It starts when you say so."))
         case .working:
             ProgressView("Starting Claude Code…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -158,13 +160,16 @@ private struct QueuedMessage: View {
             HStack(spacing: 6) {
                 Label("Queued", systemImage: Agent.State.queued.symbol)
                 Button("Take Back", action: takeBack)
-                    .buttonStyle(.plain)
+                    .quietButton()
                     .foregroundStyle(isEnabled ? .primary : .tertiary)
                     .fontWeight(.medium)
                     .help("Remove this message from the queue and edit it")
             }
             .font(.caption)
             .foregroundStyle(.secondary)
+            #if os(iOS)
+            .padding(.vertical, -10)
+            #endif
             Text(text)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)

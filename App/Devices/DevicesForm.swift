@@ -34,13 +34,13 @@ struct DevicesForm: View {
         .sheet(isPresented: Binding { devices.pairing != nil } set: { if !$0, devices.pairing != nil { devices.cancelPairing() } }) {
             PairingSheet()
         }
-        .confirmationDialog("Forget \(forgetting?.name ?? "this Mac")?", isPresented: Binding { forgetting != nil } set: { if !$0 { forgetting = nil } }, presenting: forgetting) { mac in
+        .confirmationDialog("Forget \(forgetting?.name ?? "this Mac")?", isPresented: Binding { forgetting != nil } set: { if !$0 { forgetting = nil } }, titleVisibility: .visible, presenting: forgetting) { mac in
             Button("Forget", role: .destructive) { devices.forgetMac(mac.id) }
         } message: { _ in
             Text("Its agents carry on, but you won’t see them here until you pair again.")
         }
         .onAppear {
-            if LaunchOptions.current.demo == .full { devices.fillWithDemo() }
+            if let demo = LaunchOptions.current.demo { devices.playDemo(demo) }
             devices.appeared(id)
         }
         .onDisappear { devices.disappeared(id) }
@@ -65,7 +65,7 @@ struct DevicesForm: View {
                     HStack {
                         Text(address).textSelection(.enabled)
                         Spacer()
-                        CopyTextButton(text: address)
+                        CopyButton(text: address, name: address)
                     }
                 }
             } header: {
@@ -81,14 +81,14 @@ struct DevicesForm: View {
                         Button("Remove…") { removing = device }
                     } label: {
                         Text(device.name)
-                        Text(device.isConnected ? "Connected now" : device.lastSeen.map { "Last seen \($0.ago)" } ?? "Never connected")
+                        Text(device.isConnected ? "Connected now" : device.lastSeen.map { "Last seen \(TimeWords.ago($0))" } ?? "Never connected")
                     }
                 }
                 if host.state.settings.allowsDevices { addDevice }
             } header: {
                 Text("Allowed devices")
             }
-            .confirmationDialog("Remove \(removing?.name ?? "this device")?", isPresented: Binding { removing != nil } set: { if !$0 { removing = nil } }, presenting: removing) { device in
+            .confirmationDialog("Remove \(removing?.name ?? "this device")?", isPresented: Binding { removing != nil } set: { if !$0 { removing = nil } }, titleVisibility: .visible, presenting: removing) { device in
                 Button("Remove", role: .destructive) { devices.removeDevice(device.id) }
             } message: { _ in
                 Text("It is cut off at once. To connect again it has to be approved again.")

@@ -12,6 +12,8 @@ struct BottomFollower: Equatable, Sendable {
     static let closeEnough: CGFloat = 40
 
     private(set) var isFollowing = true
+    /// Until the person moves the view, growing content must not be taken for being back at the end.
+    private var isHeld = false
     private var last: Position?
 
     /// Takes a new scroll position. Returns true if the view should scroll to the end now.
@@ -21,6 +23,7 @@ struct BottomFollower: Equatable, Sendable {
         if let last {
             let back = last.offset - position.offset
             let farther = position.distanceToEnd - last.distanceToEnd
+            if abs(back) > 0.5, isScrolling || abs(farther - back) < 1 { isHeld = false }
             // Going back by exactly as much as the end got farther away is a person scrolling. Growing content
             // and bars that change size also move the end, but not like that. A plain mouse wheel sends no phases,
             // so `isScrolling` alone can't tell.
@@ -29,12 +32,12 @@ struct BottomFollower: Equatable, Sendable {
                 return false
             }
         }
-        if position.distanceToEnd <= Self.closeEnough { isFollowing = true }
+        if position.distanceToEnd <= Self.closeEnough, !isHeld { isFollowing = true }
         return isFollowing && !isScrolling && abs(position.distanceToEnd) > 1
     }
 
     /// For when something opens in place: what the person is looking at must stay put.
-    mutating func hold() { isFollowing = false }
+    mutating func hold() { (isFollowing, isHeld) = (false, true) }
 
-    mutating func resume() { isFollowing = true }
+    mutating func resume() { (isFollowing, isHeld) = (true, false) }
 }
