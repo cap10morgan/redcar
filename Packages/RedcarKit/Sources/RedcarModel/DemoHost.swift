@@ -17,7 +17,7 @@ public actor DemoHost: HostClient {
         DemoHost(state: HostState(
             host: HostInfo(id: UUID(), name: "Mac Studio", appVersion: "1.0"),
             services: [
-                ServiceStatus(service: .claude, condition: .needsSetup("Install Claude Code, then check again.")),
+                ServiceStatus(service: .claude, condition: .needsSetup("Install Claude Code, then check again."), remedy: .install),
                 ServiceStatus(service: .github, condition: .needsSetup("Run “gh auth login” in Terminal.")),
                 ServiceStatus(service: .jira, condition: .needsSetup("Sign in with your Jira site, email and an API token.")),
             ]
@@ -85,17 +85,14 @@ public actor DemoHost: HostClient {
                 trigger.name += " (changed)"
                 return .draft(TriggerDraft(trigger: trigger, notes: ["Changed as you asked: \(text)"]))
             }
-            return .draft(TriggerDraft(
-                trigger: Trigger(name: "Look into failed checks", when: .github(query: "is:pr is:open author:@me status:failure"), then: .startAgent(AgentPlan(prompt: "Checks failed on {{title}} ({{url}}). Find out why and suggest a fix.", projectPath: Self.shop))),
-                notes: ["I took “my pull requests” to mean open ones you wrote."]
-            ))
+            return .draft(TriggerDraft(trigger: Self.trigger(for: text), notes: ["This is the demo, so Claude wasn’t asked. It only shows what a trigger looks like."]))
         case .draftStandingAnswer(let id, let answer):
             let agent = try agent(id)
             var from: Trigger.ID?
             if case .trigger(let trigger, _, _, _) = agent.reason { from = trigger }
             return .draft(TriggerDraft(trigger: Trigger(name: "After a review, post the top findings", isOn: true, when: .agent(.init(moment: .asks, about: "what to do next after reviewing a pull request", example: agent.request?.summary, fromTrigger: from)), then: .reply(text: answer))))
         case .previewTrigger(let trigger):
-            if case .schedule = trigger.when { return .preview(TriggerPreview(nextRun: .now.addingTimeInterval(50_000))) }
+            if case .schedule(let schedule) = trigger.when { return .preview(TriggerPreview(nextRun: schedule.next(after: .now))) }
             return .preview(TriggerPreview(matches: [
                 .init(id: "1", title: "Cart total ignores gift cards", url: URL(string: "https://example.com/1")),
                 .init(id: "2", title: "Speed up the product search", url: URL(string: "https://example.com/2")),
@@ -138,6 +135,21 @@ public actor DemoHost: HostClient {
         send(.transcript(id, [item]))
     }
 
+    /// The sample that is nearest to what was asked for.
+    private static func trigger(for text: String) -> Trigger {
+        func has(_ words: String...) -> Bool { words.contains { text.localizedCaseInsensitiveContains($0) } }
+        if has("jira", "ticket", "issue") {
+            return Trigger(name: "Implement tickets assigned to me", when: .jira(query: "assignee = currentUser() AND status = \"In Progress\""), then: .startAgent(AgentPlan(prompt: "Implement {{key}}: {{title}}\n{{url}}\n\n{{details}}", projectPath: shop)))
+        }
+        if has("every", "morning", "o’clock", "o'clock") {
+            return Trigger(name: "Tidy up every morning", when: .schedule(.init(hour: 9, minute: 0)), then: .startAgent(AgentPlan(prompt: "Look for files nothing uses any more and list them.", projectPath: shop)))
+        }
+        if has("review") {
+            return Trigger(name: "Review pull requests that ask for me", when: .github(query: "is:pr is:open review-requested:@me"), then: .startAgent(AgentPlan(prompt: "Review {{url}}. Don’t post anything. Ask me what to do with the findings.", projectPath: shop, permissionMode: .plan)))
+        }
+        return Trigger(name: "Look into failed checks", when: .github(query: "is:pr is:open author:@me status:failure"), then: .startAgent(AgentPlan(prompt: "Checks failed on {{title}} ({{url}}). Find out why and suggest a fix.", projectPath: shop)))
+    }
+
     private static func words(_ reply: Reply) -> String {
         switch reply {
         case .text(let text, _): text
@@ -146,6 +158,12 @@ public actor DemoHost: HostClient {
         case .allowAlways: "Yes, always"
         case .deny(let reason): reason ?? "No"
         }
+    }
+}
+
+private extension Trigger.Schedule {
+    func next(after date: Date) -> Date? {
+        weekdays.compactMap { Calendar.current.nextDate(after: date, matching: DateComponents(hour: hour, minute: minute, second: 0, weekday: $0), matchingPolicy: .nextTime) }.min()
     }
 }
 
@@ -193,7 +211,7 @@ extension DemoHost {
                 TriggerStatus(trigger: Trigger(id: reviewTrigger, name: review, isOn: true, when: .github(query: "is:pr is:open review-requested:@me"), then: .startAgent(AgentPlan(prompt: "Review {{url}}. Don't post anything. Ask me what to do with the findings.", projectPath: shop, permissionMode: .plan, usesWorktree: false))), lastChecked: ago(0.7), nextCheck: now.addingTimeInterval(20), lastFired: ago(18), matchCount: 1),
                 TriggerStatus(trigger: Trigger(id: answerTrigger, name: "Allow running the test suite again", isOn: true, when: .agent(.init(moment: .asks, about: "whether to run the tests again after a fix", fromTrigger: ticketTrigger)), then: .reply(text: "Yes, always run the tests after a fix.")), lastFired: ago(25)),
                 TriggerStatus(trigger: Trigger(id: checksTrigger, name: "Tell me when my checks fail", isOn: false, when: .github(query: "is:pr is:open author:@me status:failure"), then: .notify(text: "Checks failed on {{title}}"))),
-                TriggerStatus(trigger: Trigger(id: summaryTrigger, name: "Morning summary", isOn: true, when: .schedule(.init(hour: 8, minute: 30)), then: .morningSummary), nextCheck: now.addingTimeInterval(50_000), lastFired: ago(200)),
+                TriggerStatus(trigger: Trigger(id: summaryTrigger, name: "Morning summary", isOn: true, when: .schedule(.init(hour: 8, minute: 30)), then: .morningSummary), nextCheck: Trigger.Schedule(hour: 8, minute: 30).next(after: now), lastFired: ago(200)),
             ],
             recent: [
                 Activity(date: ago(2), kind: .asked, text: "Review: Save carts between visits is waiting for you", agentID: reviewAgent),
@@ -203,7 +221,7 @@ extension DemoHost {
                 Activity(date: ago(200), kind: .summary, text: "Morning summary is ready"),
             ],
             services: [
-                ServiceStatus(service: .claude, condition: .ready(account: "2.1")),
+                ServiceStatus(service: .claude, condition: .ready(account: "2.1"), location: "/opt/homebrew/bin/claude"),
                 ServiceStatus(service: .github, condition: .ready(account: "sam")),
                 ServiceStatus(service: .jira, condition: .ready(account: "sam@example.com")),
             ],
@@ -215,7 +233,8 @@ extension DemoHost {
                 today: [.init(text: "Finish SHOP-148, gift cards in the cart total", url: issue, agentID: ticketAgent), .init(text: "Start SHOP-151, product search", url: issue)],
                 blockers: [.init(text: "SHOP-133 is waiting on the bank’s test account", url: issue)],
                 needsYou: [.init(text: "Priya’s pull request #212 has waited a day for your review", url: pull, agentID: reviewAgent)]
-            )]
+            )],
+            settings: HostSettings(allowsDevices: true)
         )
     }
 

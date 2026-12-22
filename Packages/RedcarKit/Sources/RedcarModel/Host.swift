@@ -113,12 +113,24 @@ public struct ServiceStatus: Codable, Hashable, Identifiable, Sendable {
         case problem(String)
     }
 
+    /// What would help, where the app has a button for it.
+    public enum Remedy: String, Codable, Hashable, Sendable {
+        case install
+        /// Nothing usable is at the path in the settings.
+        case choosePath
+    }
+
     public var service: Service
     public var condition: Condition
+    public var remedy: Remedy?
+    /// Where the host found the program, for Claude Code.
+    public var location: String?
     public var id: Service { service }
-    public init(service: Service, condition: Condition) {
+    public init(service: Service, condition: Condition, remedy: Remedy? = nil, location: String? = nil) {
         self.service = service
         self.condition = condition
+        self.remedy = remedy
+        self.location = location
     }
 }
 
