@@ -1,0 +1,71 @@
+[
+  {
+    "date" : "2026-12-21T03:00:00Z",
+    "id" : "5A3D0000-0000-4000-8000-000000000300",
+    "kind" : "device",
+    "text" : "Sam’s iPhone started Add a store"
+  },
+  {
+    "date" : "2026-12-21T02:59:00Z",
+    "id" : "5A3D0000-0000-4000-8000-000000000301",
+    "kind" : "problem",
+    "text" : "The morning summary couldn’t be written"
+  },
+  {
+    "date" : "2026-12-21T02:58:00Z",
+    "id" : "5A3D0000-0000-4000-8000-000000000302",
+    "kind" : "summary",
+    "text" : "Morning summary is ready"
+  },
+  {
+    "date" : "2026-12-21T02:57:00Z",
+    "id" : "5A3D0000-0000-4000-8000-000000000303",
+    "kind" : "stopped",
+    "text" : "You stopped Translate the labels"
+  },
+  {
+    "date" : "2026-12-21T02:56:00Z",
+    "id" : "5A3D0000-0000-4000-8000-000000000304",
+    "kind" : "failed",
+    "text" : "Clean up failed: It reached its spending limit."
+  },
+  {
+    "agentID" : "5A3D0000-0000-4000-8000-000000000009",
+    "date" : "2026-12-21T02:55:00Z",
+    "id" : "5A3D0000-0000-4000-8000-000000000305",
+    "kind" : "finished",
+    "text" : "SHOP-9 Gift cards finished"
+  },
+  {
+    "date" : "2026-12-21T02:54:00Z",
+    "id" : "5A3D0000-0000-4000-8000-000000000306",
+    "kind" : "answeredAutomatically",
+    "text" : "Answered SHOP-9 Gift cards for you: Yes, always run them."
+  },
+  {
+    "date" : "2026-12-21T02:53:00Z",
+    "id" : "5A3D0000-0000-4000-8000-000000000307",
+    "kind" : "answered",
+    "text" : "You answered SHOP-9 Gift cards"
+  },
+  {
+    "date" : "2026-12-21T02:52:00Z",
+    "id" : "5A3D0000-0000-4000-8000-000000000308",
+    "kind" : "asked",
+    "text" : "SHOP-9 Gift cards is waiting for you"
+  },
+  {
+    "date" : "2026-12-21T02:51:00Z",
+    "id" : "5A3D0000-0000-4000-8000-000000000309",
+    "kind" : "started",
+    "text" : "You started Fix the cart"
+  },
+  {
+    "date" : "2026-12-21T02:50:00Z",
+    "id" : "5A3D0000-0000-4000-8000-000000000310",
+    "kind" : "fired",
+    "text" : "SHOP-9 moved to In Progress",
+    "triggerID" : "5A3D0000-0000-4000-8000-000000000101",
+    "url" : "https://example.com/browse/SHOP-9"
+  }
+]

@@ -1,0 +1,14 @@
+{
+  "lastFired" : "2026-12-19T07:40:00Z",
+  "matchCount" : 1,
+  "seen" : [
+    "full"
+  ],
+  "since" : "2026-12-19T06:00:00Z",
+  "subject" : {
+    "command" : {
+      "everySeconds" : 0,
+      "script" : "set -e\necho '{\"id\":\"full\",\"title\":\"The disk is nearly full\"}'"
+    }
+  }
+}

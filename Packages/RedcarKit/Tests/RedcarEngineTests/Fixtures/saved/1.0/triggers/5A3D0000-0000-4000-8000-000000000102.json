@@ -1,0 +1,14 @@
+{
+  "account" : "sam",
+  "lastFired" : "2026-12-21T04:40:00Z",
+  "matchCount" : 1,
+  "seen" : [
+    "PR_kwSam212"
+  ],
+  "since" : "2026-12-15T18:40:00Z",
+  "subject" : {
+    "github" : {
+      "query" : "is:pr is:open review-requested:@me"
+    }
+  }
+}

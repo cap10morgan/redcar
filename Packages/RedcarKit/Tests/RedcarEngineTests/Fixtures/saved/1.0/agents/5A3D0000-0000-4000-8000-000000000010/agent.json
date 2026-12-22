@@ -1,0 +1,38 @@
+{
+  "activity" : "It reached its spending limit.",
+  "claudeSession" : "0b9f0000-0000-4000-8000-000000000010",
+  "createdAt" : "2026-12-21T01:20:00Z",
+  "id" : "5A3D0000-0000-4000-8000-000000000010",
+  "isUnread" : true,
+  "outcome" : "It reached its spending limit.",
+  "permissionMode" : "acceptEdits",
+  "projectPath" : "/Users/sam/Code/corner-shop",
+  "pullRequest" : {
+    "checks" : "running",
+    "number" : 32,
+    "review" : "waiting",
+    "state" : "draft",
+    "url" : "https://example.com/acme/corner-shop/pull/32"
+  },
+  "queuedMessages" : [
+
+  ],
+  "reason" : {
+    "person" : {
+
+    }
+  },
+  "redcar" : {
+    "automaticAnswers" : 0,
+    "lineage" : [
+
+    ],
+    "outbox" : [
+
+    ]
+  },
+  "state" : "failed",
+  "title" : "Clean up",
+  "updatedAt" : "2026-12-21T01:25:00Z",
+  "workingPath" : "/Users/sam/Code/corner-shop"
+}

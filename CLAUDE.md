@@ -57,6 +57,8 @@ a folder at a time.
 
 - Swift 6 language mode, no warnings. macOS 26 and iOS 26 are the minimum.
 - New logic goes in `RedcarKit` with a test.
+- New saved fields are optional or get a default when read, or people lose what an earlier version saved. The
+  fixtures of saved files (`Fixtures/saved`) are never written anew, only added to.
 - UI words are fixed: agent, trigger, project, morning summary, device; waiting for you, working,
   queued, finished, failed, stopped. Sentence case, plain and short.
 - Blue (`unpushed`) means "not pushed" and nothing else.

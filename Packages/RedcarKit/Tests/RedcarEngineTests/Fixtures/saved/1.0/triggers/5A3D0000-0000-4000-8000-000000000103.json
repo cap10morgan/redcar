@@ -1,0 +1,13 @@
+{
+  "since" : "2026-12-16T11:20:00Z",
+  "subject" : {
+    "agent" : {
+      "_0" : {
+        "about" : "whether to run the tests again",
+        "example" : "Should I run the tests again?",
+        "fromTrigger" : "5A3D0000-0000-4000-8000-000000000101",
+        "moment" : "asks"
+      }
+    }
+  }
+}

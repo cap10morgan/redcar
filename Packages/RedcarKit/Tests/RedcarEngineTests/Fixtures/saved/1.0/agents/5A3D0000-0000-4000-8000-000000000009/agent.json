@@ -1,0 +1,61 @@
+{
+  "activity" : "Gift cards work now",
+  "branch" : "redcar/shop-9",
+  "changes" : {
+    "added" : 120,
+    "files" : 4,
+    "removed" : 8
+  },
+  "claudeSession" : "0b9f0000-0000-4000-8000-000000000009",
+  "contextUsed" : 0.61,
+  "costUSD" : 1.25,
+  "createdAt" : "2026-12-21T01:10:00Z",
+  "id" : "5A3D0000-0000-4000-8000-000000000009",
+  "isScheduled" : true,
+  "isUnread" : true,
+  "model" : "sonnet",
+  "outcome" : "Gift cards work now.\n\nI added two tests.",
+  "permissionMode" : "acceptEdits",
+  "projectPath" : "/Users/sam/Code/corner-shop",
+  "pullRequest" : {
+    "checks" : "passed",
+    "number" : 31,
+    "review" : "changesRequested",
+    "state" : "open",
+    "url" : "https://example.com/acme/corner-shop/pull/31"
+  },
+  "queuedMessages" : [
+
+  ],
+  "reason" : {
+    "trigger" : {
+      "event" : "SHOP-12 moved to In Progress",
+      "id" : "5A3D0000-0000-4000-8000-000000000101",
+      "name" : "Implement tickets",
+      "url" : "https://example.com/browse/SHOP-12"
+    }
+  },
+  "redcar" : {
+    "automaticAnswers" : 0,
+    "lineage" : [
+      "5A3D0000-0000-4000-8000-000000000101",
+      "5A3D0000-0000-4000-8000-000000000105"
+    ],
+    "outbox" : [
+
+    ]
+  },
+  "state" : "finished",
+  "title" : "SHOP-9 Gift cards",
+  "unpushed" : {
+    "away" : 0,
+    "commits" : 0,
+    "files" : 0,
+    "hasRemote" : true,
+    "inside" : 0,
+    "isUnsure" : false,
+    "stashes" : 0
+  },
+  "updatedAt" : "2026-12-21T01:15:00Z",
+  "workingPath" : "/Users/sam/Code/corner-shop-shop-9"
+}

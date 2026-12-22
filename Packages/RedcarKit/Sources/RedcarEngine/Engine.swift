@@ -164,7 +164,7 @@ public final class Engine {
 
     // MARK: - Files
 
-    private struct HostFile: Codable {
+    struct HostFile: Codable {
         var id: UUID
         var heldStarters: Set<Trigger.ID> = []
     }

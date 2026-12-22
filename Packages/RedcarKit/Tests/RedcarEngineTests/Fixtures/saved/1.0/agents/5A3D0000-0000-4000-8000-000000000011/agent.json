@@ -1,0 +1,38 @@
+{
+  "activity" : "Limited until 3:00 PM",
+  "claudeSession" : "0b9f0000-0000-4000-8000-000000000011",
+  "createdAt" : "2026-12-21T01:30:00Z",
+  "id" : "5A3D0000-0000-4000-8000-000000000011",
+  "isUnread" : true,
+  "limitedUntil" : "2026-12-21T09:00:00Z",
+  "permissionMode" : "acceptEdits",
+  "projectPath" : "/Users/sam/Code/corner-shop",
+  "pullRequest" : {
+    "checks" : "failed",
+    "number" : 30,
+    "review" : "approved",
+    "state" : "merged",
+    "url" : "https://example.com/acme/corner-shop/pull/30"
+  },
+  "queuedMessages" : [
+
+  ],
+  "reason" : {
+    "person" : {
+
+    }
+  },
+  "redcar" : {
+    "automaticAnswers" : 0,
+    "lineage" : [
+
+    ],
+    "outbox" : [
+
+    ]
+  },
+  "state" : "stopped",
+  "title" : "Translate the labels",
+  "updatedAt" : "2026-12-21T01:35:00Z",
+  "workingPath" : "/Users/sam/Code/corner-shop"
+}

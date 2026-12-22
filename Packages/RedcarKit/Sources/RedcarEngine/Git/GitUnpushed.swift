@@ -291,7 +291,7 @@ extension Git {
 /// What Redcar has learned about commits that git keeps no record of: that a remote has them, or that they
 /// were merged by squashing. Kept in a file, because a remote can only be asked about its newest commits.
 actor RemoteMemory {
-    private struct Repository: Codable {
+    struct Repository: Codable {
         var pushed: [String] = []
         /// Records of remote branches that no longer exist, and the commit each was at.
         var gone: [String: String] = [:]
