@@ -12,7 +12,7 @@ struct ScriptSource: Sendable {
 
     /// Gives the script a process group of its own and ends whatever is left of it. Otherwise a
     /// command it started would hold its output open, and the check would never finish.
-    private static let supervisor = """
+    static let supervisor = """
     set -m
     /bin/sh -c "$1" & child=$!
     exec 2>/dev/null

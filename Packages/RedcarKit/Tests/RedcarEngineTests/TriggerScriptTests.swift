@@ -1,6 +1,7 @@
 #if os(macOS)
 import Foundation
 @testable import RedcarEngine
+import RedcarModel
 import Testing
 
 @Suite struct TriggerScriptTests {
@@ -36,6 +37,14 @@ import Testing
         let items = try await ScriptSource().items(#"sleep 20 & echo '{"id":"a"}'"#)
         #expect(items.map(\.id) == ["a"])
         #expect(ContinuousClock.now - start < .seconds(5))
+    }
+
+    @Test func aStuckScriptIsStoppedWithEverythingItStarted() async throws {
+        let start = ContinuousClock.now
+        await #expect(throws: HostError.self) {
+            try await Shell.run("/bin/sh", ["-c", ScriptSource.supervisor, "redcar", "trap '' TERM; sleep 20; sleep 20"], timeout: .milliseconds(300))
+        }
+        #expect(ContinuousClock.now - start < .seconds(10))
     }
 }
 #endif

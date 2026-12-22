@@ -88,7 +88,8 @@ public struct TriggerWriter: TriggerWriting {
         case .jira(let query): "Jira: \(query)"
         case .github(let query): "GitHub: \(query)"
         case .agent(let condition): "Agent \(condition.moment.rawValue): \(condition.about ?? "anything")"
-        case .schedule(let schedule): "Daily at \(schedule.hour):\(String(format: "%02d", schedule.minute))"
+        case .schedule(let schedule):
+            WrittenTrigger.Day.allCases.filter { schedule.weekdays.contains($0.number) }.map(\.rawValue).joined(separator: " ") + String(format: " at %02d:%02d", schedule.hour, schedule.minute)
         case .command: "Script"
         }
         let then = switch trigger.then {
@@ -97,7 +98,7 @@ public struct TriggerWriter: TriggerWriting {
         case .notify: "notifies me"
         case .morningSummary: "writes the morning summary"
         }
-        return PromptTemplate.oneLine("\(when); \(then)")
+        return PromptTemplate.oneLine("\(when); \(then); \(trigger.isOn ? "on" : "off")")
     }
 
     static let instructions = """
@@ -129,6 +130,7 @@ public struct TriggerWriter: TriggerWriting {
     # Name and notes
     - `name`: a few plain words that say what it does, such as "Implement tickets assigned to me". No ending period.
     - `notes`: short sentences, one for each thing you had to assume that could be wrong, for example "I assumed the status is called In Progress in your Jira." Don’t repeat what the trigger does. Say nothing about a missing project or about turning it on; the app does. An empty list is normal.
+    - If an existing trigger already does the same, say so in a note. Call projects and triggers by their names in notes, never p1 or t1: the user doesn’t know those.
     - If the sentence asks for something Redcar can’t do, write the closest useful trigger and let the first note say plainly what it can’t do. Redcar can’t watch Slack, email or calendars, can’t send messages to people, has no condition for "nothing happened", and one trigger has one event and one action.
     """
 
@@ -136,7 +138,7 @@ public struct TriggerWriter: TriggerWriting {
     A coding agent asked its user a question. The user answered, and wants the same answer given automatically whenever an agent asks this kind of question again. Describe that kind of question, so that another reader can recognise it. Reply only through the structured output.
 
     - `about`: one plain sentence starting with "The agent", for example "The agent has finished reviewing a pull request and asks what to do next." or "The agent asks whether to run the full test suite before committing." Say what situation it is in and what decision it wants.
-    - Leave out what is particular to this one time: ticket keys, numbers, names of files, branches and people.
+    - Leave out what is particular to this one time: ticket keys, numbers, names of files, branches and people, and how the work turned out, such as what a review found.
     - Keep what makes this answer right. It must not cover a different decision for which this answer would be wrong or risky. If in doubt, describe it more narrowly.
     - If the agent asked several things, name them all.
     - Don’t mention the answer in `about`.
@@ -184,6 +186,14 @@ struct WrittenTrigger: Codable, Hashable, Sendable {
         var triggerNames: [String] { triggers.indices.map { "t\($0 + 1)" } }
 
         func project(_ name: String?) -> Project? { name.flatMap(projectNames.firstIndex(of:)).map { projects[$0] } }
+        /// `t1` means something to Claude but nothing to the user.
+        func spellingOutNames(in note: String) -> String {
+            note.replacing(/\b[pt]\d+\b/) { match in
+                let name = String(match.output)
+                return trigger(name).map { "“\($0.name)”" } ?? project(name)?.name ?? name
+            }
+        }
+
         func trigger(_ name: String?) -> Trigger? { name.flatMap(triggerNames.firstIndex(of:)).map { triggers[$0] } }
     }
 
@@ -251,7 +261,7 @@ struct WrittenTrigger: Codable, Hashable, Sendable {
         case .morningSummary:
             if event != .schedule { problems.append("The action morningSummary only works with the event schedule.") }
         }
-        if let text {
+        if let text, action != .morningSummary {
             let allowed: Set<String> = switch event {
             case .jira: ["key", "title", "url", "author", "number", "details"]
             case .github: Set(PromptTemplate.placeholders)
@@ -287,7 +297,7 @@ struct WrittenTrigger: Codable, Hashable, Sendable {
     /// Only for something `problems` found nothing wrong with.
     func draft(_ context: Context) -> TriggerDraft {
         let old = context.revising
-        var notes = notes.map { PromptTemplate.oneLine($0) }.filter { !$0.isEmpty }
+        var notes = notes.map { context.spellingOutNames(in: PromptTemplate.oneLine($0)) }.filter { !$0.isEmpty }
         let when: Trigger.Condition = switch event {
         case .jira: .jira(query: Self.trimmed(query))
         case .github: .github(query: PromptTemplate.oneLine(query ?? "", limit: 1000))
