@@ -17,6 +17,7 @@ struct StandingAnswerSheet: View {
     @State private var text: String
     @State private var onlySameTrigger = true
     @State private var isDrafting = true
+    /// Why Claude's description is missing.
     @State private var draftProblem: String?
     @State private var isSaving = false
     @State private var hasSaved = false
@@ -42,7 +43,7 @@ struct StandingAnswerSheet: View {
                 }
                 Section {
                     LabeledField("When an agent asks") {
-                        TextField("What the question is about", text: $about, prompt: Text("What to do after a review"), axis: .vertical)
+                        TextField("What the question is about", text: $about, prompt: Text("For example: what to do after a review"), axis: .vertical)
                             .lineLimit(1...5)
                     }
                     if isDrafting {
@@ -53,7 +54,7 @@ struct StandingAnswerSheet: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                     } else if let draftProblem {
-                        Label("Claude couldn’t describe the question, so write it yourself. \(draftProblem)", systemImage: "exclamationmark.triangle")
+                        Label(draftProblem, systemImage: "exclamationmark.triangle")
                             .font(.callout)
                             .foregroundStyle(.secondary)
                     }
@@ -61,13 +62,16 @@ struct StandingAnswerSheet: View {
                         TextField("Answer", text: $text, axis: .vertical).lineLimit(1...6)
                     }
                     if let trigger = sameTrigger {
-                        Picker("Applies to", selection: $onlySameTrigger) {
-                            Text("Agents started by “\(trigger.name)”").tag(true)
+                        Picker(selection: $onlySameTrigger) {
+                            Text("This trigger’s agents").tag(true)
                             Text("Any agent").tag(false)
+                        } label: {
+                            Text("Applies to")
+                            if onlySameTrigger { Text(trigger.name) }
                         }
                     }
                 } footer: {
-                    Text("Claude compares each new question with this description. If it isn’t sure, it asks you. You can change this or turn it off in Triggers.")
+                    Text("Saving also sends this answer now. Claude compares each new question with the description. If it isn’t sure, it asks you. You can change this or turn it off in Triggers.")
                 }
                 if let problem {
                     Section {
@@ -83,7 +87,7 @@ struct StandingAnswerSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(hasSaved ? "Close" : "Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(isSaving ? "Saving…" : "Save and Answer", action: save)
+                    Button(isSaving ? "Saving…" : saveTitle, action: save)
                         .disabled(!canSave)
                 }
             }
@@ -96,11 +100,27 @@ struct StandingAnswerSheet: View {
         .task { await describe() }
     }
 
+    /// An iPhone has no room for more beside the title.
+    private var saveTitle: String {
+        #if os(macOS)
+        "Save and Answer"
+        #else
+        "Save"
+        #endif
+    }
+
     private var sentence: some View {
-        Text("When an agent asks \(part(about, placeholder: "…", isQuestion: true)), answer \(part(text, placeholder: "…")).")
+        let question = coversOnlyThis ? Text("exactly this again").fontWeight(.semibold) : part(about, placeholder: "…", isQuestion: true)
+        return Text("When an agent asks \(question), answer \(part(text, placeholder: "…")).")
             .font(.title3)
             .fixedSize(horizontal: false, vertical: true)
-            .accessibilityLabel("When an agent asks \(about.trimmed), answer \(text.trimmed)")
+            .accessibilityLabel("When an agent asks \(coversOnlyThis ? "exactly this again" : about.trimmed), answer \(text.trimmed)")
+    }
+
+    /// Without a description, the answer is for the same question in the same words.
+    private var coversOnlyThis: Bool {
+        guard about.trimmed.isEmpty, case .agent(let condition)? = draft?.when else { return false }
+        return condition.example != nil
     }
 
     private func part(_ text: String, placeholder: String, isQuestion: Bool = false) -> Text {
@@ -113,7 +133,7 @@ struct StandingAnswerSheet: View {
         if case .trigger(let id, let name, _, _) = agent.reason { (id, name) } else { nil }
     }
 
-    private var canSave: Bool { !about.trimmed.isEmpty && !text.trimmed.isEmpty && !isSaving && !hasSaved }
+    private var canSave: Bool { trigger != nil && !isSaving && !hasSaved }
 
     private func describe() async {
         guard draft == nil, draftProblem == nil else { return }
@@ -125,16 +145,17 @@ struct StandingAnswerSheet: View {
             draft = written.trigger
             // Someone who has started writing knows better.
             if about.isEmpty { about = condition.about ?? "" }
+            if condition.about == nil { draftProblem = written.notes.joined(separator: " ") }
         } catch is CancellationError {
             return
         } catch {
-            draftProblem = error.localizedDescription
+            draftProblem = "Claude couldn’t describe the question, so write it yourself. \(error.localizedDescription)"
         }
         isDrafting = false
     }
 
     private func save() {
-        guard canSave else { return }
+        guard canSave, let trigger else { return }
         isSaving = true
         problem = nil
         Task {
@@ -157,18 +178,27 @@ struct StandingAnswerSheet: View {
         }
     }
 
-    private var trigger: Trigger {
+    private var trigger: Trigger? {
+        Trigger.standingAnswer(text, about: about, draft: draft, question: request?.summary, from: onlySameTrigger ? sameTrigger?.id : nil)
+    }
+}
+
+extension Trigger {
+    /// Always gives this answer. Nil if it isn't clear to what: without a description, that takes the example in Claude's draft.
+    static func standingAnswer(_ answer: String, about: String, draft: Trigger?, question: String?, from source: Trigger.ID?) -> Trigger? {
+        let answer = answer.trimmed, about = about.trimmed
         var trigger = draft ?? Trigger(name: "", when: .agent(.init(moment: .asks)), then: .reply(text: ""))
         var condition = Trigger.AgentCondition(moment: .asks)
         if case .agent(let written) = trigger.when { condition = written }
+        guard !answer.isEmpty, !about.isEmpty || condition.example != nil else { return nil }
         condition.moment = .asks
-        condition.about = about.trimmed
-        condition.example = condition.example ?? request?.summary
-        condition.fromTrigger = onlySameTrigger ? sameTrigger?.id : nil
+        condition.about = about.isEmpty ? nil : about
+        condition.example = condition.example ?? question
+        condition.fromTrigger = source
         trigger.when = .agent(condition)
-        trigger.then = .reply(text: text.trimmed)
+        trigger.then = .reply(text: answer)
         trigger.isOn = true
-        if trigger.name.trimmed.isEmpty { trigger.name = String(about.trimmed.prefix(60)) }
+        if trigger.name.trimmed.isEmpty { trigger.name = String(about.prefix(60)) }
         return trigger
     }
 }

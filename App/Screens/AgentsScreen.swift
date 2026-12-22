@@ -80,7 +80,6 @@ struct AgentsList: View {
     @State private var showsEarlier = false
 
     var body: some View {
-        @Bindable var model = model
         let groups = AgentGroups(model, search: search)
         Group {
             if groups.isEmpty, search.isEmpty {
@@ -88,34 +87,7 @@ struct AgentsList: View {
             } else if groups.isEmpty {
                 ContentUnavailableView.search(text: search).frame(maxHeight: .infinity)
             } else {
-                List(selection: opensInPlace ? nil : $model.selectedAgent) {
-                    ForEach(groups.current, id: \.state) { group in
-                        Section {
-                            ForEach(group.agents, id: \.agent.id, content: row)
-                        } header: {
-                            Text(group.state.title)
-                        }
-                        .listSectionSeparator(.hidden)
-                    }
-                    if !groups.earlier.isEmpty {
-                        Section {
-                            if showsEarlier || !search.isEmpty { ForEach(groups.earlier, id: \.agent.id, content: row) }
-                        } header: {
-                            Button { withAnimation { showsEarlier.toggle() } } label: {
-                                HStack(spacing: 4) {
-                                    Text("Earlier (\(groups.earlier.count))")
-                                    Image(systemName: "chevron.right")
-                                        .imageScale(.small)
-                                        .rotationEffect(.degrees(showsEarlier || !search.isEmpty ? 90 : 0))
-                                        .accessibilityHidden(true)
-                                }
-                                .contentShape(.rect)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityValue(showsEarlier ? "Expanded" : "Collapsed")
-                        }
-                    }
-                }
+                list(groups)
             }
         }
         #if os(macOS)
@@ -129,6 +101,86 @@ struct AgentsList: View {
         #else
         .searchable(text: $search, placement: .navigationBarDrawer, prompt: "Search agents")
         #endif
+    }
+
+    private func list(_ groups: AgentGroups) -> some View {
+        #if os(macOS)
+        // Not in sections: a row that changes section often stays as high as an empty one.
+        List(selection: Bindable(model).selectedAgent) {
+            ForEach(lines(groups)) { line in
+                switch line {
+                case .title(let title): Text(title).modifier(GroupTitle())
+                case .agent(let item): row(item)
+                case .earlier(let count): earlierButton(count).modifier(GroupTitle())
+                }
+            }
+            .listRowSeparator(.hidden)
+        }
+        #else
+        List(selection: opensInPlace ? nil : Bindable(model).selectedAgent) { sections(groups) }
+        #endif
+    }
+
+    #if os(macOS)
+    private enum Line: Identifiable {
+        case title(String), agent(AgentGroups.Item), earlier(Int)
+
+        var id: String {
+            switch self {
+            case .title(let title): title
+            case .agent(let item): item.agent.id.uuidString
+            case .earlier: "Earlier"
+            }
+        }
+    }
+
+    private func lines(_ groups: AgentGroups) -> [Line] {
+        groups.current.flatMap { [.title($0.state.title)] + $0.agents.map(Line.agent) }
+            + (groups.earlier.isEmpty ? [] : [.earlier(groups.earlier.count)])
+            + (showsEarlier || !search.isEmpty ? groups.earlier.map(Line.agent) : [])
+    }
+
+    private struct GroupTitle: ViewModifier {
+        func body(content: Content) -> some View {
+            content
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.top, 6)
+                .selectionDisabled()
+                .accessibilityAddTraits(.isHeader)
+        }
+    }
+    #else
+    @ViewBuilder private func sections(_ groups: AgentGroups) -> some View {
+        ForEach(groups.current, id: \.state) { group in
+            Section(group.state.title) {
+                ForEach(group.agents, id: \.agent.id, content: row)
+            }
+            .listSectionSeparator(.hidden)
+        }
+        if !groups.earlier.isEmpty {
+            Section {
+                if showsEarlier || !search.isEmpty { ForEach(groups.earlier, id: \.agent.id, content: row) }
+            } header: {
+                earlierButton(groups.earlier.count)
+            }
+        }
+    }
+    #endif
+
+    private func earlierButton(_ count: Int) -> some View {
+        Button { withAnimation { showsEarlier.toggle() } } label: {
+            HStack(spacing: 4) {
+                Text("Earlier (\(count))")
+                Image(systemName: "chevron.right")
+                    .imageScale(.small)
+                    .rotationEffect(.degrees(showsEarlier || !search.isEmpty ? 90 : 0))
+                    .accessibilityHidden(true)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(showsEarlier ? "Expanded" : "Collapsed")
     }
 
     private func row(_ item: AgentGroups.Item) -> some View {

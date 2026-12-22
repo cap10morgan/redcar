@@ -25,6 +25,8 @@ struct DiffLine: Hashable, Identifiable, Sendable {
 
     /// The number people mean when they say "line 17": the new file's, or the old one's if it was removed.
     var number: Int? { newNumber ?? oldNumber }
+
+    var takesComments: Bool { number != nil }
 }
 
 extension DiffLine {
@@ -106,4 +108,11 @@ struct FileDiff: Hashable, Identifiable, Sendable {
     var id: String { file.path }
     var name: String { (file.path as NSString).lastPathComponent }
     var folder: String { (file.path as NSString).deletingLastPathComponent }
+
+    /// The line a comment is about. The agent may have moved it since, or removed it.
+    func line(of comment: AgentDraft.Comment) -> DiffLine? {
+        func distance(_ line: DiffLine) -> Int { abs((line.number ?? 0) - comment.line) }
+        return lines?.filter { $0.takesComments && $0.text == comment.code && ($0.kind == .removed) == comment.isRemoved }
+            .min { distance($0) < distance($1) }
+    }
 }

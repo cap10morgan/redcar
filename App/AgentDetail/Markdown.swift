@@ -25,6 +25,8 @@ enum MarkdownBlock: Hashable, Sendable {
     case paragraph(AttributedString)
     case heading(level: Int, AttributedString)
     case code(language: String?, String)
+    /// The top of a code block that is drawn in pieces, with all of its code for copying.
+    case codeTitle(language: String?, String)
     case list([ListItem])
     case quote([MarkdownBlock])
     case table(Table)
@@ -37,10 +39,40 @@ extension MarkdownBlock {
         return switch self {
         case .paragraph(let text), .heading(_, let text): has(text)
         case .code(_, let code): code.localizedStandardContains(query)
+        // The pieces below it have the code.
+        case .codeTitle: false
         case .list(let items): items.contains { $0.blocks.contains { $0.contains(query) } }
         case .quote(let blocks): blocks.contains { $0.contains(query) }
         case .table(let table): (table.header + table.rows.joined()).contains(where: has)
         case .rule: false
+        }
+    }
+
+    var isList: Bool { if case .list = self { true } else { false } }
+
+    /// Lines or list items in one piece.
+    static let pieceLength = 100
+
+    /// The same block in pieces, if it is long. Laying out text takes as long as the text is, and while a
+    /// reply is being written, its last piece is laid out again many times a second.
+    var pieces: [MarkdownBlock] {
+        switch self {
+        case .code(let language, let code):
+            let lines = code.split(separator: "\n", omittingEmptySubsequences: false)
+            guard lines.count > Self.pieceLength else { return [self] }
+            return [.codeTitle(language: language, code)] + lines.pieces.map { .code(language: nil, $0.joined(separator: "\n")) }
+        case .list(let items):
+            return items.pieces.map { .list(Array($0)) }
+        case .paragraph(let text):
+            var pieces: [MarkdownBlock] = [], start = text.startIndex, lines = 0
+            for index in text.characters.indices where text.characters[index] == "\n" {
+                lines += 1
+                guard lines % Self.pieceLength == 0 else { continue }
+                pieces.append(.paragraph(AttributedString(text[start..<index])))
+                start = text.characters.index(after: index)
+            }
+            return pieces.isEmpty ? [self] : pieces + [.paragraph(AttributedString(text[start...]))]
+        case .heading, .codeTitle, .quote, .table, .rule: return [self]
         }
     }
 
@@ -157,5 +189,11 @@ extension MarkdownBlock {
                 rows: children.filter { $0.kind != .tableHeaderRow }.map(cells)
             )
         }
+    }
+}
+
+private extension Array {
+    var pieces: [ArraySlice<Element>] {
+        stride(from: 0, to: count, by: MarkdownBlock.pieceLength).map { self[$0..<Swift.min($0 + MarkdownBlock.pieceLength, count)] }
     }
 }

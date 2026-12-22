@@ -111,9 +111,15 @@ struct ShipSheet: View {
 
     @ViewBuilder private func pullRequestSection(_ plan: ShipPlan) -> some View {
         Section {
-            if let pull = agent.pullRequest ?? plan.pullRequest {
+            let pull = Self.pullRequest(of: agent, in: plan)
+            if let pull {
                 Link(destination: pull.url) { PullRequestLabel(pull: pull) }
-                Text("Anything you push to \(name(plan.branch)) is added to it.").font(.callout).foregroundStyle(.secondary)
+                Text(pull.isOver ? "It’s over, so later work needs a new pull request." : "Anything you push to \(name(plan.branch)) is added to it.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            if let pull, !pull.isOver {
+                EmptyView()
             } else if plan.remote == nil {
                 Text("Needs somewhere to push to.").foregroundStyle(.secondary)
             } else if plan.branch == plan.base {
@@ -174,6 +180,14 @@ struct ShipSheet: View {
             }
             running = nil
         }
+    }
+
+    /// The one that is still open, or else the last. The plan has just been asked for; the agent's own is
+    /// from its last turn, unless it was opened since.
+    static func pullRequest(of agent: Agent, in plan: ShipPlan) -> Agent.PullRequest? {
+        guard let planned = plan.pullRequest else { return agent.pullRequest }
+        if let own = agent.pullRequest, own.number > planned.number { return own }
+        return planned
     }
 
     // MARK: Words
@@ -243,4 +257,8 @@ private struct StepButton: View {
 
 private extension String {
     var isBlank: Bool { allSatisfy(\.isWhitespace) }
+}
+
+extension Agent.PullRequest {
+    var isOver: Bool { state == .merged || state == .closed }
 }

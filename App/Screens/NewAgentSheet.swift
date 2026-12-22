@@ -20,7 +20,8 @@ struct NewAgentSheet: View {
     @State private var isDropping = false
     @State private var isStarting = false
     @State private var problem: String?
-    @FocusState private var isWriting: Bool
+    @State private var isWriting = false
+    @State private var completion = CompletionModel()
 
     private var host: HostModel? { hostID.flatMap(model.host) ?? model.hosts.first }
     private var project: Project? { host?.state.projects.first { $0.path == choices.projectPath } }
@@ -98,30 +99,7 @@ struct NewAgentSheet: View {
 
     private var promptSection: some View {
         Section {
-            TextEditor(text: Bindable(shell).newAgentPrompt)
-                .font(.body)
-                .scrollContentBackground(.hidden)
-                .focused($isWriting)
-                .frame(minHeight: 110, maxHeight: 220)
-                .overlay(alignment: .topLeading) {
-                    if shell.newAgentPrompt.isEmpty {
-                        Text("What should it do?")
-                            .foregroundStyle(.tertiary)
-                            #if os(macOS)
-                            .padding(.leading, 5)
-                            #else
-                            .padding(.top, 8).padding(.leading, 5)
-                            #endif
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                    }
-                }
-                .accessibilityLabel("What should it do?")
-                #if os(macOS)
-                .onKeyPress(characters: CharacterSet(charactersIn: "v"), phases: .down) { press in
-                    press.modifiers == .command && paste() ? .handled : .ignored
-                }
-                #endif
+            promptField
             if !images.isEmpty { imageStrip }
             Menu("Add Images", systemImage: "photo.badge.plus") {
                 Button("Photo Library…", systemImage: "photo.on.rectangle") { isChoosingPhotos = true }
@@ -145,6 +123,42 @@ struct NewAgentSheet: View {
             return true
         } isTargeted: { isDropping = $0 }
         .listRowBackground(isDropping ? Color.accentColor.opacity(0.12) : nil)
+    }
+
+    private var promptField: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ComposerTextView(
+                text: Bindable(shell).newAgentPrompt,
+                cursor: $completion.cursor,
+                isFocused: $isWriting,
+                label: "What should it do?",
+                isCompleting: !completion.suggestions.isEmpty,
+                returnSends: false,
+                onKey: handle,
+                onPasteImages: { images in Task { await add(images) } }
+            )
+            .labelled()
+            if !completion.suggestions.isEmpty {
+                SuggestionList(model: completion) { completion.accept($0, in: &shell.newAgentPrompt) }
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 110, alignment: .topLeading)
+        .contentShape(.rect)
+        .onTapGesture { isWriting = true }
+        .task(id: CompletionModel.Question(text: shell.newAgentPrompt, cursor: completion.cursor, folder: choices.projectPath, host: host?.id)) {
+            guard let host, project != nil else { return completion.close() }
+            await completion.update(shell.newAgentPrompt, in: choices.projectPath, on: host)
+        }
+    }
+
+    private func handle(_ key: ComposerKey) -> Bool {
+        if completion.handle(key, in: &shell.newAgentPrompt) { return true }
+        switch key {
+        case .send: start()
+        case .escape: dismiss()
+        case .complete, .up, .down: return false
+        }
+        return true
     }
 
     private var imageStrip: some View {

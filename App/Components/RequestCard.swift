@@ -6,38 +6,34 @@ import SwiftUI
 struct RequestCard: View {
     let host: HostModel
     let agent: Agent
-    /// Takes words typed for a request that has since gone. Without it the card shows them itself.
-    var onLeftover: ((String) -> Void)?
-
-    /// Words typed for a request that has since gone, kept so they aren't lost.
-    @State private var leftover: String?
+    /// Off where the agent's message is on screen too, with the leftover words in it.
+    var showsLeftover = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if let leftover { leftoverNote(leftover) }
+            if showsLeftover, let leftover = host.leftovers[agent.id] { leftoverNote(leftover) }
             if let request = agent.request {
-                RequestForm(host: host, agent: agent, request: request) { words in
-                    if let onLeftover { onLeftover(words) } else { leftover = words }
-                }
+                RequestForm(host: host, agent: agent, request: request, answer: host.answer(to: request, of: agent.id))
                     // A new request starts clean.
                     .id(request.id)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .environment(\.linkFolder, LinkFolder(agent, on: host))
     }
 
     private func leftoverNote(_ text: String) -> some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
                 Label("This was answered or changed while you were writing.", systemImage: "info.circle")
-                Text("You wrote: “\(text)”")
+                Text("You wrote: “\(text)” It’s kept in the message box of this agent.")
                     .foregroundStyle(.secondary)
                     .lineLimit(3)
                     .textSelection(.enabled)
             }
             Spacer(minLength: 8)
             CopyButton(text: text)
-            Button("Dismiss", systemImage: "xmark") { leftover = nil }
+            Button("Dismiss", systemImage: "xmark") { host.leftovers[agent.id] = nil }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
@@ -51,11 +47,7 @@ private struct RequestForm: View {
     let host: HostModel
     let agent: Agent
     let request: Agent.Request
-    var onLeftover: (String) -> Void
-
-    @State private var isSending = false
-    @State private var problem: String?
-    @State private var typed = ""
+    @Bindable var answer: AnswerModel
     @State private var standingAnswer: PendingAnswer?
 
     struct PendingAnswer: Identifiable {
@@ -76,66 +68,47 @@ private struct RequestForm: View {
                 case .start(let prompt):
                     StartRequest(agent: agent, prompt: prompt, send: send)
                 case .questions(let questions):
-                    QuestionsRequest(questions: questions, typed: $typed, send: send) { standingAnswer = PendingAnswer(text: $0, reply: $1) }
+                    QuestionsRequest(questions: questions, answers: $answer.choices, send: send) { standingAnswer = PendingAnswer(text: $0, reply: $1) }
                 case .permission(let permission):
-                    PermissionRequest(permission: permission, reason: $typed, send: send)
+                    PermissionRequest(permission: permission, reason: $answer.words, send: send)
                 case .plan(let plan):
-                    PlanRequest(plan: plan, feedback: $typed, send: send)
+                    PlanRequest(plan: plan, feedback: $answer.words, send: send)
                 case .message(let text):
-                    MessageRequest(text: text, answer: $typed, send: send) { standingAnswer = PendingAnswer(text: $0, reply: .text($0)) }
+                    MessageRequest(text: text, answer: $answer.words, send: send) { standingAnswer = PendingAnswer(text: $0, reply: .text($0)) }
                 }
             }
-            .disabled(isSending)
-            if isSending {
+            .disabled(answer.isSending)
+            if answer.isSending {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
                     Text("Sending…")
                 }
                 .font(.callout)
                 .foregroundStyle(.secondary)
-            } else if let problem {
+            } else if let problem = answer.problem {
                 Label(problem, systemImage: "exclamationmark.triangle.fill")
                     .font(.callout)
                     .foregroundStyle(.red)
             }
         }
-        .sheet(item: $standingAnswer) { answer in
-            StandingAnswerSheet(host: host, agent: agent, answer: answer.text, reply: answer.reply) { typed = "" }
+        .sheet(item: $standingAnswer) { pending in
+            StandingAnswerSheet(host: host, agent: agent, answer: pending.text, reply: pending.reply) { answer.clear() }
         }
-        .onDisappear {
-            // Gone without this form sending anything: someone else answered, or Claude moved on.
-            let words = typed.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !isSending, !words.isEmpty { onLeftover(words) }
-        }
+        .onAppear { answer.cards += 1 }
+        .onDisappear { answer.cards -= 1 }
     }
 
-    private func send(_ reply: Reply) {
-        guard !isSending else { return }
-        isSending = true
-        problem = nil
-        Task {
-            do {
-                _ = try await host.perform(.reply(agent.id, reply, requestID: request.id))
-                typed = ""
-                // Normally the request goes away now. If it doesn't, let the person try again.
-                try? await Task.sleep(for: .seconds(3))
-            } catch {
-                problem = error.localizedDescription
-            }
-            isSending = false
-        }
-    }
+    private func send(_ reply: Reply) { answer.send(reply, on: host) }
 }
 
 // MARK: - Kinds
 
 private struct QuestionsRequest: View {
     let questions: [Agent.Question]
-    @Binding var typed: String
+    @Binding var answers: QuestionAnswers
     let send: (Reply) -> Void
     let answerAlways: (String, Reply) -> Void
-
-    @State private var answers = QuestionAnswers()
+    @FocusState private var isWriting: Bool
 
     var body: some View {
         ForEach(questions) { question in
@@ -161,11 +134,14 @@ private struct QuestionsRequest: View {
                     .labelsHidden()
                     .textFieldStyle(.roundedBorder)
                     .lineLimit(1...5)
+                    .focused($isWriting)
+                    .onSubmit(submit)
             }
         }
         RequestButtons {
-            Button(questions.count > 1 ? "Send Answers" : "Send Answer") { if let reply { send(reply) } }
+            Button(questions.count > 1 ? "Send Answers" : "Send Answer", action: submit)
                 .buttonStyle(.borderedProminent)
+                .sendShortcut(isOn: isWriting)
                 .disabled(reply == nil)
             Button("Always Answer Like This…") { if let reply { answerAlways(answers.inWords(questions), reply) } }
                 .disabled(reply == nil)
@@ -174,13 +150,10 @@ private struct QuestionsRequest: View {
 
     private var reply: Reply? { answers.complete(questions).map(Reply.answers) }
 
+    private func submit() { if let reply { send(reply) } }
+
     private func words(for question: Agent.Question) -> Binding<String> {
-        Binding {
-            answers.words[question.text] ?? ""
-        } set: {
-            answers.write($0, for: question)
-            typed = answers.words.values.filter { !$0.isEmpty }.joined(separator: "\n")
-        }
+        Binding { answers.words[question.text] ?? "" } set: { answers.write($0, for: question) }
     }
 }
 
@@ -227,16 +200,30 @@ private struct PermissionRequest: View {
     let permission: Agent.Permission
     @Binding var reason: String
     let send: (Reply) -> Void
-    @State private var isDenying = false
+    @State private var isDenying: Bool
+
+    init(permission: Agent.Permission, reason: Binding<String>, send: @escaping (Reply) -> Void) {
+        self.permission = permission
+        _reason = reason
+        self.send = send
+        _isDenying = State(initialValue: reason.wrappedValue.nilIfBlank != nil)
+    }
 
     var body: some View {
-        RequestText("Wants to use \(permission.tool)")
+        let detail = permission.detail.showingHiddenCharacters
+        RequestText(permission.summary.showingHiddenCharacters)
         ReadingBox(maxHeight: 140) {
-            Text(permission.detail)
+            Text(detail)
                 .font(.callout.monospaced())
                 .textSelection(.enabled)
         }
-        .accessibilityLabel("\(permission.tool): \(permission.detail)")
+        .accessibilityLabel(detail)
+        if permission.detail.hasHiddenCharacters {
+            Label("This contains hidden characters. They are shown as codes such as ⟨U+202E⟩.", systemImage: "exclamationmark.triangle.fill")
+                .font(.callout)
+                .foregroundStyle(.red)
+                .fixedSize(horizontal: false, vertical: true)
+        }
         if isDenying {
             ReasonField(prompt: "What should it do instead? (optional)", text: $reason) { send(.deny(reason: $0)) }
             RequestButtons {
@@ -254,11 +241,11 @@ private struct PermissionRequest: View {
                 Button("Deny…") { isDenying = true }
             }
             if let rule = permission.alwaysRule {
-                Text("Always Allow covers \(PermissionRule.inWords(rule)).")
+                Text("Always Allow covers \(PermissionRule.inWords(permission.alwaysRules ?? [rule]).showingHiddenCharacters).")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                    .help(rule)
+                    .help(rule.showingHiddenCharacters)
             }
         }
     }
@@ -268,8 +255,15 @@ private struct PlanRequest: View {
     let plan: String
     @Binding var feedback: String
     let send: (Reply) -> Void
-    @State private var isAsking = false
+    @State private var isAsking: Bool
     @State private var isReading = false
+
+    init(plan: String, feedback: Binding<String>, send: @escaping (Reply) -> Void) {
+        self.plan = plan
+        _feedback = feedback
+        self.send = send
+        _isAsking = State(initialValue: feedback.wrappedValue.nilIfBlank != nil)
+    }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
@@ -331,6 +325,7 @@ private struct MessageRequest: View {
     @Binding var answer: String
     let send: (Reply) -> Void
     let answerAlways: (String) -> Void
+    @FocusState private var isWriting: Bool
 
     var body: some View {
         // The question is what the message ends with.
@@ -338,10 +333,12 @@ private struct MessageRequest: View {
         TextField("Answer", text: $answer, axis: .vertical)
             .textFieldStyle(.roundedBorder)
             .lineLimit(1...6)
+            .focused($isWriting)
             .onSubmit(submit)
         RequestButtons {
             Button("Send Answer", action: submit)
                 .buttonStyle(.borderedProminent)
+                .sendShortcut(isOn: isWriting)
                 .disabled(answer.nilIfBlank == nil)
             Button("Always Answer Like This…") { if let words = answer.nilIfBlank { answerAlways(words) } }
                 .disabled(answer.nilIfBlank == nil)
@@ -441,6 +438,13 @@ private struct RequestMarkdown: View {
             if let blocks { MarkdownView(blocks: blocks) } else { Text(text) }
         }
         .task(id: text) { blocks = await Task.detached { [text] in MarkdownBlock.parse(text) }.value }
+    }
+}
+
+private extension View {
+    /// Command-Return, only while someone writes in this card: there may be other cards, and the agent's message box uses it too.
+    func sendShortcut(isOn: Bool) -> some View {
+        keyboardShortcut(isOn ? KeyboardShortcut(.return, modifiers: .command) : nil)
     }
 }
 

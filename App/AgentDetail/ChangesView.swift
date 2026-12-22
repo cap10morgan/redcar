@@ -11,14 +11,8 @@ struct ChangesView: View {
 
     @State private var width: CGFloat = 0
     @State private var position = ScrollPosition(idType: String.self)
-    @State private var editing: CommentTarget?
     /// The file last chosen in the list.
     @State private var selected: String?
-
-    struct CommentTarget: Equatable {
-        var path: String
-        var line: DiffLine
-    }
 
     private struct LoadKey: Equatable {
         var scope: Changes.Scope
@@ -213,18 +207,19 @@ struct ChangesView: View {
 
     @ViewBuilder private func lines(of file: FileDiff) -> some View {
         if let lines = file.lines, !lines.isEmpty {
+            let placed = place(draft.comments.filter { $0.path == file.id }, in: file)
+            let unfinished = draft.unfinished.flatMap { $0.path == file.id ? $0 : nil }
+            let unfinishedLine = unfinished.flatMap(file.line)?.id
+            if unfinished != nil, unfinishedLine == nil { editor }
+            ForEach(placed[nil] ?? []) { comment($0) }
             let digits = String(lines.reduce(0) { max($0, $1.newNumber ?? 0, $1.oldNumber ?? 0) }).count
             ForEach(lines) { line in
                 // One view per line, so the lazy stack can count them without building them.
                 VStack(alignment: .leading, spacing: 0) {
-                    DiffLineView(line: line, digits: digits, showsBothNumbers: isWide) { editing = CommentTarget(path: file.id, line: line) }
+                    DiffLineView(line: line, digits: digits, showsBothNumbers: isWide) { startComment(on: line, in: file) }
                         .equatable()
-                    ForEach(comments(on: line, in: file.id)) { comment in
-                        CommentView(comment: comment) { draft.comments.removeAll { $0.id == comment.id } }
-                    }
-                    if editing == CommentTarget(path: file.id, line: line) {
-                        CommentEditor { finishComment($0, on: line, in: file.id) }
-                    }
+                    ForEach(placed[line.id] ?? []) { comment($0) }
+                    if line.id == unfinishedLine { editor }
                 }
             }
         } else {
@@ -235,16 +230,29 @@ struct ChangesView: View {
         }
     }
 
-    private func comments(on line: DiffLine, in path: String) -> [AgentDraft.Comment] {
-        guard !draft.comments.isEmpty, let number = line.number else { return [] }
-        return draft.comments.filter { $0.path == path && $0.line == number && $0.isRemoved == (line.kind == .removed) }
+    /// Comments by the line they are about. Those whose line is gone come under nil.
+    private func place(_ comments: [AgentDraft.Comment], in file: FileDiff) -> [DiffLine.ID?: [AgentDraft.Comment]] {
+        Dictionary(grouping: comments) { file.line(of: $0)?.id }
     }
 
-    private func finishComment(_ text: String?, on line: DiffLine, in path: String) {
-        if let text, let number = line.number {
-            draft.comments.append(.init(path: path, line: number, isRemoved: line.kind == .removed, code: line.text, text: text))
+    private func comment(_ comment: AgentDraft.Comment) -> some View {
+        CommentView(comment: comment) { draft.comments.removeAll { $0.id == comment.id } }
+    }
+
+    private var editor: some View {
+        CommentEditor(text: Binding { draft.unfinished?.text ?? "" } set: { draft.unfinished?.text = $0 }) {
+            draft.finishComment()
+        } cancel: {
+            draft.unfinished = nil
         }
-        editing = nil
+    }
+
+    /// A comment being written on another line is kept.
+    private func startComment(on line: DiffLine, in file: FileDiff) {
+        guard let number = line.number else { return }
+        if let unfinished = draft.unfinished, unfinished.path == file.id, file.line(of: unfinished)?.id == line.id { return }
+        draft.finishComment()
+        draft.unfinished = .init(path: file.id, line: number, isRemoved: line.kind == .removed, code: line.text, text: "")
     }
 
     private func jump(to file: String) {
@@ -285,14 +293,20 @@ private struct StatusMark: View {
     }
 }
 
+extension Color {
+    /// System green and red are too light for small text on white.
+    static let addedLines = signalGreen
+    static let removedLines = Color.red.mix(with: .primary, by: 0.3)
+}
+
 struct ChangeCounts: View {
     let added: Int
     let removed: Int
 
     var body: some View {
         HStack(spacing: 5) {
-            if added > 0 { Text("+\(added)").foregroundStyle(.green) }
-            if removed > 0 { Text("−\(removed)").foregroundStyle(.red) }
+            if added > 0 { Text("+\(added)").foregroundStyle(Color.addedLines) }
+            if removed > 0 { Text("−\(removed)").foregroundStyle(Color.removedLines) }
         }
         .monospacedDigit()
         .fixedSize()
@@ -412,8 +426,8 @@ private struct DiffLineView: View, @MainActor Equatable {
 
     private var color: Color? {
         switch line.kind {
-        case .added: .green
-        case .removed: .red
+        case .added: .addedLines
+        case .removed: .removedLines
         default: nil
         }
     }
@@ -450,34 +464,38 @@ private struct CommentView: View {
 }
 
 private struct CommentEditor: View {
-    /// Nil when cancelled.
-    let finish: (String?) -> Void
-    @State private var text = ""
-    @FocusState private var isFocused: Bool
+    @Binding var text: String
+    let add: () -> Void
+    let cancel: () -> Void
+    @State private var cursor = 0
+    @State private var isFocused = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            TextField("Comment on this line", text: $text, axis: .vertical)
-                .textFieldStyle(.roundedBorder)
-                .lineLimit(1...6)
-                .focused($isFocused)
-                .onSubmit(add)
+            // A text field would select everything each time the agent's work moves this to another line.
+            ComposerTextView(text: $text, cursor: $cursor, isFocused: $isFocused, label: "Comment on this line") { key in
+                switch key {
+                case .send: if canAdd { add() }
+                case .escape: cancel()
+                case .complete, .up, .down: return false
+                }
+                return true
+            }
+            .labelled()
+            .padding(6)
+            .background(.background, in: .rect(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.separator))
             HStack {
                 Button("Add Comment", action: add)
                     .buttonStyle(.borderedProminent)
-                    .disabled(trimmed.isEmpty)
-                Button("Cancel") { finish(nil) }
+                    .disabled(!canAdd)
+                Button("Cancel", action: cancel)
                 Spacer(minLength: 0)
             }
             .controlSize(.small)
         }
         .padding(12)
-        .onAppear { isFocused = true }
-        #if os(macOS)
-        .onExitCommand { finish(nil) }
-        #endif
     }
 
-    private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private func add() { if !trimmed.isEmpty { finish(trimmed) } }
+    private var canAdd: Bool { !text.allSatisfy(\.isWhitespace) }
 }

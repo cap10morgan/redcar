@@ -25,30 +25,32 @@ private struct AgentPage: View {
 
     enum Tab: Hashable { case conversation, changes }
 
+    @Environment(AppModel.self) private var app
+    @Environment(ShellModel.self) private var shell
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.scenePhase) private var scenePhase
     @State private var tab = Tab.conversation
     @State private var transcript = TranscriptModel()
     @State private var changes = ChangesModel()
-    @State private var draft = AgentDraft()
-    @State private var hasLoadedDraft = false
     @State private var isComposing = false
     @State private var showsInfo = false
+    /// To be opened once Info, a sheet on an iPhone, no longer covers everything.
+    @State private var wantedTrigger: Trigger.ID?
     @State private var isShipping = false
     @State private var height: CGFloat = 600
-    @State private var isRemoving = false
     @State private var isRenaming = false
     @State private var newTitle = ""
 
     private var isCompact: Bool { sizeClass == .compact }
+    private var message: MessageModel { host.message(to: agent.id) }
 
     var body: some View {
         Group {
             switch tab {
             case .conversation:
-                TranscriptView(host: host, agent: agent, model: transcript, takeBack: takeBack)
+                TranscriptView(host: host, agent: agent, model: transcript) { isComposing = true }
             case .changes:
-                ChangesView(host: host, agent: agent, model: changes, draft: $draft) { isShipping = true }
+                ChangesView(host: host, agent: agent, model: changes, draft: Bindable(message).draft) { isShipping = true }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -56,19 +58,23 @@ private struct AgentPage: View {
         .safeAreaBar(edge: .bottom, spacing: 0) { footer }
         // In steps, because the card's limit depends on this and can change it.
         .onGeometryChange(for: CGFloat.self) { ($0.size.height / 100).rounded(.down) * 100 } action: { height = $0 }
-        .navigationTitle(agent.title)
         #if os(macOS)
-        .navigationSubtitle(agent.projectName)
+        // The window's title is above the list, so this page has its own.
         .onExitCommand(perform: escape)
-        #else
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
-        #if os(macOS)
         .frame(minWidth: 400, minHeight: 320)
+        #else
+        .navigationTitle(agent.title)
+        .navigationBarTitleDisplayMode(.inline)
         #endif
         .toolbar { toolbar }
         .inspector(isPresented: $showsInfo) {
-            AgentInfo(host: host, agent: agent)
+            AgentInfo(host: host, agent: agent) { trigger in
+                if isCompact { wantedTrigger = trigger; showsInfo = false } else { app.open(trigger: trigger, on: host.id) }
+            }
+            .onDisappear {
+                if let wantedTrigger { app.open(trigger: wantedTrigger, on: host.id) }
+                wantedTrigger = nil
+            }
                 .inspectorColumnWidth(min: 250, ideal: 290, max: 380)
                 .presentationDetents([.medium, .large])
         }
@@ -81,29 +87,21 @@ private struct AgentPage: View {
             }
             Button("Cancel", role: .cancel) {}
         }
-        .confirmationDialog("Remove “\(agent.title)”?", isPresented: $isRemoving, titleVisibility: .visible) {
-            if agent.workingPath != agent.projectPath {
-                Button("Remove and Delete Its Worktree", role: .destructive) { host.run(.remove(agent.id, deletingWorktree: true)) }
-                Button("Remove, Keep the Worktree", role: .destructive) { host.run(.remove(agent.id, deletingWorktree: false)) }
-            } else {
-                Button("Remove", role: .destructive) { host.run(.remove(agent.id, deletingWorktree: false)) }
-            }
-        } message: {
-            Text(agent.workingPath != agent.projectPath
-                ? "The conversation leaves Redcar. A worktree with uncommitted or unpushed work is never deleted."
-                : "The conversation leaves Redcar. Your files stay as they are.")
-        }
         .background { shortcuts }
-        .environment(\.openURL, OpenURLAction(handler: openLink))
+        .modifier(SafeLinks())
+        .environment(\.linkFolder, LinkFolder(agent, on: host))
         .background { TranscriptFeed(host: host, agentID: agent.id, model: transcript) }
-        .onAppear(perform: loadDraft)
-        .onDisappear {
-            saveDraft()
+        .onAppear {
+            #if os(macOS)
+            isComposing = true
+            #endif
         }
-        .onChange(of: scenePhase) { _, phase in if phase != .active { saveDraft() } }
-        .task(id: draft) {
-            try? await Task.sleep(for: .milliseconds(600))
-            if !Task.isCancelled { saveDraft() }
+        .onDisappear { message.save() }
+        .onChange(of: scenePhase) { _, phase in if phase != .active { message.save() } }
+        .onChange(of: host.leftovers[agent.id], initial: true) { _, words in
+            guard words != nil else { return }
+            host.leftovers[agent.id] = nil
+            isComposing = true
         }
     }
 
@@ -111,6 +109,16 @@ private struct AgentPage: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
+            #if os(macOS)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(agent.title)
+                    .font(.headline)
+                    .help(agent.title)
+                    .accessibilityAddTraits(.isHeader)
+                Text(agent.projectName).foregroundStyle(.secondary).layoutPriority(1)
+            }
+            .lineLimit(1)
+            #endif
             if host.trouble != nil {
                 Label("Not connected to \(host.state.host.name). This is the last Redcar heard.", systemImage: "wifi.slash")
                     .font(.callout)
@@ -148,6 +156,8 @@ private struct AgentPage: View {
         }
         .foregroundStyle(agent.state.color)
         .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(agent.state.title)
     }
 
     @ViewBuilder private var why: some View {
@@ -214,13 +224,13 @@ private struct AgentPage: View {
             }
             if showsCard {
                 FittingScrollView(maxHeight: max(180, height * 0.55)) {
-                    RequestCard(host: host, agent: agent, onLeftover: takeBack).padding(14)
+                    RequestCard(host: host, agent: agent, showsLeftover: false).padding(14)
                 }
                 .background(.background, in: .rect(cornerRadius: 18))
                 .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Color.brass.opacity(0.55)))
             }
-            if !isStartRequest {
-                Composer(host: host, agent: agent, draft: $draft, isFocused: $isComposing, onEscape: escape)
+            if !agent.isAskingToStart {
+                Composer(host: host, agent: agent, message: message, isFocused: $isComposing, onEscape: escape)
             }
         }
         .readingColumn()
@@ -243,10 +253,6 @@ private struct AgentPage: View {
             }
             .font(.callout)
         }
-    }
-
-    private var isStartRequest: Bool {
-        if case .start = agent.request?.kind { true } else { false }
     }
 
     /// A question asked in plain words is already the last thing in the conversation, and the composer answers it.
@@ -296,7 +302,7 @@ private struct AgentPage: View {
             if let branch = agent.branch {
                 Button("Copy Branch Name", systemImage: "arrow.triangle.branch") { Clipboard.copy(branch) }
             }
-            Button("Remove…", systemImage: "trash", role: .destructive) { isRemoving = true }
+            Button("Remove…", systemImage: "trash", role: .destructive) { shell.removing = .init(host: host.id, agent: agent.id) }
         }
     }
 
@@ -306,10 +312,14 @@ private struct AgentPage: View {
             appMenu("Open in Editor", symbol: "curlybraces", apps: LocalActions.editors)
             appMenu("Open in Terminal", symbol: "terminal", apps: LocalActions.terminals)
             Button("Continue in Claude Code", systemImage: "arrow.turn.down.right") {
-                attempt { try await LocalActions.continueInClaudeCode(agent, claude: host.state.settings.claudePath) }
+                attempt {
+                    // Two Claude Codes in one conversation would write over each other, and the one that
+                    // did the last turn waits a while for more.
+                    _ = try await host.perform(.stop(agent.id))
+                    try await LocalActions.continueInClaudeCode(agent, claude: host.state.settings.claudePath)
+                }
             }
-            // Two Claude Codes in one conversation would write over each other.
-            .disabled(agent.claudeSession == nil || agent.state == .working)
+            .disabled(!agent.canContinueElsewhere)
             Button("Reveal in Finder", systemImage: "folder") { attempt { try LocalActions.reveal(agent.workingPath) } }
         }
     }
@@ -351,40 +361,6 @@ private struct AgentPage: View {
     private func escape() {
         if transcript.isFinding { transcript.isFinding = false } else if agent.state == .working { host.run(.interrupt(agent.id)) }
     }
-
-    private func takeBack(_ text: String) {
-        draft.text = draft.text.isEmpty ? text : draft.text + "\n" + text
-        isComposing = true
-    }
-
-    private func loadDraft() {
-        guard !hasLoadedDraft else { return }
-        draft = DraftStorage.standard.load(host: host.id, agent: agent.id)
-        hasLoadedDraft = true
-        #if os(macOS)
-        isComposing = true
-        #endif
-    }
-
-    private func saveDraft() {
-        guard hasLoadedDraft else { return }
-        DraftStorage.standard.save(draft, host: host.id, agent: agent.id)
-    }
-
-    /// Claude's links can say anything. Web pages open; files on this Mac are only shown in Finder.
-    private func openLink(_ url: URL) -> OpenURLAction.Result {
-        if let scheme = url.scheme?.lowercased(), scheme != "file" {
-            return ["https", "http", "mailto"].contains(scheme) ? .systemAction : .discarded
-        }
-        #if os(macOS)
-        if host.isLocal {
-            let folder = URL(filePath: agent.workingPath, directoryHint: .isDirectory)
-            attempt { try LocalActions.reveal(URL(filePath: url.path(percentEncoded: false), relativeTo: folder).path) }
-            return .handled
-        }
-        #endif
-        return .discarded
-    }
 }
 
 /// Passes the conversation on to its model. A view of its own, so that streaming doesn't redraw the page.
@@ -395,11 +371,7 @@ private struct TranscriptFeed: View {
 
     var body: some View {
         Color.clear
-            .task {
-                await host.openTranscript(agentID)
-                // Nil only if it couldn't be loaded, and then an alert says so.
-                if host.transcripts[agentID] == nil { model.show([]) }
-            }
+            .task { await host.openTranscript(agentID) }
             .onChange(of: host.transcripts[agentID], initial: true) { _, items in
                 if let items { model.show(items) }
             }

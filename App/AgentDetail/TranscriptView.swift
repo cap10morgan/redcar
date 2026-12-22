@@ -6,16 +6,25 @@ struct TranscriptView: View {
     let host: HostModel
     let agent: Agent
     let model: TranscriptModel
-    /// Puts a queued message back in the composer.
-    var takeBack: (String) -> Void
+    /// Brings the composer into use, after a queued message went back there.
+    var compose: () -> Void
 
     private static let end = "end-of-conversation"
     @State private var isScrolling = false
     @State private var follower = BottomFollower()
     @State private var showsJump = false
+    @State private var isTakingBack = false
 
     var body: some View {
-        if let rows = model.rows {
+        if let problem = host.transcriptProblems[agent.id] {
+            ContentUnavailableView {
+                Label("Couldn’t load the conversation", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text(problem)
+            } actions: {
+                Button("Try Again") { Task { await host.loadTranscript(agent.id) } }
+            }
+        } else if let rows = shownRows {
             if rows.isEmpty && agent.queuedMessages.isEmpty {
                 empty
             } else {
@@ -24,6 +33,23 @@ struct TranscriptView: View {
         } else {
             ProgressView("Loading the conversation…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    /// What the card below the conversation asks isn't repeated at the end of it.
+    private var shownRows: [TranscriptRow]? {
+        guard let rows = model.rows, case .milestone? = rows.last?.content else { return model.rows }
+        return switch agent.request?.kind {
+        case .questions, .plan: rows.dropLast()
+        default: rows
+        }
+    }
+
+    private func takeBack(_ text: String) {
+        isTakingBack = true
+        Task {
+            if await host.takeBack(text, from: agent.id) { compose() }
+            isTakingBack = false
         }
     }
 
@@ -37,10 +63,7 @@ struct TranscriptView: View {
                     // A running tool says what is going on by itself.
                     if agent.state == .working, rows.last?.isRunning != true { WorkingLine(activity: agent.activity) }
                     ForEach(Array(agent.queuedMessages.enumerated()), id: \.offset) { _, text in
-                        QueuedMessage(text: text) {
-                            host.run(.unqueueMessage(agent.id, text))
-                            takeBack(text)
-                        }
+                        QueuedMessage(text: text) { takeBack(text) }.disabled(isTakingBack)
                     }
                     Color.clear.frame(height: 12).id(Self.end)
                 }
@@ -88,7 +111,7 @@ struct TranscriptView: View {
         switch agent.state {
         case .queued:
             ContentUnavailableView("In the queue", systemImage: Agent.State.queued.symbol, description: Text("This agent starts when another one finishes."))
-        case .waiting:
+        case .waiting where agent.isAskingToStart:
             ContentUnavailableView("Not started yet", systemImage: Agent.State.waiting.symbol, description: Text("It starts when you say so."))
         case .working:
             ProgressView("Starting Claude Code…")
@@ -126,6 +149,7 @@ private struct WorkingLine: View {
 }
 
 private struct QueuedMessage: View {
+    @Environment(\.isEnabled) private var isEnabled
     let text: String
     let takeBack: () -> Void
 
@@ -135,7 +159,7 @@ private struct QueuedMessage: View {
                 Label("Queued", systemImage: Agent.State.queued.symbol)
                 Button("Take Back", action: takeBack)
                     .buttonStyle(.plain)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(isEnabled ? .primary : .tertiary)
                     .fontWeight(.medium)
                     .help("Remove this message from the queue and edit it")
             }

@@ -27,11 +27,12 @@ struct TranscriptRowView: View {
         case .user(let text, let answeredBy, let imageCount):
             UserMessage(text: text, answeredBy: answeredBy, imageCount: imageCount, startedAgent: isFirst, date: row.date, willToggle: willToggle)
                 .contextMenu { copyButtons(text) }
-        case .assistant(let block, let message, let isFirst, let isLast):
-            MarkdownBlockView(block: block, isFirst: isFirst)
+        case .assistant(let block, let message, let place):
+            MarkdownBlockView(block: block, isFirst: place.isFirst, joinsAbove: place.joinsAbove, joinsBelow: place.joinsBelow)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, isFirst ? 8 : 5)
-                .padding(.bottom, isLast ? 8 : 5)
+                .padding(.top, place.isFirst ? 8 : place.joinsAbove ? 0 : 5)
+                // Items of one list keep the distance they have within a piece of it.
+                .padding(.bottom, place.isLast ? 8 : place.joinsBelow && !block.isList ? 0 : 5)
                 .contextMenu { copyButtons(message) }
         case .unread(let text):
             MarkdownText(verbatim: text).padding(.vertical, 8)
@@ -40,6 +41,11 @@ struct TranscriptRowView: View {
         case .tool(let tool, let isInGroup):
             ToolLine(tool: tool, isExpanded: row.isExpanded, toggle: toggle) { selecting = SelectableText(title: "Output", text: $0) }
                 .padding(.leading, isInGroup ? 22 : 0)
+        case .milestone(let text, let symbol):
+            Label { MarkdownText(verbatim: text) } icon: { Image(systemName: symbol) }
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .padding(.vertical, 6)
         case .note(let text):
             MarkdownText(verbatim: text)
                 .font(.callout)
