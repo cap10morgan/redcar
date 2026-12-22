@@ -156,7 +156,15 @@ extension Engine {
             if remotes.first == repository.lowercased() { return project.path }
             if second == nil, remotes.contains(repository.lowercased()) { second = project.path }
         }
-        return second
+        if let second { return second }
+        // The repository or its owner may have been renamed since it was cloned.
+        for project in state.projects where project.isGitRepository {
+            if currentNames[project.path].map({ $0.at.addingTimeInterval(600) < now() }) ?? true, let name = await git.currentRepository(at: project.path) {
+                currentNames[project.path] = (name.lowercased(), now())
+            }
+            if currentNames[project.path]?.name == repository.lowercased() { return project.path }
+        }
+        return nil
     }
 
     private func markFired(_ id: Trigger.ID) {
@@ -304,7 +312,7 @@ extension Engine {
     }
 
     /// The start of the last day before this one that people usually work: on a Monday, Friday.
-    static func previousWorkingDay(before date: Date, calendar: Calendar = .current) -> Date {
+    nonisolated static func previousWorkingDay(before date: Date, calendar: Calendar = .current) -> Date {
         var day = calendar.startOfDay(for: date)
         repeat {
             guard let earlier = calendar.date(byAdding: .day, value: -1, to: day) else { return day }

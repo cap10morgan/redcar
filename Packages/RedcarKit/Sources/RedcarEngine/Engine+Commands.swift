@@ -245,7 +245,7 @@ extension Engine {
         var kept: String?
         if deletingWorktree, agent.workingPath != agent.projectPath {
             do {
-                kept = try await git.removeWorktree(at: agent.workingPath, project: agent.projectPath)
+                kept = try await git.removeWorktree(Worktree(path: agent.workingPath, branch: agent.branch ?? ""), project: agent.projectPath)
             } catch {
                 sessions[id] = makeSession(SavedAgent(agent: session.agent, work: session.work), isNew: false)
                 throw error

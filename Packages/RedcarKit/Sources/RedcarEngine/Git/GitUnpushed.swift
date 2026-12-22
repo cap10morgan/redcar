@@ -246,10 +246,6 @@ private extension Git {
         return await base()
     }
 
-    func sharedFolder() async -> String {
-        ((try? await text(["rev-parse", "--path-format=absolute", "--git-common-dir"])) ?? folder).realPath
-    }
-
     /// A remote whose branches git keeps no records of, or not of all: then a push leaves no trace here.
     func remoteWithoutRecords(_ remotes: [String]) async -> String? {
         for remote in remotes {
@@ -261,6 +257,10 @@ private extension Git {
 }
 
 extension Git {
+    func sharedFolder() async -> String {
+        ((try? await text(["rev-parse", "--path-format=absolute", "--git-common-dir"])) ?? folder).realPath
+    }
+
     struct Inner: Sendable {
         enum Work: Sendable { case files, commits }
         var path: String

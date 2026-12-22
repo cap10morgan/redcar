@@ -142,7 +142,7 @@ import Testing
         try await box.commitAll("Newer", in: path)
         try await box.git("push", "-q", "origin", "redcar/x", in: path)
         #expect(try await box.worker.shipPlan(for: agent(box, path: path)).unpushedCommits.isEmpty)
-        #expect(try await box.worker.removeWorktree(at: path, project: project) == nil)
+        #expect(try await box.worker.removeWorktree(Worktree(path: path, branch: "redcar/x"), project: project) == nil)
         #expect(!box.exists(path))
     }
 
@@ -152,6 +152,17 @@ import Testing
         try await box.git("remote", "add", "fork", "https://github.com/sam/corner-shop")
         try await box.git("remote", "set-url", "origin", "git@github.com:acme/corner-shop.git")
         #expect(await box.worker.repositories(at: box.shop) == ["acme/corner-shop", "sam/corner-shop"])
+    }
+
+    @Test func asksGitHubForTheNameARepositoryHasNow() async throws {
+        let box = try await GitSandbox().makeShop()
+        try stubGitHub(box, "sam/old-shop")
+        #expect(await box.worker.currentRepository(at: box.shop) == nil, "origin is a folder")
+        try await box.git("remote", "set-url", "origin", "git@github.com:acme/corner-shop.git")
+        #expect(await box.worker.currentRepository(at: box.shop) == "sam/old-shop")
+        #expect(try String(contentsOfFile: box.root + "/calls", encoding: .utf8).contains("repos/acme/corner-shop\n"))
+        try stubGitHub(box, "Not Found", status: 1)
+        #expect(await box.worker.currentRepository(at: box.shop) == nil)
     }
 
     @Test func neverForcesAPush() async throws {
@@ -242,6 +253,36 @@ import Testing
         try box.write("## Ticket\r\n\r\n## What changed\r\n\r\n## Checklist\r\n- [ ] Tests\r\n", to: ".github/Pull_Request_Template.md")
         let filled = try await box.worker.shipPlan(for: self.agent(box, outcome: "Done.")).suggestedBody
         #expect(filled == "## Ticket\n\n## What changed\n\nDone.\n\n## Checklist\n- [ ] Tests")
+    }
+
+    @Test func leavesOutWhatIsOnlyTrueBeforeShipping() {
+        func body(_ report: String) -> String { GitWorker.withoutTalkOfShipping(report) }
+        #expect(body("""
+            SIM-1 is done and committed as `cb65ccd` on `redcar/sim-1`. I did not push or open a PR.
+
+            Gift cards come off the subtotal. I haven’t pushed it.
+
+            - Changed `Cart.total`
+            - The changes are committed
+
+            ```
+            git push  # not pushed
+            ```
+            Want me to open a pull request?
+            """) == """
+            Gift cards come off the subtotal.
+
+            - Changed `Cart.total`
+
+            ```
+            git push  # not pushed
+            ```
+            """)
+        let kept = [
+            "The cache does not push stale rows to clients. Orders are committed in one transaction.",
+            "Reviewers can’t see closed pull requests in the list any more.",
+        ]
+        #expect(kept.map(body) == kept)
     }
 
     // MARK: Pull requests

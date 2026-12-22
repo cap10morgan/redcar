@@ -378,6 +378,17 @@ import Testing
         }
     }
 
+    @Test func aRepositoryRenamedSinceItWasClonedIsFound() async throws {
+        try await withHost(TestHost()) { host in
+            _ = try await host.client.perform(.addProject(path: host.project))
+            host.git.set { $0.repositories = [host.project: ["sam/old-shop"]]; $0.currentRepositories = [host.project: "Acme/Shop"] }
+            let trigger = try await host.add(Trigger(name: "Review", isOn: true, when: .github(query: "x"), then: .startAgent(AgentPlan(prompt: "say Reviewed", projectPath: "", usesWorktree: false))))
+            host.watcher.onFire?(trigger, pull("acme/shop"))
+            try await host.wait("the agent") { host.engine.state.agents.first?.state == .finished }
+            #expect(host.engine.state.agents.first?.projectPath == host.project)
+        }
+    }
+
     @Test func withoutAProjectForItAnAgentWaits() async throws {
         try await withHost(TestHost()) { host in
             _ = try await host.client.perform(.addProject(path: host.project))
