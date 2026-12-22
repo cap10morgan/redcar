@@ -8,7 +8,7 @@ extension GitWorker {
 
     public func makeWorktree(for project: Project, name: String) async throws -> Worktree {
         guard let top = try await git(project.path).topLevel() else {
-            throw HostError("“\(project.name)” isn't a git repository, so an agent can't have its own worktree there.")
+            throw HostError("“\(project.name)” isn’t a git repository, so an agent can’t have its own worktree there.")
         }
         let main = git(top)
         // Offline is fine: start from what the last fetch brought.
@@ -45,7 +45,7 @@ extension GitWorker {
             // Creating the folder first claims the name, even against another agent starting right now.
             guard mkdir(worktree.path, 0o755) == 0 else {
                 if errno == EEXIST { continue }
-                throw HostError("Couldn't create “\(worktree.path)”: \(String(cString: strerror(errno))).")
+                throw HostError("Couldn’t create “\(worktree.path)”: \(String(cString: strerror(errno))).")
             }
             // A branch left on origin counts too: pushing a new one with its name would be refused.
             guard await main.existing(["refs/heads/" + worktree.branch, "refs/remotes/origin/" + worktree.branch]).isEmpty else {
@@ -56,7 +56,7 @@ extension GitWorker {
                 let result = try await main.change(["worktree", "add", "--no-track", "-b", worktree.branch, worktree.path, start], timeout: .seconds(600))
                 // The user's post-checkout hook can fail after a perfectly good checkout.
                 guard result.succeeded || FileManager.default.fileExists(atPath: worktree.path + "/.git") else {
-                    throw HostError("Git couldn't create a worktree.\(result.output.asDetail)")
+                    throw HostError("Git couldn’t create a worktree.\(result.output.asDetail)")
                 }
                 return worktree
             } catch {
@@ -95,16 +95,16 @@ extension GitWorker {
                 guard (parent.realPath + "/").hasPrefix(folder.realPath + "/") else { continue }
                 try files.copyItem(atPath: source, toPath: target)
             } catch {
-                throw HostError("Couldn't copy “\(path)” into the new worktree: \(error.localizedDescription)")
+                throw HostError("Couldn’t copy “\(path)” into the new worktree: \(error.localizedDescription)")
             }
         }
     }
 
     private func runSetup(_ script: String, in folder: String) async throws {
         guard !script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        let result = try await LoggedCommand.run(["/bin/bash", "-e", "-c", script], in: folder, environment: environment, timeout: .seconds(1_800), name: "The project's setup script")
+        let result = try await LoggedCommand.run(["/bin/bash", "-e", "-c", script], in: folder, environment: environment, timeout: .seconds(1_800), name: "The project’s setup script")
         guard result.succeeded else {
-            throw HostError("The project's setup script failed, so the agent didn't start.\(result.output.asDetail)")
+            throw HostError("The project’s setup script failed, so the agent didn’t start.\(result.output.asDetail)")
         }
     }
 
@@ -118,11 +118,11 @@ extension GitWorker {
         let wanted = path.realPath
         let worktrees = try await main.worktrees()
         guard let entry = worktrees.dropFirst().first(where: { $0.path.realPath == wanted }) else {
-            throw HostError("\(name) isn't a worktree of “\((main.folder as NSString).lastPathComponent)”, so Redcar won't remove it.")
+            throw HostError("\(name) isn’t a worktree of “\((main.folder as NSString).lastPathComponent)”, so Redcar won’t remove it.")
         }
-        guard branch.hasPrefix(Self.branchPrefix) else { throw HostError("Redcar didn't make \(name), so it won't remove it.") }
+        guard branch.hasPrefix(Self.branchPrefix) else { throw HostError("Redcar didn’t make \(name), so it won’t remove it.") }
         if let reason = entry.lockReason {
-            throw HostError("\(name) is locked\(reason.isEmpty ? "" : " (\(reason))"), so Redcar won't remove it.")
+            throw HostError("\(name) is locked\(reason.isEmpty ? "" : " (\(reason))"), so Redcar won’t remove it.")
         }
         var hasSubmodules = false
         // Someone may have deleted the folder by hand; then only git's record of it is left.
@@ -130,7 +130,7 @@ extension GitWorker {
             let checkout = main.at(entry.path)
             let uncommitted = try await checkout.status().count
             guard uncommitted == 0 else {
-                throw HostError("\(name) has \(uncommitted == 1 ? "1 file that isn't" : "\(uncommitted) files that aren't") committed. Commit or discard \(uncommitted == 1 ? "it" : "them") first.")
+                throw HostError("\(name) has \(uncommitted == 1 ? "1 file that isn’t" : "\(uncommitted) files that aren’t") committed. Commit or discard \(uncommitted == 1 ? "it" : "them") first.")
             }
             try await checkFlaggedFiles(in: checkout, name)
             hasSubmodules = try await checkRepositories(inside: checkout, worktrees, name)
@@ -138,7 +138,7 @@ extension GitWorker {
         let base = await main.base()
         func refuse(toLose commits: Int) async throws {
             guard commits > 0 else { return }
-            let words = commits == 1 ? "1 commit that isn't" : "\(commits) commits that aren't"
+            let words = commits == 1 ? "1 commit that isn’t" : "\(commits) commits that aren’t"
             guard await main.remoteURL() != nil else {
                 throw HostError("\(name) has \(words) in \(base?.name ?? "another branch") yet. Merge \(commits == 1 ? "it" : "them") first.")
             }
@@ -166,7 +166,7 @@ extension GitWorker {
         let left = FileManager.default.fileExists(atPath: entry.path) ? try await saveDetachedCommits(of: main.at(entry.path)) : []
         // Without --force, so git checks once more that nothing changed since. Only then it won't touch submodules at all.
         let removed = try await main.change(["worktree", "remove"] + (hasSubmodules ? ["--force"] : []) + [entry.path], timeout: .seconds(300))
-        guard removed.succeeded else { throw HostError("Git couldn't remove \(name).\(removed.output.asDetail)") }
+        guard removed.succeeded else { throw HostError("Git couldn’t remove \(name).\(removed.output.asDetail)") }
         var kept: [String] = []
         if isBranchSaved {
             _ = try? await main.change(["branch", "-D", branch], timeout: .seconds(60))
@@ -206,8 +206,8 @@ extension GitWorker {
         for inner in try await checkout.repositoriesInside() {
             let shown = "“\(inner.path.realPath.dropFirst(top.count))” inside \(name)"
             switch inner.work {
-            case .files: throw HostError("\(shown) has changes that aren't committed. Commit or discard them first.")
-            case .commits: throw HostError("\(shown) has work that isn't pushed anywhere. Push it first.")
+            case .files: throw HostError("\(shown) has changes that aren’t committed. Commit or discard them first.")
+            case .commits: throw HostError("\(shown) has work that isn’t pushed anywhere. Push it first.")
             case nil: break
             }
         }
@@ -227,7 +227,7 @@ extension GitWorker {
             guard try await checkout.countCommits(on: sha, notOn: saved) > 0 else { continue }
             let branch = "\(Self.branchPrefix)kept-\(sha.prefix(8))"
             let made = try await checkout.change(["branch", "--no-track", branch, sha], timeout: .seconds(60))
-            guard made.succeeded else { throw HostError("Commit \(sha.prefix(8)) is on no branch, and Git couldn't make one for it.\(made.output.asDetail)") }
+            guard made.succeeded else { throw HostError("Commit \(sha.prefix(8)) is on no branch, and Git couldn’t make one for it.\(made.output.asDetail)") }
             left.append(branch)
         }
         return left
@@ -306,7 +306,7 @@ actor GitTurns {
             let result = try await turns.take(git) {
                 try await git.change(["fetch", "--no-write-fetch-head", "--no-recurse-submodules", "origin"], timeout: .seconds(120))
             }
-            guard result.succeeded else { return "Couldn't fetch from origin.\(result.output.asDetail)" }
+            guard result.succeeded else { return "Couldn’t fetch from origin.\(result.output.asDetail)" }
             // The default branch may have another name by now. Git notes it when cloning and never looks again.
             if !(await git.existing(["refs/remotes/origin/HEAD"])).isEmpty {
                 _ = try? await git.change(["remote", "set-head", "origin", "--auto"], timeout: .seconds(60))

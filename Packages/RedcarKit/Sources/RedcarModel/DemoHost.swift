@@ -69,7 +69,7 @@ public actor DemoHost: HostClient {
         case .unqueueMessage(let id, let text): try change(id) { $0.queuedMessages.removeAll { $0 == text } }; return .done
         case .loadShipPlan(let id):
             let agent = try agent(id)
-            return .shipPlan(ShipPlan(branch: agent.branch ?? "main", base: "main", remote: "git@example.com:sam/corner-shop.git", uncommittedFiles: Array(Self.sampleChanges.files.map(\.path).prefix(agent.unpushed?.files ?? 0)), unpushedCommits: Array(repeating: "Apply gift cards before the total", count: agent.unpushed?.commits ?? 0), suggestedMessage: "Take gift cards off the cart total", suggestedTitle: agent.title, suggestedBody: "Gift cards now come off the subtotal, and the total can't go below zero.", pullRequest: agent.pullRequest))
+            return .shipPlan(ShipPlan(branch: agent.branch ?? "main", base: "main", remote: "git@example.com:sam/corner-shop.git", uncommittedFiles: Array(Self.sampleChanges.files.map(\.path).prefix(agent.unpushed?.files ?? 0)), unpushedCommits: Array(repeating: "Apply gift cards before the total", count: agent.unpushed?.commits ?? 0), suggestedMessage: "Take gift cards off the cart total", suggestedTitle: agent.title, suggestedBody: "Gift cards now come off the subtotal, and the total can’t go below zero.", pullRequest: agent.pullRequest))
         case .commit(let id, _): try change(id) { $0.unpushed = .init(files: 0, commits: ($0.unpushed?.commits ?? 0) + 1) }; return .done
         case .push(let id): try change(id) { $0.unpushed?.commits = 0 }; return .done
         case .openPullRequest(let id, _, _, let draft):
@@ -203,7 +203,7 @@ extension DemoHost {
             host: HostInfo(id: UUID(uuidString: "00000000-0000-0000-0000-0000000000C1")!, name: "Mac Studio", appVersion: "1.0"),
             agents: [
                 Agent(id: reviewAgent, title: "Review: Save carts between visits", reason: .trigger(id: reviewTrigger, name: review, event: "Priya asked for your review on #212", url: pull), state: .waiting, activity: "Finished reviewing. What should I do with the findings?",
-                      request: .init(id: "demo-question", kind: .questions([.init(text: "I found 9 things in this pull request. What should I do with them?", header: "Findings", options: [.init(label: "Post the most important", detail: "The top 6, as concise questions"), .init(label: "Post all of them", detail: "As one review with comments"), .init(label: "Keep them here", detail: "Don't post anything yet")])])),
+                      request: .init(id: "demo-question", kind: .questions([.init(text: "I found 9 things in this pull request. What should I do with them?", header: "Findings", options: [.init(label: "Post the most important", detail: "The top 6, as concise questions"), .init(label: "Post all of them", detail: "As one review with comments"), .init(label: "Keep them here", detail: "Don’t post anything yet")])])),
                       projectPath: shop, createdAt: ago(18), updatedAt: ago(2), costUSD: 0.84),
                 Agent(id: permissionAgent, title: "Update the payment library", reason: .person(device: "Sam’s iPhone"), state: .waiting, activity: "Wants to run a command",
                       request: .init(id: "demo-permission", kind: .permission(.init(tool: "Bash", detail: "npm install payments@5.2.0 --save-exact", alwaysRule: "Bash(npm install *)"))),
@@ -217,7 +217,7 @@ extension DemoHost {
             ],
             triggers: [
                 TriggerStatus(trigger: Trigger(id: ticketTrigger, name: ticket, isOn: true, when: .jira(query: "assignee = currentUser() AND status = \"In Progress\""), then: .startAgent(AgentPlan(prompt: "Implement {{key}}: {{title}}\n{{url}}\n\n{{details}}", projectPath: shop))), lastChecked: ago(0.5), nextCheck: now.addingTimeInterval(30), lastFired: ago(6), matchCount: 2),
-                TriggerStatus(trigger: Trigger(id: reviewTrigger, name: review, isOn: true, when: .github(query: "is:pr is:open review-requested:@me"), then: .startAgent(AgentPlan(prompt: "Review {{url}}. Don't post anything. Ask me what to do with the findings.", projectPath: shop, permissionMode: .plan, usesWorktree: false))), lastChecked: ago(0.7), nextCheck: now.addingTimeInterval(20), lastFired: ago(18), matchCount: 1),
+                TriggerStatus(trigger: Trigger(id: reviewTrigger, name: review, isOn: true, when: .github(query: "is:pr is:open review-requested:@me"), then: .startAgent(AgentPlan(prompt: "Review {{url}}. Don’t post anything. Ask me what to do with the findings.", projectPath: shop, permissionMode: .plan, usesWorktree: false))), lastChecked: ago(0.7), nextCheck: now.addingTimeInterval(20), lastFired: ago(18), matchCount: 1),
                 TriggerStatus(trigger: Trigger(id: answerTrigger, name: "Allow running the test suite again", isOn: true, when: .agent(.init(moment: .asks, about: "whether to run the tests again after a fix", fromTrigger: ticketTrigger)), then: .reply(text: "Yes, always run the tests after a fix.")), lastFired: ago(25)),
                 TriggerStatus(trigger: Trigger(id: checksTrigger, name: "Tell me when my checks fail", isOn: false, when: .github(query: "is:pr is:open author:@me status:failure"), then: .notify(text: "Checks failed on {{title}}"))),
                 TriggerStatus(trigger: Trigger(id: summaryTrigger, name: "Morning summary", isOn: true, when: .schedule(.init(hour: 8, minute: 30)), then: .morningSummary), nextCheck: Trigger.Schedule(hour: 8, minute: 30).next(after: now), lastFired: ago(200)),
@@ -249,18 +249,18 @@ extension DemoHost {
 
     public static let sampleTranscripts: [Agent.ID: [TranscriptItem]] = [
         reviewAgent: [
-            .init(id: "1", kind: .user(text: "Review https://example.com/corner-shop/pull/212. Don't post anything. Ask me what to do with the findings.", answeredBy: "Review pull requests that ask for me", imageCount: 0)),
+            .init(id: "1", kind: .user(text: "Review https://example.com/corner-shop/pull/212. Don’t post anything. Ask me what to do with the findings.", answeredBy: "Review pull requests that ask for me", imageCount: 0)),
             .init(id: "2", kind: .tool(.init(name: "Bash", detail: "gh pr diff 212", status: .done, output: "14 files changed"))),
             .init(id: "3", kind: .tool(.init(name: "Read", detail: "Cart/CartStore.swift", status: .done))),
-            .init(id: "4", kind: .assistant(text: "I read all 14 files. The approach is sound. The **most important** problem: a saved cart keeps its old prices, so a customer could check out below cost.\n\n1. `CartStore.restore()` never refreshes prices.\n2. Two tabs can overwrite each other's cart.\n3. Carts are never cleaned up.")),
+            .init(id: "4", kind: .assistant(text: "I read all 14 files. The approach is sound. The **most important** problem: a saved cart keeps its old prices, so a customer could check out below cost.\n\n1. `CartStore.restore()` never refreshes prices.\n2. Two tabs can overwrite each other’s cart.\n3. Carts are never cleaned up.")),
         ],
         permissionAgent: [
             .init(id: "1", kind: .user(text: "Move us to version 5 of the payment library.", answeredBy: nil, imageCount: 0)),
-            .init(id: "2", kind: .assistant(text: "Version 5 renames two calls we use. I've updated both. Next I need to install it.")),
+            .init(id: "2", kind: .assistant(text: "Version 5 renames two calls we use. I’ve updated both. Next I need to install it.")),
         ],
         ticketAgent: [
             .init(id: "1", kind: .user(text: "Implement SHOP-148: Cart total ignores gift cards", answeredBy: "Implement tickets assigned to me", imageCount: 0)),
-            .init(id: "2", kind: .assistant(text: "The total is worked out before gift cards are applied. I'll move that step and add tests.")),
+            .init(id: "2", kind: .assistant(text: "The total is worked out before gift cards are applied. I’ll move that step and add tests.")),
             .init(id: "3", kind: .tool(.init(name: "Edit", detail: "Cart/CartTotal.swift", status: .done, output: "Updated 2 places"))),
             .init(id: "4", kind: .user(text: "Yes, always run the tests after a fix.", answeredBy: "Allow running the test suite again", imageCount: 0)),
             .init(id: "5", kind: .tool(.init(name: "Bash", detail: "swift test --filter Checkout", status: .running))),

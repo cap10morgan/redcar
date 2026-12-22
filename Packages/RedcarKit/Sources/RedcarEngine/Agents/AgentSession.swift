@@ -895,7 +895,7 @@ final class AgentSession {
         case .backgroundTasks(let tasks): receive(tasks)
         case .compacted:
             contextTokens = nil
-            transcript.add(.note("Claude summarised the conversation so far to make room."), at: now())
+            transcript.add(.note("Claude summarized the conversation so far to make room."), at: now())
         case .ignored: break
         }
     }

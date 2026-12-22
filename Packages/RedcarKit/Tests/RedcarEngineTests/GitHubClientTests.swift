@@ -121,6 +121,11 @@ private final class FakeGitHub: Sendable {
         #expect(failure.message.contains(words))
     }
 
+    @Test func withoutGHItSaysHowToInstallIt() async {
+        let client = GitHubClient { _, _ in try await Shell.run("gh", environment: ["PATH": "/nowhere"]) }
+        #expect(await client.matches(["q"])["q"] == .failure(CheckFailure(GitHubClient.notInstalled)))
+    }
+
     @Test func addsDescriptions() async throws {
         let client = GitHubClient { _, _ in .printed(#"{"data":{"nodes":[{"id":"N1","body":"Please"},null]}}"#) }
         let item = FoundItem(id: "x", title: "", summary: "", remoteID: "N1")

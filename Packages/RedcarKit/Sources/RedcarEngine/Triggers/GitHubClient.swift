@@ -51,7 +51,7 @@ struct GitHubClient: Sendable {
     private func runGH(_ arguments: [String], input: Data? = nil) async throws -> Shell.Output {
         do {
             return try await run(arguments, input)
-        } catch let error as HostError where error.message.hasPrefix("Couldn't find") {
+        } catch let error as HostError where error == Shell.missing("gh") {
             throw CheckFailure(Self.notInstalled)
         }
     }

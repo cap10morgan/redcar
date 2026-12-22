@@ -140,14 +140,14 @@ extension GitWorker {
     /// Nil only for a folder that certainly isn't in a repository. Git says the same about a worktree whose
     /// repository was moved or is on a disk that isn't there.
     private func topLevel(_ path: String) async throws -> String? {
-        guard FileManager.default.fileExists(atPath: path) else { throw HostError("The folder “\(path)” isn't there.") }
+        guard FileManager.default.fileExists(atPath: path) else { throw HostError("The folder “\(path)” isn’t there.") }
         if let top = try await git(path).topLevel() { return top }
         var folder = path.realPath
         while !FileManager.default.fileExists(atPath: folder + "/.git") {
             if folder == "/" || folder.isEmpty { return nil }
             folder = (folder as NSString).deletingLastPathComponent
         }
-        throw HostError("“\(folder)” belongs to a git repository that can't be found.")
+        throw HostError("“\(folder)” belongs to a git repository that can’t be found.")
     }
 }
 

@@ -29,7 +29,7 @@ public enum Shell {
     ) async throws -> Output {
         let environment = await UserEnvironment.shared.values.merging(extra) { _, new in new }
         guard let executable = UserEnvironment.find(command, in: environment) else {
-            throw HostError("Couldn't find “\(command)” on this Mac.")
+            throw missing(command)
         }
         let process = Process()
         process.executableURL = URL(filePath: executable)
@@ -41,6 +41,8 @@ public enum Shell {
         }
         return output
     }
+
+    static func missing(_ command: String) -> HostError { HostError("Couldn’t find “\(command)” on this Mac.") }
 }
 
 /// Owns one `Process` so that starting, finishing and killing can happen on different threads.

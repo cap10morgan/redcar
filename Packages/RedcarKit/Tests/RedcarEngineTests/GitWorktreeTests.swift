@@ -46,9 +46,9 @@ import Testing
         try await box.git("init", "-q", empty.path, in: box.root)
         #expect(await message { _ = try await box.worker.makeWorktree(for: empty, name: "x") }?.contains("no commits yet") == true)
         try await box.git("remote", "add", "origin", box.root + "/gone.git", in: empty.path)
-        #expect(await message { _ = try await box.worker.makeWorktree(for: empty, name: "x") }?.contains("Couldn't fetch from origin") == true)
+        #expect(await message { _ = try await box.worker.makeWorktree(for: empty, name: "x") }?.contains("Couldn’t fetch from origin") == true)
         try FileManager.default.createDirectory(atPath: box.root + "/plain", withIntermediateDirectories: false)
-        #expect(await message { _ = try await box.worker.makeWorktree(for: Project(path: box.root + "/plain", isGitRepository: false), name: "x") }?.contains("isn't a git repository") == true)
+        #expect(await message { _ = try await box.worker.makeWorktree(for: Project(path: box.root + "/plain", isGitRepository: false), name: "x") }?.contains("isn’t a git repository") == true)
     }
 
     @Test(arguments: [
@@ -113,7 +113,7 @@ import Testing
 
         project.setupScript = "echo installing\necho 'no such package' >&2; false\necho never"
         let text = await message { _ = try await box.worker.makeWorktree(for: project, name: "y") }
-        #expect(text == "The project's setup script failed, so the agent didn't start.\n\ninstalling\nno such package")
+        #expect(text == "The project’s setup script failed, so the agent didn’t start.\n\ninstalling\nno such package")
         #expect(!box.exists(box.root + "/corner-shop-y"))
         #expect(await box.worker.git(box.shop).existing(["refs/heads/redcar/y"]).isEmpty)
         #expect(try await box.worker.git(box.shop).worktrees().count == 2)
@@ -180,9 +180,9 @@ import Testing
     @Test func refusesToLoseUncommittedOrUntrackedFiles() async throws {
         let (box, worktree) = try await withWorktree()
         try box.write("new", to: "new.txt", in: worktree.path)
-        #expect(await refusal(box, worktree.path) == "“corner-shop-x” has 1 file that isn't committed. Commit or discard it first.")
+        #expect(await refusal(box, worktree.path) == "“corner-shop-x” has 1 file that isn’t committed. Commit or discard it first.")
         try box.write("changed", to: "list.txt", in: worktree.path)
-        #expect(await refusal(box, worktree.path)?.contains("2 files that aren't committed") == true)
+        #expect(await refusal(box, worktree.path)?.contains("2 files that aren’t committed") == true)
         #expect(box.read("new.txt", in: worktree.path) == "new")
     }
 
@@ -190,7 +190,7 @@ import Testing
         let (box, worktree) = try await withWorktree()
         try box.write("new", to: "new.txt", in: worktree.path)
         try await box.commitAll("New", in: worktree.path)
-        #expect(await refusal(box, worktree.path) == "“corner-shop-x” has 1 commit that isn't pushed. Push it first.")
+        #expect(await refusal(box, worktree.path) == "“corner-shop-x” has 1 commit that isn’t pushed. Push it first.")
         try await box.worker.push(at: worktree.path)
         try box.write("newer", to: "new.txt", in: worktree.path)
         try await box.commitAll("Newer", in: worktree.path)
@@ -203,7 +203,7 @@ import Testing
         let (box, worktree) = try await withWorktree(remote: false)
         try box.write("new", to: "new.txt", in: worktree.path)
         try await box.commitAll("New", in: worktree.path)
-        #expect(await refusal(box, worktree.path) == "“corner-shop-x” has 1 commit that isn't in main yet. Merge it first.")
+        #expect(await refusal(box, worktree.path) == "“corner-shop-x” has 1 commit that isn’t in main yet. Merge it first.")
         try await box.git("merge", "-q", "redcar/x")
         #expect(await refusal(box, worktree.path) == nil)
     }
@@ -215,7 +215,7 @@ import Testing
             try box.write(text, to: "list.txt", in: worktree.path)
             try await box.commitAll("Step \(index)", in: worktree.path)
         }
-        #expect(await refusal(box, worktree.path)?.contains("2 commits that aren't pushed") == true)
+        #expect(await refusal(box, worktree.path)?.contains("2 commits that aren’t pushed") == true)
         try box.write("other", to: "other.txt")
         try await box.commitAll("Unrelated")
         try await box.git("merge", "-q", "--squash", "redcar/x")
@@ -241,12 +241,12 @@ import Testing
         try await box.git("worktree", "add", "-q", "-b", "mine", box.root + "/mine")
         try await box.git("clone", "-q", box.root + "/origin.git", box.root + "/clone", in: box.root)
         try await box.git("switch", "-q", "-c", "redcar/y", in: box.root + "/clone")
-        #expect(await refusal(box, box.root + "/mine", made: "mine")?.contains("didn't make “mine”") == true)
-        #expect(await refusal(box, box.root + "/clone")?.contains("isn't a worktree of “corner-shop”") == true)
-        #expect(await refusal(box, box.root)?.contains("isn't a worktree") == true)
+        #expect(await refusal(box, box.root + "/mine", made: "mine")?.contains("didn’t make “mine”") == true)
+        #expect(await refusal(box, box.root + "/clone")?.contains("isn’t a worktree of “corner-shop”") == true)
+        #expect(await refusal(box, box.root)?.contains("isn’t a worktree") == true)
         // Not even the main checkout, whatever it is on, nor a folder inside a worktree.
         try await box.git("switch", "-q", "-c", "redcar/z")
-        #expect(await refusal(box, box.shop)?.contains("isn't a worktree") == true)
+        #expect(await refusal(box, box.shop)?.contains("isn’t a worktree") == true)
         try box.write("ignored", to: ".git/x", in: box.root + "/clone")
         try await box.git("worktree", "lock", "--reason", "on a trip", worktree.path)
         #expect(await refusal(box, worktree.path)?.contains("locked (on a trip)") == true)
@@ -269,9 +269,9 @@ import Testing
         }
 
         try box.write("ours", to: "ours", in: worktree.path)
-        #expect(await message { _ = try await worker.removeWorktree(worktree, project: box.shop) }?.contains("1 file that isn't committed") == true)
+        #expect(await message { _ = try await worker.removeWorktree(worktree, project: box.shop) }?.contains("1 file that isn’t committed") == true)
         try await box.commitAll("Ours", in: worktree.path)
-        #expect(await message { _ = try await worker.removeWorktree(worktree, project: box.shop) }?.contains("1 commit that isn't pushed") == true)
+        #expect(await message { _ = try await worker.removeWorktree(worktree, project: box.shop) }?.contains("1 commit that isn’t pushed") == true)
         try await box.git("reset", "-q", "--hard", "HEAD~", in: worktree.path)
         #expect(try await worker.removeWorktree(worktree, project: box.shop) == nil)
         #expect(!box.exists(worktree.path))
@@ -283,7 +283,7 @@ import Testing
         try box.write("new", to: "new.txt", in: worktree.path)
         try await box.commitAll("New", in: worktree.path)
         try await box.git("checkout", "-q", "--detach", "origin/main", in: worktree.path)
-        #expect(await refusal(box, worktree.path) == "“corner-shop-x” has 1 commit that isn't pushed. Push it first.")
+        #expect(await refusal(box, worktree.path) == "“corner-shop-x” has 1 commit that isn’t pushed. Push it first.")
         // And commits on no branch at all, also when the folder is gone.
         try await box.git("branch", "-q", "-D", "redcar/x")
         try box.write("mine", to: "mine.txt", in: worktree.path)
@@ -304,7 +304,7 @@ import Testing
         try await box.git("push", "-q", "origin", "main")
         try box.write("def f():\n    a()\n    b()\n", to: "f.py", in: worktree.path)
         try await box.commitAll("Indent", in: worktree.path)
-        #expect(await refusal(box, worktree.path) == "“corner-shop-x” has 1 commit that isn't pushed. Push it first.")
+        #expect(await refusal(box, worktree.path) == "“corner-shop-x” has 1 commit that isn’t pushed. Push it first.")
     }
 
     @Test func refusesToRemoveAnotherWorktreeInside() async throws {
@@ -328,9 +328,9 @@ import Testing
         try await box.git("clone", "-q", "--branch", "v1", "-c", "advice.detachedHead=false", box.root + "/origin.git", worktree.path + "/vendor/package", in: box.root)
         try await box.git("clone", "-q", box.root + "/origin.git", clone, in: box.root)
         try box.write("mine", to: "mine.txt", in: clone)
-        #expect(await refusal(box, worktree.path)?.contains("“vendor/lib” inside “corner-shop-x” has changes that aren't committed") == true)
+        #expect(await refusal(box, worktree.path)?.contains("“vendor/lib” inside “corner-shop-x” has changes that aren’t committed") == true)
         try await box.commitAll("Mine", in: clone)
-        #expect(await refusal(box, worktree.path)?.contains("has work that isn't pushed anywhere") == true)
+        #expect(await refusal(box, worktree.path)?.contains("has work that isn’t pushed anywhere") == true)
         try await box.git("push", "-q", "origin", "main", in: clone)
         #expect(await refusal(box, worktree.path) == nil)
     }
@@ -348,7 +348,7 @@ import Testing
         try box.write("fix", to: "fix.txt", in: path + "/lib")
         try await box.commitAll("Fix", in: path + "/lib")
         try await box.git("switch", "-q", "main", in: path + "/lib")
-        #expect(await refusal(box, path)?.contains("“lib” inside “corner-shop-x” has work that isn't pushed anywhere") == true)
+        #expect(await refusal(box, path)?.contains("“lib” inside “corner-shop-x” has work that isn’t pushed anywhere") == true)
         try await box.git("branch", "-q", "-D", "fix", in: path + "/lib")
         #expect(await refusal(box, path) == nil)
     }
