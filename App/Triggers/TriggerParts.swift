@@ -9,11 +9,11 @@ struct ConditionParts: Hashable {
 
         var title: String {
             switch self {
-            case .jira: "Something changes in Jira"
-            case .github: "Something changes on GitHub"
-            case .agent: "An agent needs or does something"
-            case .schedule: "It’s a certain time"
-            case .command: "A script finds something"
+            case .jira: "A change in Jira"
+            case .github: "A change on GitHub"
+            case .agent: "An agent"
+            case .schedule: "A set time"
+            case .command: "A script"
             }
         }
     }

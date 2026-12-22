@@ -48,8 +48,20 @@ struct IncomingPairing: View {
 /// Follows pairing with a Mac from this device.
 struct PairingSheet: View {
     @Environment(DevicesModel.self) private var devices
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        #if os(macOS)
+        page.frame(width: 400)
+        #else
+        ScrollView { page }
+            .scrollBounceBehavior(.basedOnSize)
+            .defaultScrollAnchor(.center, for: .alignment)
+            .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium])
+        #endif
+    }
+
+    private var page: some View {
         VStack(spacing: 18) {
             switch devices.pairing {
             case .connecting(let name):
@@ -74,15 +86,15 @@ struct PairingSheet: View {
             }
             HStack(spacing: 12) {
                 if case .compare = devices.pairing {
-                    Button("Cancel", role: .cancel) { devices.cancelPairing() }.buttonStyle(.bordered)
+                    Button("Cancel", role: .cancel) { devices.cancelPairing() }.buttonStyle(.bordered).tint(.primary)
                     Button("They Match") { devices.confirmCode() }
                         .buttonStyle(.borderedProminent)
                         .tint(.carRed)
                         .keyboardShortcut(.defaultAction)
                 } else if case .failed = devices.pairing {
-                    Button("Close") { close() }.buttonStyle(.bordered).keyboardShortcut(.defaultAction)
+                    Button("Close") { close() }.buttonStyle(.bordered).tint(.primary).keyboardShortcut(.defaultAction)
                 } else {
-                    Button("Cancel", role: .cancel) { devices.cancelPairing() }.buttonStyle(.bordered)
+                    Button("Cancel", role: .cancel) { devices.cancelPairing() }.buttonStyle(.bordered).tint(.primary)
                 }
             }
             .controlSize(.large)
@@ -91,8 +103,7 @@ struct PairingSheet: View {
         .multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true)
         .padding(28)
-        .frame(maxWidth: 400)
-        .presentationDetents([.medium, .large])
+        .frame(maxWidth: .infinity)
         .interactiveDismissDisabled()
     }
 

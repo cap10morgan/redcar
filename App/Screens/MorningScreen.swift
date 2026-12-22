@@ -26,6 +26,8 @@ private struct MorningPages: View {
             if let shown { page(shown) } else { empty }
         }
         .toolbar {
+            // Keeps these apart from the window's own New Agent button.
+            ToolbarSpacer(.fixed, placement: .primaryAction)
             ToolbarItemGroup(placement: .primaryAction) {
                 if let shown, shown.state == .ready, !shown.isEmpty {
                     Button(justCopied ? "Copied" : "Copy for Standup", systemImage: justCopied ? "checkmark" : "doc.on.doc") {
@@ -67,7 +69,7 @@ private struct MorningPages: View {
                 }
                 .lineSpacing(3)
                 .frame(maxWidth: 620)
-                .padding(.horizontal, 24)
+                .scenePadding(.horizontal)
                 .padding(.vertical, 32)
                 .frame(maxWidth: .infinity)
                 .id("top")

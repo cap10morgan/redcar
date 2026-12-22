@@ -7,49 +7,18 @@ struct TriggerRow: View {
     let status: TriggerStatus
     let edit: (TriggerEditing) -> Void
 
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var isChecking = false
     @State private var isDeleting = false
 
     private var trigger: Trigger { status.trigger }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            Button { edit(TriggerEditing(draft: TriggerDraft(trigger: trigger), isNew: false)) } label: {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(trigger.name).font(.headline)
-                    Text(trigger.sentence(among: host.state.triggers))
-                        .lineLimit(4)
-                    if let problem = status.problem, trigger.isOn {
-                        Label(problem, systemImage: "exclamationmark.triangle")
-                            .symbolRenderingMode(.multicolor)
-                            .font(.callout)
-                    }
-                    TimelineView(.everyMinute) { _ in
-                        Text(footnote).font(.callout).foregroundStyle(.secondary)
-                    }
-                }
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint("Edits the trigger")
-
-            Toggle("On", isOn: isOn)
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .accessibilityLabel(trigger.name)
-            Menu {
-                actions
-            } label: {
-                Label("Actions for \(trigger.name)", systemImage: "ellipsis")
-                    .labelStyle(.iconOnly)
-                    .frame(minWidth: 24, minHeight: 28)
-                    .contentShape(.rect)
-            }
-            .menuIndicator(.hidden)
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
+        // Side by side until the text is so large that it needs the whole width.
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
+        layout {
+            words
+            HStack(spacing: 12) { controls }
         }
         .padding(.vertical, 4)
         .contextMenu { actions }
@@ -64,6 +33,46 @@ struct TriggerRow: View {
             if canCheck { Button("Check Now", systemImage: "arrow.clockwise", action: checkNow) }
         }
         #endif
+    }
+
+    private var words: some View {
+        Button { edit(TriggerEditing(draft: TriggerDraft(trigger: trigger), isNew: false)) } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(trigger.name).font(.headline)
+                Text(trigger.sentence(among: host.state.triggers))
+                    .lineLimit(4)
+                if let problem = status.problem, trigger.isOn {
+                    ProblemLabel(problem)
+                        .font(.callout)
+                }
+                TimelineView(.everyMinute) { _ in
+                    Text(footnote).font(.callout).foregroundStyle(.secondary)
+                }
+            }
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Edits the trigger")
+    }
+
+    @ViewBuilder private var controls: some View {
+        Toggle("On", isOn: isOn)
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .accessibilityLabel(trigger.name)
+        Menu {
+            actions
+        } label: {
+            Label("Actions for \(trigger.name)", systemImage: "ellipsis")
+                .labelStyle(.iconOnly)
+                .frame(minWidth: 24, minHeight: 28)
+                .contentShape(.rect)
+        }
+        .menuIndicator(.hidden)
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
     }
 
     @ViewBuilder private var actions: some View {

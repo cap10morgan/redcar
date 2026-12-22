@@ -48,7 +48,7 @@ struct TriggerEditor: View {
                 ConditionEditor(host: host, triggerID: original.id, parts: $when)
                 ActionEditor(host: host, condition: when.kind, parts: $then, hidesProject: needsProject)
                 Section {
-                    TextField("Name", text: $name, prompt: Text("Name"))
+                    TextField("Name", text: $name, prompt: Text("Optional"))
                 }
                 #if os(iOS)
                 if let secondary { Section { secondary.frame(maxWidth: .infinity) } }
@@ -65,13 +65,15 @@ struct TriggerEditor: View {
         .onChange(of: when.kind) {
             if when.kind != .agent, then.kind == .reply { then.kind = .notify }
         }
-        .interactiveDismissDisabled(isNew || trigger != original)
+        .interactiveDismissDisabled(losesWork)
         .confirmationDialog(isNew ? "Discard this trigger?" : "Discard your changes?", isPresented: $isDiscarding) {
             Button("Discard", role: .destructive) { dismiss() }
         }
         .onDisappear { changing?.cancel() }
         #if os(macOS)
         .frame(minWidth: 520, idealWidth: 600, minHeight: 480, idealHeight: 720)
+        #else
+        .presentationSizing(.page)
         #endif
     }
 
@@ -83,6 +85,12 @@ struct TriggerEditor: View {
         let sentence = trigger.when.sentence(among: host.state.triggers)
         trigger.name = name.trimmed.isEmpty ? sentence : name.trimmed
         return trigger
+    }
+
+    /// Closing now would throw away edits, or a trigger Claude just wrote.
+    private var losesWork: Bool {
+        let isEdited = when.condition != original.when || then.action != original.then || name.trimmed != original.name
+        return isEdited || (isNew && !original.name.isEmpty)
     }
 
     // MARK: Overview
@@ -110,7 +118,7 @@ struct TriggerEditor: View {
                 Label(missing, systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
             }
             if let problem {
-                Label(problem, systemImage: "exclamationmark.triangle").symbolRenderingMode(.multicolor)
+                ProblemLabel(problem)
             }
             refine
         }
@@ -125,7 +133,7 @@ struct TriggerEditor: View {
                 Button("Cancel") { changing?.cancel(); changing = nil }
             }
         } else {
-            SentenceField(prompt: "Ask for a change, such as “only for the shop project”", label: "Ask for a change", text: $change, submit: revise)
+            SentenceField(prompt: "Ask for a change in your own words", label: "Ask for a change", text: $change, submit: revise)
         }
     }
 
@@ -157,7 +165,7 @@ struct TriggerEditor: View {
     @ToolbarContentBuilder private var buttons: some ToolbarContent {
         ToolbarItem(placement: .cancellationAction) {
             Button("Cancel") {
-                if trigger == original, !isNew { dismiss() } else { isDiscarding = true }
+                if losesWork { isDiscarding = true } else { dismiss() }
             }
         }
         #if os(macOS)
@@ -203,8 +211,8 @@ struct SentenceField: View {
     let submit: () -> Void
 
     var body: some View {
-        HStack(alignment: .lastTextBaseline, spacing: 8) {
-            TextField(label, text: $text, prompt: Text(prompt).foregroundStyle(.secondary), axis: .vertical)
+        HStack(alignment: .bottom, spacing: 8) {
+            TextField(label, text: $text, prompt: Text(prompt), axis: .vertical)
                 .labelsHidden()
                 .textFieldStyle(.plain)
                 .lineLimit(1...6)

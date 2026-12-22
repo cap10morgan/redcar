@@ -13,7 +13,7 @@ struct DevicesForm: View {
     var body: some View {
         Form {
             if let problem = devices.problem {
-                Section { Label(problem, systemImage: "exclamationmark.triangle").symbolRenderingMode(.multicolor) }
+                Section { ProblemLabel(problem) }
             }
             #if os(macOS)
             if let incoming = devices.incoming { Section { IncomingPairing(incoming: incoming) } }

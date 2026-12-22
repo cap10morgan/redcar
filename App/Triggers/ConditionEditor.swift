@@ -10,7 +10,7 @@ struct ConditionEditor: View {
 
     var body: some View {
         Section("When") {
-            Picker("What to watch for", selection: $parts.kind) {
+            Picker("Watch for", selection: $parts.kind) {
                 ForEach(ConditionParts.Kind.allCases) { Text($0.title).tag($0) }
             }
             switch parts.kind {
@@ -26,7 +26,7 @@ struct ConditionEditor: View {
     private func search(_ title: String, _ query: Binding<String>, example: String) -> some View {
         WideField(title, text: query, prompt: example, isCode: true) {
             if query.wrappedValue.trimmed.isEmpty {
-                Text("Works like the search on the website.")
+                Text("The same search you can type on the \(parts.kind == .jira ? "Jira" : "GitHub") website.")
             } else {
                 Text("\(parts.condition.sentence()). It fires once for each one that starts to match.")
             }

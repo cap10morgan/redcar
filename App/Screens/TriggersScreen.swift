@@ -31,7 +31,9 @@ private struct TriggerList: View {
                         let blank = Trigger(name: "", when: .jira(query: ""), then: .notify(text: ""))
                         editing = TriggerEditing(draft: TriggerDraft(trigger: blank), isNew: true)
                     }
-                    .buttonStyle(.borderless)
+                    #if os(macOS)
+                    .buttonStyle(.link)
+                    #endif
                     .font(.callout)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -59,11 +61,11 @@ private struct TriggerList: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("What should Redcar watch for?")
                 .font(.system(.title, design: .serif))
-                .foregroundStyle(.primary)
+                .foregroundStyle(Color.primary)
             Text("Say what to look out for and what to do about it, in your own words. Claude writes the trigger, and you check it before it is turned on.")
                 .font(.body)
                 .fontWeight(.regular)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.secondary)
         }
         .textCase(nil)
         .padding(.vertical, 12)

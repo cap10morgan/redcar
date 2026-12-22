@@ -38,7 +38,7 @@ struct TriggerComposer: View {
             .padding(.vertical, 4)
         }
         if let problem {
-            Label(problem, systemImage: "exclamationmark.triangle").symbolRenderingMode(.multicolor)
+            ProblemLabel(problem)
         }
         if showsExamples, text.isEmpty {
             ViewThatFits(in: .horizontal) {
@@ -52,6 +52,9 @@ struct TriggerComposer: View {
             .buttonStyle(.bordered)
             .buttonBorderShape(.capsule)
             .tint(.secondary)
+            #if os(iOS)
+            .controlSize(.small)
+            #endif
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Examples")
         }

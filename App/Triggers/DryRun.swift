@@ -84,7 +84,7 @@ struct DryRun: View {
         LabeledContent {
             Button("Try Again") { if needsAsking { runScript() } else { runs += 1 } }
         } label: {
-            Label(text, systemImage: "exclamationmark.triangle").symbolRenderingMode(.multicolor)
+            ProblemLabel(text)
         }
     }
 

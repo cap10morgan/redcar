@@ -30,8 +30,7 @@ struct SummaryPage: View {
                 }
             case .failed(let reason):
                 VStack(alignment: .leading, spacing: 12) {
-                    Label("This summary couldn’t be written", systemImage: "exclamationmark.triangle")
-                        .symbolRenderingMode(.multicolor)
+                    ProblemLabel("This summary couldn’t be written")
                         .font(.headline)
                     Text(reason)
                     Button("Try Again") { host.run(.writeSummaryNow) }

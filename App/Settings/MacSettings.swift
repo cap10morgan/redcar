@@ -62,7 +62,7 @@ private struct GeneralForm: View {
                     }
                 }
                 if let loginProblem {
-                    Label(loginProblem, systemImage: "exclamationmark.triangle").symbolRenderingMode(.multicolor)
+                    ProblemLabel(loginProblem)
                 }
             }
             Section {

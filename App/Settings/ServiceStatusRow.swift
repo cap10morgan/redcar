@@ -21,7 +21,7 @@ struct ServiceStatusRow: View {
             .disabled(isChecking)
         } label: {
             if showsName { Text(name) }
-            Label { Text(words).fixedSize(horizontal: false, vertical: true) } icon: { Image(systemName: symbol).foregroundStyle(color) }
+            Text("\(Text(Image(systemName: symbol)).foregroundStyle(color)) \(words)").accessibilityLabel(words)
         }
     }
 

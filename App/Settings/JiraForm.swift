@@ -35,7 +35,7 @@ struct JiraForm: View {
                         .textContentType(.emailAddress)
                     SecureField("API token", text: $token, prompt: Text("Paste it here"))
                     if let problem {
-                        Label(problem, systemImage: "exclamationmark.triangle").symbolRenderingMode(.multicolor)
+                        ProblemLabel(problem)
                     }
                     HStack {
                         if let tokens = Self.tokens { Link("Create an API token", destination: tokens) }
