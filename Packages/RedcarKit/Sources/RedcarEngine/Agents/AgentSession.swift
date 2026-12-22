@@ -1,0 +1,1193 @@
+#if os(macOS)
+import Foundation
+import RedcarModel
+
+/// Who asked for something.
+enum Requester: Hashable, Sendable {
+    /// `device` is nil for someone at this Mac.
+    case person(device: String?)
+    case trigger(id: Trigger.ID, name: String)
+
+    /// Starts a sentence: "You stopped …", "Sam’s iPhone stopped …".
+    var name: String {
+        switch self {
+        case .person(nil): "You"
+        case .person(let device?): device
+        case .trigger(_, let name): "“\(name)”"
+        }
+    }
+
+    /// Ends one: "Stopped by you".
+    var nameAtEnd: String { self == .person(device: nil) ? "you" : name }
+    var triggerID: Trigger.ID? { if case .trigger(let id, _) = self { id } else { nil } }
+    var triggerName: String? { if case .trigger(_, let name) = self { name } else { nil } }
+}
+
+/// What a session needs from the engine around it.
+@MainActor
+protocol AgentSessionOwner: AnyObject {
+    var claudePath: String { get }
+    func agentChanged(_ agent: Agent)
+    func transcriptChanged(_ id: Agent.ID, _ items: [TranscriptItem])
+    @discardableResult
+    func record(_ kind: Activity.Kind, _ text: String, agent: Agent.ID?, trigger: Trigger.ID?) -> Activity
+    /// Makes the agent's own worktree, or returns nil if the project can't have one.
+    func makeWorktree(for agent: Agent, slug: String) async throws -> Worktree?
+    /// It asked something a standing answer may cover. Never called for permissions, plans or starts.
+    func agentAsked(_ session: AgentSession, requestID: String, text: String)
+    func agentEnded(_ session: AgentSession, _ moment: Trigger.AgentCondition.Moment, text: String)
+    /// It stopped working for whatever reason, so another may have its place.
+    func agentPaused(_ session: AgentSession)
+    func processEnded(_ session: AgentSession)
+}
+
+/// Runs one agent: turns what Claude Code reports into the agent's state and transcript, and what
+/// people say into what Claude Code expects.
+///
+/// The Claude process is only a means. It is started when there is something to say, ended after a
+/// while with nothing to do, and may die at any time; the conversation goes on with `--resume`.
+@MainActor
+final class AgentSession {
+    struct Timing: Sendable {
+        /// How long an idle Claude process, which takes a few hundred megabytes, is kept for a quick reply.
+        var idleLimit: Duration = .seconds(600)
+        /// How long Stop waits for Claude Code to stop by itself.
+        var stopPatience: Duration = .seconds(5)
+        var controlPatience: Duration = .seconds(15)
+    }
+
+    private(set) var agent: Agent
+    private(set) var work: PendingWork
+    let transcript: Transcript
+
+    private let disk: Disk
+    private let launcher: ClaudeLauncher
+    private let timing: Timing
+    private let now: @Sendable () -> Date
+    private weak var owner: (any AgentSessionOwner)?
+
+    // The running process, if any. All of this is meaningless once it ends.
+    private var process: ClaudeProcess?
+    private var listening: Task<Void, Never>?
+    private var launching: Task<Void, Never>?
+    private var isTurnOpen = false
+    /// Claude Code said it has nothing left to do.
+    private var isIdle = false
+    /// Counts turns, so that a slow decision about one isn't applied to the next.
+    private(set) var turnNumber = 0
+    /// The latest result, until another turn begins.
+    private var lastResult: ClaudeMessage.Result?
+    /// Messages written to the process that it hasn't started on.
+    private var inFlight: [String] = []
+    private var reportsSentMessages = false
+    /// Everything Claude Code is waiting for an answer to. The first is the agent's `request`.
+    private var prompts: [ClaudeMessage.ToolRequest] = []
+    /// When each block of text that is being written began. The text itself is in the transcript.
+    private var drafts: [ClaudeMessage.DraftKey: Date] = [:]
+    private var openTools: [String: TranscriptItem] = [:]
+    private var blockCounts: [String: Int] = [:]
+    private var lastText = ""
+    private var backgroundTasks: [ClaudeMessage.BackgroundTask] = []
+    private var limit: ClaudeMessage.Limit?
+    private var contextTokens: Double?
+    private var contextModel: String?
+    private var contextWindow: Double?
+    private var reportedTotalCost = 0.0
+    private var controls: [String: CheckedContinuation<JSONValue, any Error>] = [:]
+    private var controlCount = 0
+
+    private var stopping: Stopping?
+    /// End the process when the current turn does.
+    private var endsAfterTurn = false
+    private var isQuitting = false
+    /// Its files may be gone or belong to a successor, so nothing may be written any more.
+    private var isClosed = false
+    private var idleTimer: Task<Void, Never>?
+    private var saveTimer: Task<Void, Never>?
+
+    private struct Stopping {
+        var actor: Requester
+        /// Messages that were waiting when Stop was pressed. Later ones still count.
+        var dropped: Set<String>
+        var timer: Task<Void, Never>?
+    }
+
+    init(_ saved: SavedAgent, isNew: Bool, disk: Disk, launcher: ClaudeLauncher, timing: Timing, now: @escaping @Sendable () -> Date, owner: any AgentSessionOwner) {
+        agent = saved.agent
+        work = saved.work
+        self.disk = disk
+        self.launcher = launcher
+        self.timing = timing
+        self.now = now
+        self.owner = owner
+        transcript = Transcript(disk: disk, agent: saved.agent.id, isNew: isNew, now: now())
+        transcript.onChange = { [weak self] items in
+            guard let self else { return }
+            self.owner?.transcriptChanged(self.agent.id, items)
+        }
+        if isNew { save() } else { recover() }
+    }
+
+    /// An agent that was working when Redcar quit was cut off. One that was waiting still is: its
+    /// question can be answered, only by a different road (see `answerAfterRestart`).
+    private func recover() {
+        syncQueuedMessages()
+        guard agent.state == .working else { return }
+        update {
+            $0.state = .stopped
+            $0.request = nil
+            $0.activity = "Redcar quit while it was working"
+        }
+    }
+
+    var isLive: Bool { process != nil || (launching != nil && launching?.isCancelled == false) }
+    /// Whether there is anything left for `--resume` or a fresh start to work with.
+    var canContinue: Bool { work.start != nil || agent.claudeSession != nil }
+
+    // MARK: - Changing and saving
+
+    private func update(touching: Bool = true, _ change: (inout Agent) -> Void) {
+        var next = agent
+        change(&next)
+        guard next != agent, !isClosed else { return }
+        // What it is doing changes all the time and isn't worth a write each time.
+        var quiet = next
+        quiet.activity = agent.activity
+        quiet.contextUsed = agent.contextUsed
+        let isMinor = quiet == agent && next.state == .working
+        if touching { next.updatedAt = now() }
+        agent = next
+        owner?.agentChanged(next)
+        if isMinor { saveSoon() } else { save() }
+    }
+
+    private func save() {
+        saveTimer?.cancel()
+        saveTimer = nil
+        guard !isClosed else { return }
+        disk.save(SavedAgent(agent: agent, work: work), SavedAgent.path(agent.id))
+    }
+
+    private func saveSoon() {
+        guard saveTimer == nil else { return }
+        saveTimer = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled { self?.save() }
+        }
+    }
+
+    private func syncQueuedMessages() {
+        let waiting = work.outbox.filter { !$0.isInTranscript }.map(\.text)
+        update(touching: false) { $0.queuedMessages = waiting }
+    }
+
+    func retitle(_ title: String) { update(touching: false) { $0.title = title } }
+    func markRead() { update(touching: false) { $0.isUnread = false } }
+    func setChanges(_ changes: Agent.ChangeCount?) { update(touching: false) { $0.changes = changes } }
+    func setPullRequest(_ pull: Agent.PullRequest?) { update(touching: false) { $0.pullRequest = pull } }
+
+    func countAutomaticAnswer() { work.automaticAnswers += 1; save() }
+    func note(_ text: String) { transcript.add(.note(text), at: now()) }
+
+    // MARK: - Starting
+
+    /// Waits its turn. The engine calls `begin` when there is room.
+    func enqueue() {
+        work.queuedAt = now()
+        update {
+            $0.state = .queued
+            $0.request = nil
+            $0.activity = "Waiting for another agent to finish"
+        }
+    }
+
+    /// Starts, or carries on where it was cut off.
+    func begin() {
+        work.queuedAt = nil
+        setWorking(work.start?.needsWorktree == true ? "Preparing a worktree" : process == nil ? "Starting Claude Code" : "Thinking")
+        wake()
+    }
+
+    /// Makes sure a process is running and has been told everything it should know.
+    private func wake() {
+        idleTimer?.cancel()
+        beginTurn()
+        if process != nil { return flushOutbox() }
+        guard launching == nil || launching?.isCancelled == true else { return }
+        let previous = launching
+        launching = Task { [weak self] in
+            // A start that was stopped halfway may still be making its worktree.
+            await previous?.value
+            await self?.launch()
+        }
+    }
+
+    private func launch() async {
+        guard !Task.isCancelled else { return }
+        do {
+            if let start = work.start, !start.isInTranscript {
+                work.start?.isInTranscript = true
+                transcript.add(.user(text: start.prompt, answeredBy: triggerThatStartedIt, imageCount: start.images.count), at: now())
+            }
+            if let start = work.start, start.needsWorktree {
+                try await prepareWorktree(slug: start.slug)
+                guard !Task.isCancelled else { return }
+                update { $0.activity = "Starting Claude Code" }
+            }
+            guard let executable = await launcher.locate(owner?.claudePath ?? "") else {
+                throw HostError("Couldn’t find Claude Code. Install it, or set where it is in Settings, then press Resume.")
+            }
+            let environment = await launcher.environment()
+            guard !Task.isCancelled else { return }
+            try start(executable: executable, environment: environment)
+            launching = nil
+            flushOutbox()
+        } catch {
+            guard !Task.isCancelled else { return }
+            launching = nil
+            isTurnOpen = false
+            fail((error as? ClaudeProcess.LaunchFailure)?.message ?? error.localizedDescription)
+        }
+    }
+
+    private var triggerThatStartedIt: String? {
+        if case .trigger(_, let name, _, _) = agent.reason { name } else { nil }
+    }
+
+    private func prepareWorktree(slug: String) async throws {
+        guard let owner else { return }
+        let worktree = try await owner.makeWorktree(for: agent, slug: slug)
+        // Even if it was stopped meanwhile, remember the folder so that it can be used or removed.
+        work.start?.needsWorktree = false
+        if let worktree {
+            update { $0.workingPath = worktree.path; $0.branch = worktree.branch }
+        } else {
+            transcript.add(.note("Working in the project folder itself, because it isn’t a git repository."), at: now())
+        }
+        save()
+    }
+
+    static let instructions = """
+        You are running inside Redcar, a Mac app that manages several Claude Code agents for one person. \
+        They see your messages in the app and may answer from a phone, minutes or hours later. \
+        Whenever you need a decision, a preference or missing information, ask with the AskUserQuestion tool \
+        and offer the likely answers as options. There is no terminal: never wait for typed input, never start \
+        an interactive program, and never ask them to look at a terminal. End each turn with a short summary of what you did.
+        """
+
+    private func start(executable: String, environment: [String: String]) throws {
+        var arguments = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+                         "--permission-prompt-tool", "stdio", "--include-partial-messages",
+                         "--append-system-prompt", Self.instructions,
+                         "--permission-mode", agent.permissionMode.rawValue]
+        if let model = agent.model { arguments += ["--model", model] }
+        if let effort = agent.effort { arguments += ["--effort", effort.rawValue] }
+        if work.start == nil, let session = agent.claudeSession {
+            arguments += ["--resume", session]
+        } else {
+            // Claude never answered the opening prompt, so there is nothing to resume. A new id,
+            // because an id can't be used for two starts.
+            arguments += ["--session-id", UUID().uuidString.lowercased()]
+        }
+        var environment = environment
+        environment["CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS"] = "1"
+
+        let process = try ClaudeProcess(.init(
+            executable: executable, arguments: arguments + launcher.extraArguments,
+            environment: environment, folder: agent.workingPath
+        ))
+        self.process = process
+        forgetProcessState()
+        listening = Task { [weak self] in
+            for await event in process.events {
+                guard let self, self.process === process else { return }
+                switch event {
+                case .message(let message): self.receive(message)
+                case .exited(let exit): self.processExited(exit)
+                }
+            }
+        }
+        if let start = work.start {
+            let id = UUID().uuidString.lowercased()
+            inFlight.append(id)
+            process.send(ClaudeInput.user(text: start.prompt, images: start.images, uuid: id))
+        }
+    }
+
+    private func forgetProcessState() {
+        lastResult = nil
+        isIdle = false
+        inFlight = []
+        reportsSentMessages = false
+        prompts = []
+        drafts = [:]
+        openTools = [:]
+        blockCounts = [:]
+        backgroundTasks = []
+        limit = nil
+        reportedTotalCost = 0
+        endsAfterTurn = false
+    }
+
+    private func setWorking(_ activity: String) {
+        update {
+            $0.state = .working
+            $0.request = nil
+            $0.activity = activity
+            $0.isUnread = false
+            $0.limitedUntil = nil
+        }
+    }
+
+    // MARK: - Messages from people and triggers
+
+    /// Sends a message now, or lines it up behind the work in progress.
+    private func send(_ text: String, images: [Data] = [], from actor: Requester) {
+        let isBusy = isTurnOpen || agent.state == .queued
+        // The opening prompt comes first, if it hasn't been shown yet.
+        let showsNow = !isBusy && work.start?.isInTranscript != false
+        work.outbox.append(.init(text: text, images: images, answeredBy: actor.triggerName, isInTranscript: showsNow))
+        if showsNow {
+            transcript.add(.user(text: text, answeredBy: actor.triggerName, imageCount: images.count), at: now())
+        }
+        syncQueuedMessages()
+        save()
+        if agent.state == .queued { return }
+        if !isBusy { setWorking(process == nil ? "Starting Claude Code" : "Thinking") }
+        wake()
+    }
+
+    private func flushOutbox() {
+        guard let process else { return }
+        for message in work.outbox where !inFlight.contains(message.id) {
+            inFlight.append(message.id)
+            process.send(ClaudeInput.user(text: message.text, images: message.images, uuid: message.id))
+        }
+    }
+
+    private func pickedUp(_ id: String) {
+        inFlight.removeAll { $0 == id }
+        guard let i = work.outbox.firstIndex(where: { $0.id == id }) else { return }
+        let message = work.outbox.remove(at: i)
+        if !message.isInTranscript {
+            transcript.add(.user(text: message.text, answeredBy: message.answeredBy, imageCount: message.images.count), at: now())
+        }
+        syncQueuedMessages()
+        save()
+    }
+
+    /// Takes back messages Claude never read. Their words stay in the transcript, so nothing written is lost.
+    private func dropQueued(_ ids: Set<String>) {
+        for message in work.outbox where ids.contains(message.id) {
+            if message.text != Self.carryOn { transcript.add(.note("Not sent: \(message.text)"), at: now()) }
+        }
+        work.outbox.removeAll { ids.contains($0.id) }
+        inFlight.removeAll { ids.contains($0) }
+        syncQueuedMessages()
+        save()
+    }
+
+    func unqueue(_ text: String) async throws {
+        let taken = HostError("Claude has already picked that message up.")
+        guard let message = work.outbox.last(where: { !$0.isInTranscript && $0.text == text }) else { throw taken }
+        if inFlight.contains(message.id), process != nil {
+            let response = try await control("cancel_async_message", ["message_uuid": .string(message.id)])
+            guard response["cancelled"]?.bool == true else { throw taken }
+        }
+        work.outbox.removeAll { $0.id == message.id }
+        inFlight.removeAll { $0 == message.id }
+        syncQueuedMessages()
+        save()
+        settleIfDone()
+    }
+
+    private static let carryOn = "Continue where you left off."
+
+    /// Lines the agent up to carry on after a stop, a failure or a restart.
+    func resume(by actor: Requester) throws {
+        guard agent.state == .stopped || agent.state == .failed else { return }
+        guard canContinue else {
+            throw HostError("Claude Code no longer has this conversation, so it can’t be continued. Start a new agent instead.")
+        }
+        personSpoke(actor)
+        // With messages still unsent there is no need for a made-up one.
+        if work.start == nil, work.outbox.isEmpty {
+            work.outbox.append(.init(text: Self.carryOn, isInTranscript: true))
+        }
+        if work.start == nil { transcript.add(.note("Resumed by \(actor.nameAtEnd)"), at: now()) }
+        enqueue()
+    }
+
+    private func personSpoke(_ actor: Requester) {
+        if case .person = actor { work.automaticAnswers = 0 }
+    }
+
+    // MARK: - Answers
+
+    /// `requestID` names the request being answered. Without one, a text is an ordinary message and
+    /// anything else is refused: a yes must never land on a question the person didn't see.
+    func reply(_ reply: Reply, requestID: String?, from actor: Requester) throws {
+        let gone = HostError("That request is no longer open. It was answered or withdrawn in the meantime.")
+        if case .start = agent.request?.kind, requestID == nil {
+            throw HostError("This agent hasn’t started yet. Choose whether to start it first.")
+        }
+        guard let requestID else {
+            guard case .text(let text, let images) = reply else { throw gone }
+            guard !text.trimmed.isEmpty || !images.isEmpty else { throw HostError("Write a message first.") }
+            guard canContinue || isLive else {
+                throw HostError("Claude Code no longer has this conversation, so it can’t be continued. Start a new agent instead.")
+            }
+            personSpoke(actor)
+            return send(text, images: images, from: actor)
+        }
+        guard let request = agent.request, request.id == requestID else { throw gone }
+        let answer = try Answer(reply, to: request)
+        let isLivePrompt = process != nil && prompts.contains { $0.id == requestID }
+        if case .plan = request.kind, case .yes = answer, !isLivePrompt {
+            // The plan's own approval would have left plan mode.
+            update { $0.permissionMode = .manual }
+        }
+        personSpoke(actor)
+        if isLivePrompt, let prompt = prompts.first(where: { $0.id == requestID }) {
+            respond(to: prompt, with: answer, from: actor)
+        } else if case .message = request.kind {
+            send(answer.words, images: answer.images, from: actor)
+        } else {
+            answerAfterRestart(request, answer, from: actor)
+        }
+    }
+
+    /// A reply checked against what was asked.
+    private enum Answer {
+        case yes(always: Bool)
+        case no(reason: String?)
+        case words(String, [Data])
+        case choices([String: String])
+
+        init(_ reply: Reply, to request: Agent.Request) throws {
+            switch (request.kind, reply) {
+            case (.permission(let permission), .allowAlways) where permission.alwaysRule == nil:
+                throw HostError("Claude Code offers no rule for this, so it can’t always be allowed. Allow it once instead.")
+            case (.permission, .allowAlways): self = .yes(always: true)
+            case (.permission, .allow), (.plan, .allow), (.plan, .allowAlways): self = .yes(always: false)
+            case (.permission, .deny(let reason)), (.plan, .deny(let reason)), (.questions, .deny(let reason)):
+                self = .no(reason: reason?.trimmed.nonEmpty)
+            case (.message, .allow), (.message, .allowAlways): self = .words("Yes.", [])
+            case (.message, .deny(let reason)): self = .words(reason?.trimmed.nonEmpty ?? "No.", [])
+            case (.questions(let questions), .answers(let given)):
+                self = .choices(try Self.choices(given, for: questions))
+            case (.message, .answers(let given)):
+                self = .words(given.values.flatMap(\.self).joined(separator: "\n"), [])
+            case (.questions, .text(let text, let images)), (.message, .text(let text, let images)),
+                 (.permission, .text(let text, let images)), (.plan, .text(let text, let images)):
+                guard !text.trimmed.isEmpty || !images.isEmpty else { throw HostError("Write an answer first.") }
+                self = .words(text, images)
+            case (.start, _), (.questions, .allow), (.questions, .allowAlways), (.permission, .answers), (.plan, .answers):
+                throw HostError("That isn’t an answer to what this agent asked.")
+            }
+        }
+
+        /// Claude Code silently drops answers it can't match to a question, so check here.
+        private static func choices(_ given: [String: [String]], for questions: [Agent.Question]) throws -> [String: String] {
+            var answers: [String: String] = [:]
+            for question in questions {
+                let chosen = (given[question.text] ?? []).map(\.trimmed).filter { !$0.isEmpty }
+                guard !chosen.isEmpty else { throw HostError("Answer every question, or write a message instead.") }
+                answers[question.text] = chosen.joined(separator: ", ")
+            }
+            return answers
+        }
+
+        var images: [Data] { if case .words(_, let images) = self { images } else { [] } }
+
+        var words: String {
+            switch self {
+            case .yes: "Yes."
+            case .no(let reason): reason ?? "No."
+            case .words(let text, _): text
+            case .choices(let answers): answers.count == 1 ? answers.values.joined() : answers.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: "\n")
+            }
+        }
+    }
+
+    private func respond(to prompt: ClaudeMessage.ToolRequest, with answer: Answer, from actor: Requester) {
+        guard let process else { return }
+        var says: String?
+        switch (prompt.tool, answer) {
+        case ("AskUserQuestion", .choices(let answers)):
+            process.send(ClaudeInput.answer(prompt, answers: answers))
+            says = answer.words
+        case ("AskUserQuestion", .words(let text, _)):
+            let questions = AgentWords.questions(in: prompt.input)
+            sendImagesAhead(answer.images)
+            if questions.count == 1, let question = questions.first, !text.trimmed.isEmpty {
+                process.send(ClaudeInput.answer(prompt, answers: [question.text: text]))
+            } else {
+                process.send(ClaudeInput.answer(prompt, answers: [:], response: text.trimmed.isEmpty ? "See the image I sent." : text))
+            }
+            says = text
+        case ("AskUserQuestion", _):
+            let text = answer.words == "No." ? "I’d rather not answer that. Use your best judgement, or carry on without it." : answer.words
+            process.send(ClaudeInput.deny(prompt, message: text))
+            says = text
+        case (_, .yes(let always)):
+            process.send(ClaudeInput.allow(prompt, adding: always ? AgentWords.alwaysRule(in: prompt) : nil))
+        case (_, .no(let reason)):
+            let fallback = prompt.tool == "ExitPlanMode" ? "Don’t start yet. Ask me what to change in the plan." : "No, don’t do that."
+            process.send(ClaudeInput.deny(prompt, message: reason ?? fallback))
+            says = reason
+        case (_, .words(let text, _)):
+            sendImagesAhead(answer.images)
+            process.send(ClaudeInput.deny(prompt, message: text.trimmed.isEmpty ? "See the image I sent." : text))
+            says = text
+        case (_, .choices): return
+        }
+        if let says {
+            transcript.add(.user(text: says, answeredBy: actor.triggerName, imageCount: answer.images.count), at: now())
+        }
+        prompts.removeAll { $0.id == prompt.id }
+        if case .yes = answer, prompt.tool != "ExitPlanMode" {
+            showNextRequest(otherwise: AgentWords.activity(for: prompt.tool, input: prompt.input, folder: agent.workingPath))
+        } else {
+            showNextRequest(otherwise: "Thinking")
+        }
+    }
+
+    /// An answer can't hold images, so they go in a message that Claude reads together with it.
+    private func sendImagesAhead(_ images: [Data]) {
+        guard !images.isEmpty else { return }
+        work.outbox.append(.init(text: "Images for my answer:", images: images, isInTranscript: true))
+        flushOutbox()
+    }
+
+    /// The process that asked has gone, and Claude Code does not ask again after `--resume`. A message
+    /// that repeats the question does the job.
+    private func answerAfterRestart(_ request: Agent.Request, _ answer: Answer, from actor: Requester) {
+        let message: String
+        switch request.kind {
+        case .questions(let questions):
+            let asked = questions.map { question in
+                let options = question.options.map(\.label).joined(separator: " / ")
+                let reply = if case .choices(let answers) = answer { " My answer: \(answers[question.text] ?? "none")." } else { "" }
+                return "“\(question.text)”" + (options.isEmpty ? "" : " (\(options))") + "." + reply
+            }
+            let whole = if case .choices = answer { "" } else { " My answer: \(answer.words)" }
+            message = "You asked me with AskUserQuestion: \(asked.joined(separator: " "))\(whole) Continue."
+        case .permission(let permission):
+            let what = "You asked to use \(permission.tool):\n\n\(permission.detail)\n\n"
+            message = if case .yes = answer {
+                what + "My answer: yes. The session was restarted in between, so it has not run. Do it now, even if you have to ask again."
+            } else {
+                what + "My answer: \(answer.words) It has not run. Carry on without it."
+            }
+        case .plan(let plan):
+            message = if case .yes = answer {
+                "You asked me to approve this plan:\n\n\(plan)\n\nI approve it. Start on it now."
+            } else {
+                "You asked me to approve this plan:\n\n\(plan)\n\nNot yet. My answer: \(answer.words)"
+            }
+        case .message, .start:
+            message = answer.words
+        }
+        work.outbox.append(.init(text: message, images: answer.images, answeredBy: actor.triggerName, isInTranscript: true))
+        transcript.add(.user(text: answer.words, answeredBy: actor.triggerName, imageCount: answer.images.count), at: now())
+        setWorking("Starting Claude Code")
+        wake()
+    }
+
+    /// Shows the oldest thing Claude Code is waiting for, or goes back to work.
+    private func showNextRequest(otherwise activity: String) {
+        guard let prompt = prompts.first else {
+            if agent.request != nil || agent.state != .working { setWorking(activity) }
+            return settleIfDone()
+        }
+        guard agent.request?.id != prompt.id else { return }
+        let kind: Agent.Request.Kind
+        switch prompt.tool {
+        case "AskUserQuestion":
+            let questions = AgentWords.questions(in: prompt.input)
+            guard !questions.isEmpty else {
+                // Nothing to show anyone, and Claude would wait for ever.
+                process?.send(ClaudeInput.deny(prompt, message: "The question arrived empty. Ask it again."))
+                prompts.removeFirst()
+                return showNextRequest(otherwise: activity)
+            }
+            kind = .questions(questions)
+        case "ExitPlanMode":
+            let plan = prompt.input["plan"]?.string?.trimmed ?? ""
+            kind = .plan(plan.isEmpty ? "Claude has finished planning and wants to start." : plan)
+        default:
+            kind = .permission(AgentWords.permission(for: prompt))
+        }
+        ask(Agent.Request(id: prompt.id, kind: kind))
+    }
+
+    private func ask(_ request: Agent.Request) {
+        update {
+            $0.state = .waiting
+            $0.request = request
+            $0.activity = AgentWords.asking(request)
+        }
+        owner?.record(.asked, "\(agent.title) is waiting for you", agent: agent.id, trigger: nil)
+        owner?.agentPaused(self)
+        if let text = request.askedText { work.lastQuestion = text }
+        save()
+        if let text = request.askedText { owner?.agentAsked(self, requestID: request.id, text: text) }
+    }
+
+    // MARK: - Stopping
+
+    /// Ends the current turn and keeps the conversation. With `ending`, ends the process too.
+    func stop(by actor: Requester, ending: Bool) {
+        endsAfterTurn = endsAfterTurn || ending
+        if stopping != nil { return }
+        if isTurnOpen, let process {
+            stopping = Stopping(actor: actor, dropped: Set(work.outbox.map(\.id)))
+            update { $0.activity = "Stopping"; $0.request = nil; $0.state = .working }
+            process.send(ClaudeInput.control("interrupt", id: nextControlID(), ["cancel_queued": true]))
+            stopping?.timer = Task { [weak self, patience = timing.stopPatience] in
+                try? await Task.sleep(for: patience)
+                guard !Task.isCancelled else { return }
+                // It isn't listening. `processExited` finishes the job.
+                self?.process?.terminate(insistAfter: .seconds(1))
+            }
+            return
+        }
+        if let launching {
+            launching.cancel()
+            isTurnOpen = false
+        }
+        switch agent.state {
+        case .working, .waiting, .queued:
+            let hadStarted = work.start == nil
+            dropQueued(Set(work.outbox.map(\.id)))
+            showStopped(by: actor, hadStarted ? "Stopped by \(actor.nameAtEnd)" : "Stopped by \(actor.nameAtEnd) before it started")
+        case .finished, .failed, .stopped: break
+        }
+        if endsAfterTurn { endProcess() }
+    }
+
+    /// The person said no to a start that asked first.
+    func declineStart(by actor: Requester) {
+        showStopped(by: actor, "Not started: \(actor.nameAtEnd) said no", deed: "chose not to start")
+    }
+
+    private func showStopped(by actor: Requester?, _ activity: String, deed: String = "stopped") {
+        work.queuedAt = nil
+        update {
+            $0.state = .stopped
+            $0.request = nil
+            $0.activity = activity
+        }
+        save()
+        owner?.record(.stopped, actor.map { "\($0.name) \(deed) \(agent.title)" } ?? "\(agent.title) stopped", agent: agent.id, trigger: actor?.triggerID)
+        owner?.agentPaused(self)
+    }
+
+    /// Ends the process without changing how the agent looks. The conversation can go on later.
+    func endProcess() {
+        idleTimer?.cancel()
+        guard let process else { return }
+        endsAfterTurn = true
+        if backgroundTasks.isEmpty, !isTurnOpen {
+            process.closeInput()
+            Task { [timing] in
+                try? await Task.sleep(for: timing.stopPatience)
+                process.terminate()
+            }
+        } else {
+            process.terminate()
+        }
+    }
+
+    /// Ends everything at once and saves, for when Redcar quits.
+    func quit() async {
+        isQuitting = true
+        idleTimer?.cancel()
+        launching?.cancel()
+        transcript.saveDrafts()
+        save()
+        process?.terminate()
+        await listening?.value
+        save()
+        isClosed = true
+    }
+
+    // MARK: - Settings that can change in the middle
+
+    func setPermissionMode(_ mode: PermissionMode) async throws {
+        if process != nil {
+            // The launch flag says "manual"; this request calls the same thing "default".
+            _ = try await control("set_permission_mode", ["mode": .string(mode == .manual ? "default" : mode.rawValue)])
+        }
+        update(touching: false) { $0.permissionMode = mode }
+    }
+
+    func setModel(_ model: String?) async throws {
+        if process != nil { _ = try await control("set_model", model.map { ["model": .string($0)] } ?? [:]) }
+        update(touching: false) { $0.model = model }
+    }
+
+    func setEffort(_ effort: Effort?) async throws {
+        if process != nil {
+            if let effort {
+                _ = try await control("apply_flag_settings", ["settings": ["effortLevel": .string(effort.rawValue)]])
+            } else if isTurnOpen {
+                // Only a new process goes back to the default.
+                endsAfterTurn = true
+            } else {
+                endProcess()
+            }
+        }
+        update(touching: false) { $0.effort = effort }
+    }
+
+    private func nextControlID() -> String {
+        controlCount += 1
+        return "redcar-\(controlCount)"
+    }
+
+    private func control(_ subtype: String, _ fields: [String: JSONValue]) async throws -> JSONValue {
+        guard let process else { throw HostError("Claude Code isn’t running.") }
+        let id = nextControlID()
+        let timer = Task { [weak self, patience = timing.controlPatience] in
+            try? await Task.sleep(for: patience)
+            if !Task.isCancelled { self?.finishControl(id, .failure(HostError("Claude Code didn’t respond. Try again in a moment."))) }
+        }
+        defer { timer.cancel() }
+        return try await withCheckedThrowingContinuation { continuation in
+            controls[id] = continuation
+            process.send(ClaudeInput.control(subtype, id: id, fields))
+        }
+    }
+
+    private func finishControl(_ id: String, _ result: Swift.Result<JSONValue, any Error>) {
+        controls.removeValue(forKey: id)?.resume(with: result)
+    }
+
+    // MARK: - What Claude Code reports
+
+    private func receive(_ message: ClaudeMessage) {
+        switch message {
+        case .turnStarted(let session, let mode):
+            if let session { update(touching: false) { $0.claudeSession = session } }
+            if let mode { adopt(mode) }
+            if !reportsSentMessages, let first = inFlight.first { pickedUp(first) }
+            openTurn()
+        case .sessionState(.running): openTurn()
+        case .sessionState(.requiresAction): break
+        case .sessionState(.idle):
+            isIdle = true
+            settleIfDone()
+            settleWithoutResult()
+        case .permissionMode(let mode): adopt(mode)
+        case .progress(let text): showActivity(AgentWords.short(text, 120))
+        case .thinking:
+            openTurn()
+            showActivity("Thinking")
+        case .assistant(let message): receive(message)
+        case .toolResults(let results, nil): results.forEach(finishTool)
+        case .toolResults: break
+        case .toolDenied(let id): finishTool(.init(toolUseID: id, text: "", isError: true, wasDenied: true))
+        case .textStarted(let key): startDraft(key)
+        case .textDelta(let key, let text): extendDraft(key, with: text)
+        case .toolRequest(let request):
+            openTurn()
+            prompts.append(request)
+            if stopping == nil { showNextRequest(otherwise: "Thinking") }
+        case .requestCancelled(let id):
+            prompts.removeAll { $0.id == id }
+            if stopping == nil, agent.request?.id == id { showNextRequest(otherwise: "Thinking") }
+        case .response(let response):
+            finishControl(response.requestID, response.error.map { .failure(HostError("Claude Code said: \($0)")) } ?? .success(response.body))
+        case .sentMessage(let id, let state):
+            reportsSentMessages = true
+            switch state {
+            case .queued: break
+            case .started, .completed:
+                pickedUp(id)
+                if state == .completed { settleIfDone() }
+            case .cancelled:
+                if stopping != nil { dropQueued([id]) }
+                inFlight.removeAll { $0 == id }
+                settleIfDone()
+            }
+        case .result(let result): receive(result)
+        case .limit(let limit):
+            self.limit = limit
+            if !limit.isReached { update(touching: false) { $0.limitedUntil = nil } }
+        case .backgroundTasks(let tasks): receive(tasks)
+        case .compacted:
+            contextTokens = nil
+            transcript.add(.note("Claude summarised the conversation so far to make room."), at: now())
+        case .ignored: break
+        }
+    }
+
+    /// Something is going on, whether or not anyone asked: a finished background command, for
+    /// example, makes Claude take a turn by itself.
+    private func openTurn() {
+        lastResult = nil
+        isIdle = false
+        idleTimer?.cancel()
+        guard !isTurnOpen else { return }
+        beginTurn()
+        if prompts.isEmpty { setWorking("Thinking") }
+    }
+
+    private func beginTurn() {
+        guard !isTurnOpen else { return }
+        isTurnOpen = true
+        turnNumber += 1
+        lastText = ""
+    }
+
+    private func showActivity(_ text: String) {
+        guard agent.state == .working, stopping == nil else { return }
+        update { $0.activity = text }
+    }
+
+    private func adopt(_ mode: String) {
+        let mode = mode == "default" ? PermissionMode.manual : PermissionMode(rawValue: mode)
+        if let mode { update(touching: false) { $0.permissionMode = mode } }
+    }
+
+    private func receive(_ message: ClaudeMessage.Assistant) {
+        openTurn()
+        guard message.parent == nil else {
+            // A subagent's work shows only as what is going on, not in the conversation.
+            for case .toolUse(let call) in message.blocks {
+                showActivity(AgentWords.activity(for: call.name, input: call.input, folder: agent.workingPath))
+            }
+            return
+        }
+        // The result repeats the error, and decides what it means.
+        guard !message.isAPIError else { return }
+        promptWasTaken()
+        if let tokens = message.contextTokens {
+            contextTokens = tokens
+            contextModel = message.model ?? contextModel
+            showContextUse()
+        }
+        for block in message.blocks {
+            switch block {
+            case .thinking: break
+            case .text(let text): finishText(text, of: message.id)
+            case .toolUse(let call): startTool(call)
+            }
+        }
+    }
+
+    /// Claude has the opening prompt now, so from here on there is a conversation to resume.
+    private func promptWasTaken() {
+        guard work.start != nil else { return }
+        work.start = nil
+        save()
+    }
+
+    private func showContextUse() {
+        guard let contextTokens, let contextWindow, contextWindow > 0 else { return }
+        let used = min(contextTokens / contextWindow, 1)
+        // To the nearest percent, so that it doesn't change with every message.
+        update(touching: false) { $0.contextUsed = (used * 100).rounded() / 100 }
+    }
+
+    // MARK: Text
+
+    private func startDraft(_ key: ClaudeMessage.DraftKey) {
+        openTurn()
+        drafts[key] = now()
+        showActivity("Writing a reply")
+    }
+
+    private func extendDraft(_ key: ClaudeMessage.DraftKey, with text: String) {
+        guard !text.isEmpty else { return }
+        if drafts[key] == nil { startDraft(key) }
+        transcript.extendDraft(key.itemID, from: drafts[key] ?? now(), with: text)
+    }
+
+    /// The finished block replaces its draft.
+    private func finishText(_ text: String, of message: String) {
+        let key = drafts.keys.filter { $0.message == message }.min { $0.index < $1.index }
+        let began = key.flatMap { drafts.removeValue(forKey: $0) }
+        guard !text.trimmed.isEmpty else {
+            if let key { transcript.dropDraft(key.itemID) }
+            return
+        }
+        lastText = text
+        let id: String
+        if let key {
+            id = key.itemID
+        } else {
+            blockCounts[message, default: 0] += 1
+            id = "\(message)-text-\(blockCounts[message, default: 0])"
+        }
+        transcript.put(TranscriptItem(id: id, date: began ?? now(), kind: .assistant(text: text)))
+    }
+
+    /// Whatever was streaming stays as far as it got.
+    private func finishDrafts() {
+        for (key, date) in drafts {
+            if let text = transcript.draftText(key.itemID), text.trimmed.isEmpty {
+                transcript.dropDraft(key.itemID)
+            } else if let text = transcript.draftText(key.itemID) {
+                transcript.put(TranscriptItem(id: key.itemID, date: date, kind: .assistant(text: text)))
+            }
+        }
+        drafts = [:]
+        blockCounts = [:]
+    }
+
+    // MARK: Tools
+
+    private func startTool(_ call: ClaudeMessage.ToolCall) {
+        showActivity(AgentWords.activity(for: call.name, input: call.input, folder: agent.workingPath))
+        if call.name == "ExitPlanMode", let plan = call.input["plan"]?.string?.trimmed, !plan.isEmpty {
+            // A plan is something to read, not a tool's output.
+            transcript.put(TranscriptItem(id: "\(call.id)-plan", date: now(), kind: .assistant(text: plan)))
+        }
+        let detail = AgentWords.detail(for: call.name, input: call.input, folder: agent.workingPath)
+        let item = TranscriptItem(id: call.id, date: now(), kind: .tool(.init(name: AgentWords.toolName(call.name), detail: detail, status: .running)))
+        openTools[call.id] = item
+        transcript.put(item)
+    }
+
+    private func finishTool(_ result: ClaudeMessage.ToolResult) {
+        guard var item = openTools.removeValue(forKey: result.toolUseID), case .tool(var use) = item.kind else { return }
+        use.status = result.wasDenied ? .denied : result.isError ? .failed : .done
+        use.output = result.text.isEmpty ? nil : AgentWords.trimmedOutput(result.text)
+        item.kind = .tool(use)
+        transcript.put(item)
+    }
+
+    private func finishOpenTools(as status: TranscriptItem.ToolUse.Status) {
+        for var item in openTools.values {
+            guard case .tool(var use) = item.kind else { continue }
+            use.status = status
+            item.kind = .tool(use)
+            transcript.put(item)
+        }
+        openTools = [:]
+    }
+
+    private func receive(_ tasks: [ClaudeMessage.BackgroundTask]) {
+        backgroundTasks = tasks
+        guard tasks.isEmpty else { return }
+        if isTurnOpen, lastResult != nil {
+            // The last subagent is done. Claude normally takes a turn to say so; if it doesn't, stop waiting.
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(5))
+                self?.settleIfDone()
+            }
+        } else if !isTurnOpen {
+            scheduleIdleEnd()
+        }
+    }
+
+    // MARK: - The end of a turn
+
+    private func receive(_ result: ClaudeMessage.Result) {
+        lastResult = result
+        addCost(result)
+        if let window = result.contextWindows.first(where: { name, _ in contextModel.map { name.hasPrefix($0) || $0.hasPrefix(name) } ?? false })?.value
+            ?? result.contextWindows.values.max() {
+            contextWindow = window
+            showContextUse()
+        }
+        if let stopping, result.wasInterrupted || result.isError {
+            dropQueued(stopping.dropped)
+        }
+        if !reportsSentMessages { inFlight.forEach(pickedUp) }
+        if result.startupFailure == nil {
+            promptWasTaken()
+        } else {
+            // It never got as far as reading anything.
+            inFlight = []
+        }
+        settleIfDone()
+    }
+
+    /// The running total starts again after a crash and carries over after a clean exit, so only
+    /// this turn's own cost can be added up.
+    private func addCost(_ result: ClaudeMessage.Result) {
+        let turn: Double
+        if let cost = result.turnCost {
+            turn = cost
+        } else if let total = result.totalCost {
+            let before = max(reportedTotalCost, reportedTotalCost == 0 ? min(agent.costUSD ?? 0, total) : 0)
+            turn = max(0, total - before)
+            reportedTotalCost = total
+        } else {
+            return
+        }
+        if turn > 0 { update(touching: false) { $0.costUSD = ($0.costUSD ?? 0) + turn } }
+    }
+
+    /// A result ends the turn, unless more of our messages are waiting to be read, a question is still
+    /// open, or subagents are at work in the background and will wake Claude when they are done.
+    /// A command left running (a dev server, say) doesn't hold it up.
+    private func settleIfDone() {
+        guard isTurnOpen, let result = lastResult, inFlight.isEmpty, prompts.isEmpty else { return }
+        if !result.isError, stopping == nil, let task = backgroundTasks.first(where: { $0.type != "local_bash" }) {
+            return showActivity("Waiting for a subagent: \(AgentWords.short(task.description, 60))")
+        }
+        settle(result)
+    }
+
+    /// Some built-in commands end without a result. Don't show the agent as working for ever.
+    private func settleWithoutResult() {
+        guard isTurnOpen, lastResult == nil else { return }
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard let self, self.isIdle, self.isTurnOpen, self.lastResult == nil, self.inFlight.isEmpty else { return }
+            self.lastResult = .init(isError: false, errors: [], contextWindows: [:])
+            self.settleIfDone()
+        }
+    }
+
+    private func settle(_ result: ClaudeMessage.Result) {
+        let stopping = stopping
+        closeTurn(tools: result.isError ? .failed : .done)
+        if result.isError || result.wasInterrupted {
+            if stopping != nil || result.wasInterrupted {
+                showInterrupted(by: stopping?.actor)
+            } else if let limit, limit.isReached {
+                showLimited(until: limit.resetsAt)
+            } else {
+                if result.conversationIsMissing {
+                    dropQueued(Set(work.outbox.map(\.id)))
+                    update { $0.claudeSession = nil }
+                }
+                fail(AgentWords.failure(result))
+            }
+        } else {
+            finish(with: result.text?.trimmed.nonEmpty ?? lastText.trimmed)
+        }
+        if endsAfterTurn { endProcess() } else { scheduleIdleEnd() }
+    }
+
+    private func closeTurn(tools: TranscriptItem.ToolUse.Status) {
+        isTurnOpen = false
+        lastResult = nil
+        stopping?.timer?.cancel()
+        stopping = nil
+        finishDrafts()
+        finishOpenTools(as: tools)
+    }
+
+    private func finish(with text: String) {
+        if let question = ClosingQuestion.find(in: text) {
+            update { $0.outcome = text }
+            return ask(Agent.Request(kind: .message(question)))
+        }
+        let headline = AgentWords.headline(text)
+        update {
+            $0.state = .finished
+            $0.request = nil
+            $0.activity = headline.isEmpty ? "Finished without saying anything" : headline
+            $0.outcome = text.isEmpty ? nil : text
+            $0.isUnread = true
+        }
+        owner?.record(.finished, "\(agent.title) finished", agent: agent.id, trigger: nil)
+        owner?.agentPaused(self)
+        owner?.agentEnded(self, .finishes, text: text)
+    }
+
+    private func fail(_ reason: String) {
+        transcript.add(.problem(reason), at: now())
+        update {
+            $0.state = .failed
+            $0.request = nil
+            $0.activity = AgentWords.short(reason, 200)
+            $0.outcome = reason
+            $0.isUnread = true
+        }
+        owner?.record(.failed, "\(agent.title) failed: \(AgentWords.short(reason, 200))", agent: agent.id, trigger: nil)
+        owner?.agentPaused(self)
+        owner?.agentEnded(self, .fails, text: reason)
+    }
+
+    private func showInterrupted(by actor: Requester?) {
+        let words = actor.map { "Stopped by \($0.nameAtEnd)" } ?? "Stopped"
+        transcript.add(.note(words), at: now())
+        showStopped(by: actor, words)
+    }
+
+    /// Not a failure: it can carry on, and nothing is lost.
+    private func showLimited(until date: Date?) {
+        let words = AgentWords.limited(until: date, now: now())
+        transcript.add(.note("\(words). Press Resume to carry on after that."), at: now())
+        update {
+            $0.state = .stopped
+            $0.request = nil
+            $0.activity = words
+            $0.limitedUntil = date
+            $0.isUnread = true
+        }
+        owner?.record(.stopped, "\(agent.title) stopped. \(words)", agent: agent.id, trigger: nil)
+        owner?.agentPaused(self)
+    }
+
+    private func scheduleIdleEnd() {
+        idleTimer?.cancel()
+        guard process != nil, !isTurnOpen, backgroundTasks.isEmpty else { return }
+        idleTimer = Task { [weak self, limit = timing.idleLimit] in
+            try? await Task.sleep(for: limit)
+            guard !Task.isCancelled, let self, !self.isTurnOpen else { return }
+            self.endProcess()
+        }
+    }
+
+    private func processExited(_ exit: ClaudeProcess.Exit) {
+        let wasEnding = endsAfterTurn
+        let result = lastResult
+        process = nil
+        listening = nil
+        idleTimer?.cancel()
+        inFlight = []
+        backgroundTasks = []
+        for id in Array(controls.keys) { finishControl(id, .failure(HostError("Claude Code quit before it could do that."))) }
+        guard !isQuitting else { return }
+        defer { owner?.processEnded(self) }
+
+        guard isTurnOpen else { return }
+        if let stopping {
+            dropQueued(stopping.dropped)
+            closeTurn(tools: .failed)
+            showInterrupted(by: stopping.actor)
+        } else if !prompts.isEmpty {
+            // The question outlives the process: it is answered with a message to a new one.
+            prompts = []
+            closeTurn(tools: .failed)
+        } else if let result, result.isError || work.outbox.isEmpty {
+            settle(result)
+        } else if wasEnding, !work.outbox.isEmpty || work.start != nil {
+            // It was already on its way out when something more was asked of it.
+            wake()
+        } else {
+            closeTurn(tools: .failed)
+            fail(AgentWords.exit(exit))
+        }
+    }
+}
+
+private extension ClaudeMessage.DraftKey {
+    var itemID: String { "\(message)-\(index)" }
+}
+
+extension Agent.Request {
+    /// What was asked, for standing answers. Nil for requests that must always go to a person.
+    var askedText: String? {
+        switch kind {
+        case .questions(let questions): questions.map(\.text).joined(separator: "\n")
+        case .message(let text): text
+        case .start, .permission, .plan: nil
+        }
+    }
+}
+
+extension String {
+    var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+    var nonEmpty: String? { isEmpty ? nil : self }
+}
+#endif
