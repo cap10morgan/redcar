@@ -66,7 +66,11 @@ struct ShipSheet: View {
             if plan.uncommittedFiles.isEmpty {
                 Done("Everything is committed")
             } else {
-                Text("Saves \(files(plan.uncommittedFiles.count)) to \(name(plan.branch)) on \(host.state.host.name). Nothing leaves that Mac yet.")
+                if host.isLocal {
+                    Text("Saves \(files(plan.uncommittedFiles.count)) to \(name(plan.branch)). Nothing leaves this Mac yet.")
+                } else {
+                    Text("Saves \(files(plan.uncommittedFiles.count)) to \(name(plan.branch)) on \(host.state.host.name). Nothing leaves that Mac yet.")
+                }
                 DisclosureGroup(files(plan.uncommittedFiles.count)) {
                     ForEach(plan.uncommittedFiles, id: \.self) { file in
                         Text(file).font(.callout.monospaced()).lineLimit(1).truncationMode(.head).help(file)
@@ -87,7 +91,7 @@ struct ShipSheet: View {
         Section {
             if let remote = plan.remote {
                 if plan.unpushedCommits.isEmpty {
-                    Done(plan.uncommittedFiles.isEmpty ? "Everything is pushed" : "Nothing to push until you commit")
+                    if plan.uncommittedFiles.isEmpty { Done("Everything is pushed") } else { Text("Nothing to push until you commit").foregroundStyle(.secondary) }
                 } else {
                     Text("Sends \(commits(plan.unpushedCommits.count)) to \(name(plan.branch)) at \(name(remote)).")
                     ForEach(Array(plan.unpushedCommits.enumerated()), id: \.offset) { _, subject in
