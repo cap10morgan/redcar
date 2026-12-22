@@ -189,7 +189,7 @@ struct TriggerLiveTests {
     @Test func summaryFromTheRealGitHub() async throws {
         let now = Date.now
         let agent = Agent(title: "Tidy the settings screen", reason: .person(device: nil), state: .waiting, activity: "", request: .init(kind: .message("Keep the old layout for narrow windows?")), projectPath: "/code/storefront")
-        let summary = try await SummaryWriter().write(since: SummaryWriter.previousWorkday(before: now), agents: [agent], recent: [])
+        let summary = try await SummaryWriter().write(since: SummaryWriter.previousWorkday(before: now), agents: [agent], recent: [], waitsForNetwork: false)
         print("SUMMARY:", summary.state, "yesterday", summary.yesterday.count, "today", summary.today.count, "blockers", summary.blockers.count, "needs", summary.needsYou.count, "linked", (summary.yesterday + summary.today + summary.needsYou).filter { $0.url != nil || $0.agentID != nil }.count, "gaps", summary.gaps.count)
         #expect(summary.state == .ready && !summary.headline.isEmpty)
         #expect(!summary.gaps.contains { $0.contains("plain list") })

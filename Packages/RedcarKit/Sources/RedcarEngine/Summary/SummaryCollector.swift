@@ -7,38 +7,67 @@ struct SummaryCollector: Sendable {
     var github = GitHubClient()
     var jira = JiraClient()
 
-    func collect(from start: Date, reviewSearch: String) async -> SummarySources {
+    /// How long to give GitHub to work out what can be merged, and a Mac that just woke to get online.
+    var pauses = (mergeability: Duration.seconds(3), network: Duration.seconds(30))
+
+    /// With `waitsForNetwork`, tries for ten minutes while nothing can be reached.
+    func collect(from start: Date, reviewSearch: String, waitsForNetwork: Bool = false) async -> SummarySources {
+        var sources = await collect(from: start, reviewSearch: reviewSearch)
+        for _ in 0..<20 where waitsForNetwork && sources.isOffline && !Task.isCancelled {
+            try? await Task.sleep(for: pauses.network)
+            sources = await collect(from: start, reviewSearch: reviewSearch)
+        }
+        return sources
+    }
+
+    private func collect(from start: Date, reviewSearch: String) async -> SummarySources {
         async let github = Self.attempt("GitHub", signedOut: GitHubClient.signedOut) { try await readGitHub(from: start, reviewSearch: reviewSearch) }
         async let jira = Self.attempt("Jira", signedOut: JiraClient.signedOut) { try await readJira() }
         let (pullRequests, tickets) = await (github, jira)
-        return SummarySources(github: pullRequests.value, jira: tickets.value, gaps: [pullRequests.gap, tickets.gap].compactMap { $0 })
+        return SummarySources(
+            github: pullRequests.value?.work, jira: tickets.value, gaps: [pullRequests.gap ?? pullRequests.value?.gap, tickets.gap].compactMap { $0 },
+            isOffline: pullRequests.value == nil && tickets.value == nil && (pullRequests.isOffline || tickets.isOffline)
+        )
     }
 
-    private static func attempt<T: Sendable>(_ name: String, signedOut: String, _ read: () async throws -> T) async -> (value: T?, gap: String?) {
+    private static func attempt<T: Sendable>(_ name: String, signedOut: String, _ read: () async throws -> T) async -> (value: T?, gap: String?, isOffline: Bool) {
         do {
-            return (try await read(), nil)
+            return (try await read(), nil, false)
         } catch {
-            let message = CheckFailure(error).message
-            // Nothing keeps trying here, and it need not say so.
-            let reason = message.replacing(/\ Redcar will [a-z ]+\./, with: "")
-            return (nil, message == signedOut ? message : "\(name) is missing from this summary. \(reason)")
+            let failure = CheckFailure(error)
+            return (nil, failure.message == signedOut ? signedOut : "\(name) is missing from this summary. \(reason(failure))", failure.isOffline)
         }
     }
 
-    private func readGitHub(from start: Date, reviewSearch: String) async throws -> SummarySources.GitHubWork {
+    /// Nothing keeps trying here, and it need not say so.
+    private static func reason(_ failure: CheckFailure) -> String { failure.message.replacing(/\ Redcar will [a-z ]+\./, with: "") }
+
+    private func readGitHub(from start: Date, reviewSearch: String) async throws -> (work: SummarySources.GitHubWork, gap: String?) {
         let login = try await github.login()
         let day = start.formatted(.iso8601)
-        // One request; searching this way isn't subject to the much lower limit of REST search.
-        let response = try await github.graphQL(SummarySources.GitHubWork.self, Self.query, variables: [
+        let isAdvanced = GitHubClient.searchType(reviewSearch) != "ISSUE"
+        let variables = [
             "login": login,
             "merged": "is:pr is:merged author:@me merged:>=\(day) sort:updated-desc",
             "opened": "is:pr author:@me created:>=\(day) sort:created-desc",
             "reviewed": "is:pr reviewed-by:@me -author:@me updated:>=\(day) sort:updated-desc",
             "mine": "is:pr is:open archived:false author:@me sort:updated-desc",
-            "awaiting": "is:pr is:open archived:false draft:false \(reviewSearch) sort:created-asc",
-        ])
+            "awaiting": "is:pr is:open archived:false draft:false \(isAdvanced ? "(\(reviewSearch))" : reviewSearch) sort:created-asc",
+            "awaitingType": GitHubClient.searchType(reviewSearch),
+        ]
+        // One request; searching this way isn't subject to the much lower limit of REST search.
+        func ask() async throws -> GitHubClient.Response<SummarySources.GitHubWork> {
+            try await github.graphQL(SummarySources.GitHubWork.self, Self.query, variables: variables)
+        }
+        var response = try await ask()
+        for _ in 0..<3 where response.data?.mine.pullRequests.contains(where: \.isBeingWorkedOut) == true {
+            try await Task.sleep(for: pauses.mergeability)
+            response = try await ask()
+        }
         guard let work = response.data else { throw GitHubClient.failure(response.errors?.first?.message ?? "") }
-        return work
+        guard let error = response.errors?.first else { return (work, nil) }
+        let known = GitHubClient.failure(error.message)
+        return (work, "Some of GitHub is missing from this summary. " + (known.isOffline ? "GitHub said: \(PromptTemplate.oneLine(error.message, limit: 200))" : Self.reason(known)))
     }
 
     private func readJira() async throws -> SummarySources.JiraWork {
@@ -51,12 +80,12 @@ struct SummaryCollector: Sendable {
     }
 
     private static let query = """
-    query($login: String!, $merged: String!, $opened: String!, $reviewed: String!, $mine: String!, $awaiting: String!) {
+    query($login: String!, $merged: String!, $opened: String!, $reviewed: String!, $mine: String!, $awaiting: String!, $awaitingType: SearchType!) {
       merged: search(query: $merged, type: ISSUE, first: 100) { issueCount nodes { ...pr } }
       opened: search(query: $opened, type: ISSUE, first: 100) { issueCount nodes { ...pr } }
       reviewed: search(query: $reviewed, type: ISSUE, first: 100) { issueCount nodes { ...pr
         ... on PullRequest { reviews(author: $login, last: 20) { nodes { state submittedAt } } } } }
-      awaiting: search(query: $awaiting, type: ISSUE, first: 30) { issueCount nodes { ...pr } }
+      awaiting: search(query: $awaiting, type: $awaitingType, first: 30) { issueCount nodes { ...pr } }
       mine: search(query: $mine, type: ISSUE, first: 40) { issueCount nodes { ...pr
         ... on PullRequest {
           reviewDecision mergeable mergeStateStatus

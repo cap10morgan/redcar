@@ -49,7 +49,8 @@ public protocol TriggerWriting: Sendable {
 
 public protocol SummaryWriting: Sendable {
     /// Fills in a summary for the time since `since`. Gaps are reported in the summary, not thrown.
-    func write(since: Date, agents: [Agent], recent: [Activity]) async throws -> MorningSummary
+    /// `waitsForNetwork` is for one nobody is waiting for: the Mac may have just woken.
+    func write(since: Date, agents: [Agent], recent: [Activity], waitsForNetwork: Bool) async throws -> MorningSummary
 }
 
 public protocol ServiceChecking: Sendable {

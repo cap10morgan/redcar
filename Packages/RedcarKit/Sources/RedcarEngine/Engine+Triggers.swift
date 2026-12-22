@@ -125,7 +125,7 @@ extension Engine {
             onNotify?(activity)
         case .morningSummary:
             record(.fired, event.summary, agent: event.agentID, trigger: trigger.id)
-            writeSummary()
+            writeSummary(waitsForNetwork: true)
         case .reply: break
         }
     }
@@ -244,7 +244,7 @@ private extension Agent {
 
 extension Engine {
     /// Writes one now, unless one is being written already.
-    func writeSummary() {
+    func writeSummary(waitsForNetwork: Bool = false) {
         guard summaryTask == nil, !isShuttingDown else { return }
         let date = now()
         var summary = MorningSummary(date: date, since: Self.previousWorkingDay(before: date), state: .writing)
@@ -252,7 +252,7 @@ extension Engine {
         summaryTask = Task { [weak self] in
             guard let self else { return }
             do {
-                var written = try await self.summaryWriter.write(since: summary.since, agents: self.state.agents, recent: self.state.recent)
+                var written = try await self.summaryWriter.write(since: summary.since, agents: self.state.agents, recent: self.state.recent, waitsForNetwork: waitsForNetwork)
                 written.id = summary.id
                 // After time off it may go back further than the last working day.
                 written.since = min(written.since, summary.since)

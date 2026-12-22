@@ -247,7 +247,7 @@ final class FakeSummaries: SummaryWriting {
     let problem = Mutex<String?>(nil)
     let calls = Mutex(0)
     let since = Mutex<Date?>(nil)
-    func write(since: Date, agents: [Agent], recent: [Activity]) async throws -> MorningSummary {
+    func write(since: Date, agents: [Agent], recent: [Activity], waitsForNetwork: Bool) async throws -> MorningSummary {
         calls.withLock { $0 += 1 }
         try await Task.sleep(for: .milliseconds(50))
         if let problem = problem.withLock({ $0 }) { throw HostError(problem) }

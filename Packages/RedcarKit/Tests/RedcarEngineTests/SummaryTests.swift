@@ -2,6 +2,7 @@
 import Foundation
 @testable import RedcarEngine
 import RedcarModel
+import Synchronization
 import Testing
 
 @Suite struct SummaryTests {
@@ -75,6 +76,114 @@ import Testing
         #expect(facts.done.count == 2)
     }
 
+    // MARK: What happened when
+
+    private func pullRequest(_ more: String) -> String {
+        #"{"number":4,"title":"Export","url":"https://github.com/acme/web/pull/4","isDraft":false,"createdAt":"2026-12-01T17:00:00Z","author":{"login":"kim"},"repository":{"nameWithOwner":"acme/web"},\#(more)}"#
+    }
+
+    private func work(merged: String = "", reviewed: String = "", mine: String = "", errors: String = "") -> String {
+        func search(_ nodes: String) -> String { #"{"issueCount":\#(nodes.isEmpty ? 0 : 1),"nodes":[\#(nodes)]}"# }
+        return #"{"data":{"merged":\#(search(merged)),"opened":\#(search("")),"reviewed":\#(search(reviewed)),"awaiting":\#(search("")),"mine":\#(search(mine))}\#(errors)}"#
+    }
+
+    private func gitHub(_ answers: String...) -> SummaryCollector {
+        let left = Mutex(answers)
+        let client = GitHubClient { arguments, _ in
+            .printed(arguments.contains("user") ? "me" : left.withLock { $0.count > 1 ? $0.removeFirst() : $0[0] })
+        }
+        return SummaryCollector(github: client, jira: JiraClient(http: StubHTTP { _ in .init() }, secrets: StubSecrets()), pauses: (.zero, .zero))
+    }
+
+    @Test func aReviewIsWhatItEndedUpAs() async throws {
+        func reviews(_ list: (String, String)...) -> String {
+            pullRequest(#""reviews":{"nodes":[\#(list.map { #"{"state":"\#($0.0)","submittedAt":"\#($0.1)T18:00:00Z"}"# }.joined(separator: ","))]}"#)
+        }
+        func said(_ review: String) async throws -> [String] {
+            try await facts(since: "2026-12-21 00:00", now: "2026-12-22 08:30", collector: gitHub(work(reviewed: review))).done.map(\.status)
+        }
+        #expect(try await said(reviews(("CHANGES_REQUESTED", "2026-12-14"), ("APPROVED", "2026-12-21"))) == ["approved kim’s pull request yesterday"])
+        #expect(try await said(reviews(("CHANGES_REQUESTED", "2026-12-14"), ("COMMENTED", "2026-12-21"))) == ["commented on kim’s pull request yesterday"])
+        #expect(try await said(reviews(("APPROVED", "2026-12-21"), ("COMMENTED", "2026-12-21"))) == ["approved kim’s pull request yesterday"])
+    }
+
+    @Test func onlyMovesInThePeriodCount() async throws {
+        func issue(_ key: String, _ moves: (String, String, String)...) -> String {
+            let histories = moves.map { #"{"created":"\#($0.0)T10:00:00.000-0800","author":{"accountId":"me1"},"items":[{"field":"status","fromString":"\#($0.1)","toString":"\#($0.2)"}]}"# }
+            return #"{"key":"\#(key)","fields":{"summary":"T"},"changelog":{"histories":[\#(histories.joined(separator: ","))]}}"#
+        }
+        let moved = #"{"isLast":true,"issues":[\#(issue("SHOP-1", ("2026-10-02", "Backlog", "In Progress"), ("2026-12-21", "In Review", "Done"))),\#(issue("SHOP-2", ("2026-10-02", "To Do", "In Progress"), ("2026-12-21", "In Progress", "To Do")))]}"#
+        let http = StubHTTP { request in
+            guard request.url?.lastPathComponent != "myself" else { return .init(body: #"{"accountId":"me1","displayName":"Test User"}"#) }
+            return .init(body: String(decoding: request.httpBody ?? Data(), as: UTF8.self).contains("CHANGED") ? moved : #"{"issues":[],"isLast":true}"#)
+        }
+        let collector = SummaryCollector(github: GitHubClient { _, _ in .printed("", error: "gh auth login", status: 4) }, jira: JiraClient(http: http, secrets: try StubSecrets.signedIn()))
+        let done = try await facts(since: "2026-12-21 00:00", now: "2026-12-22 08:30", collector: collector).done
+        #expect(Set(done.map { "\($0.id) \($0.status)" }) == ["SHOP-1 moved ticket from In Review to Done yesterday", "SHOP-2 moved ticket from In Progress to To Do yesterday"])
+    }
+
+    @Test func whatTriggersHadAgentsDoIsNotMyLastWorkingDay() async throws {
+        let merged = pullRequest(#""mergedAt":"2026-12-16T20:00:00Z""#)
+        var agent = try agent("Review", .finished, updated: "2026-12-21 10:00")
+        agent.reason = .trigger(id: UUID(), name: "Review", event: "", url: nil)
+        let facts = try await facts(agents: [agent], since: "2026-12-21 00:00", now: "2026-12-22 08:30", collector: gitHub(work(merged: merged)))
+        #expect(facts.done.map(\.status) == ["an agent finished this yesterday", "merged my pull request on Wednesday"])
+        // One I started myself is my work.
+        agent.reason = .person(device: nil)
+        #expect(try await self.facts(agents: [agent], since: "2026-12-21 00:00", now: "2026-12-22 08:30", collector: gitHub(work(merged: merged))).done.count == 1)
+    }
+
+    @Test func waitsForGitHubToWorkOutWhatCanBeMerged() async throws {
+        func mine(_ state: String) -> String { work(mine: pullRequest(#""reviewDecision":"APPROVED","mergeStateStatus":"\#(state)""#)) }
+        #expect(try await facts(collector: gitHub(mine("UNKNOWN"), mine("CLEAN"))).needsYou.map(\.status) == ["my pull request is approved and ready to merge"])
+        let unknown = try await facts(collector: gitHub(mine("UNKNOWN"))).inProgress.map(\.status)
+        #expect(unknown.count == 1 && unknown[0].hasPrefix("my pull request is open, approved, opened"))
+        #expect(try await facts(collector: gitHub(mine("BLOCKED"))).inProgress.first?.status.contains("approved but not mergeable yet") == true)
+    }
+
+    @Test func saysWhenGitHubHeldSomethingBack() async throws {
+        let errors = #","errors":[{"type":"FORBIDDEN","path":["mine","nodes",0],"message":"Resource protected by organization SAML enforcement."}]"#
+        let facts = try await facts(collector: gitHub(work(mine: "null", errors: errors)))
+        #expect(facts.gaps.first == "Some of GitHub is missing from this summary. Your GitHub login needs your organization’s approval. Run “gh auth refresh” in Terminal and allow it.")
+        let other = try await self.facts(collector: gitHub(work(errors: #","errors":[{"message":"Something odd"}]"#)))
+        #expect(other.gaps.first == "Some of GitHub is missing from this summary. GitHub said: Something odd")
+    }
+
+    @Test func waitsUntilTheMacIsOnline() async throws {
+        let tries = Mutex(0)
+        let client = GitHubClient { arguments, _ in
+            guard arguments.contains("user") else { return .printed(#"{"data":{"merged":{"issueCount":0,"nodes":[]},"opened":{"issueCount":0,"nodes":[]},"reviewed":{"issueCount":0,"nodes":[]},"awaiting":{"issueCount":0,"nodes":[]},"mine":{"issueCount":0,"nodes":[]}}}"#) }
+            return tries.withLock { $0 += 1; return $0 } < 4 ? .printed("", error: "error connecting to api.github.com", status: 1) : .printed("me")
+        }
+        let collector = SummaryCollector(github: client, jira: JiraClient(http: StubHTTP { _ in .init() }, secrets: StubSecrets()), pauses: (.zero, .zero))
+        #expect(await collector.collect(from: .now, reviewSearch: "x", waitsForNetwork: true).github != nil)
+        #expect(tries.withLock { $0 } == 4)
+        // Someone who presses the button wants an answer now.
+        tries.withLock { $0 = 0 }
+        #expect(await collector.collect(from: .now, reviewSearch: "x").github == nil)
+        #expect(tries.withLock { $0 } == 1)
+        // Being signed out won't change by waiting.
+        let signedOut = try self.collector(github: false, jira: false)
+        #expect(await !signedOut.collect(from: .now, reviewSearch: "x", waitsForNetwork: true).isOffline)
+    }
+
+    @Test func aReviewSearchWithOrIsKeptTogether() async throws {
+        let asked = Mutex<[String: Any?]>([:])
+        let empty = work()
+        let client = GitHubClient { arguments, input in
+            if let input, let body = try JSONSerialization.jsonObject(with: input) as? [String: Any], let variables = body["variables"] as? [String: String] {
+                asked.withLock { $0 = variables }
+            }
+            return .printed(arguments.contains("user") ? "me" : empty)
+        }
+        let collector = SummaryCollector(github: client, jira: JiraClient(http: StubHTTP { _ in .init() }, secrets: StubSecrets()))
+        for (search, sent, type) in [("repo:a/x OR repo:b/y", "(repo:a/x OR repo:b/y)", "ISSUE_ADVANCED"), ("repo:a/x repo:b/y", "repo:a/x repo:b/y", "ISSUE")] {
+            _ = await collector.collect(from: .now, reviewSearch: search)
+            #expect(asked.withLock { $0["awaiting"] as? String } == "is:pr is:open archived:false draft:false \(sent) sort:created-asc")
+            #expect(asked.withLock { $0["awaitingType"] as? String } == type)
+        }
+    }
+
     @Test func saysWhatItCouldNotRead() async throws {
         let facts = try await facts(collector: try collector(github: false, jira: false))
         #expect(facts.isEmpty)
@@ -104,7 +213,7 @@ import Testing
 
     @Test func linksComeFromTheFacts() async throws {
         let claude = StubClaude(.success(Self.good))
-        let summary = try await writer(claude).write(since: moment(Self.start), agents: [], recent: [])
+        let summary = try await writer(claude).write(since: moment(Self.start), agents: [], recent: [], waitsForNetwork: false)
         #expect(summary.state == .ready && summary.headline == "The export page needs fixes.")
         #expect(summary.yesterday == [.init(text: "Merged the login fix.", url: URL(string: "https://github.com/acme/web/pull/7"))])
         // The made-up fact is dropped, and what Claude left out is added back.
@@ -119,7 +228,7 @@ import Testing
     }
 
     @Test func fallsBackToAPlainList() async throws {
-        let summary = try await writer(StubClaude(.failure(HostError("Offline.")))).write(since: moment(Self.start), agents: [], recent: [])
+        let summary = try await writer(StubClaude(.failure(HostError("Offline.")))).write(since: moment(Self.start), agents: [], recent: [], waitsForNetwork: false)
         #expect(summary.state == .ready && summary.headline == "3 things need you.")
         #expect(summary.yesterday[0].text == "Login loop on Safari: moved ticket from In Progress to Done on Friday")
         #expect(summary.gaps.last?.contains("Offline.") == true)
@@ -127,7 +236,7 @@ import Testing
 
     @Test func nothingToSayNeedsNoClaude() async throws {
         let claude = StubClaude()
-        let summary = try await writer(claude, collector: collector(github: false, jira: false)).write(since: moment(Self.start), agents: [], recent: [])
+        let summary = try await writer(claude, collector: collector(github: false, jira: false)).write(since: moment(Self.start), agents: [], recent: [], waitsForNetwork: false)
         #expect(claude.calls.isEmpty)
         #expect(summary.headline == "Nothing to report from what Redcar could read.")
         #expect(summary.gaps.count == 2)
