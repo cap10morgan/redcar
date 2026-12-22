@@ -1,0 +1,233 @@
+import RedcarModel
+import SwiftUI
+
+/// What the trigger sheet is open for.
+struct TriggerEditing: Identifiable {
+    let id = UUID()
+    var draft: TriggerDraft
+    var isNew: Bool
+}
+
+/// Shows exactly what a trigger will do, lets the user change it, then turns it on.
+struct TriggerEditor: View {
+    let host: HostModel
+    let isNew: Bool
+
+    @Environment(\.dismiss) private var dismiss
+    private let original: Trigger
+    /// Asked for at the top, because nothing can happen without it.
+    private let needsProject: Bool
+
+    @State private var name: String
+    @State private var when: ConditionParts
+    @State private var then: ActionParts
+    @State private var notes: [String]
+    @State private var change = ""
+    @State private var changing: Task<Void, Never>?
+    @State private var isSaving = false
+    @State private var problem: String?
+    @State private var isDiscarding = false
+
+    init(_ editing: TriggerEditing, host: HostModel) {
+        self.host = host
+        isNew = editing.isNew
+        let trigger = editing.draft.trigger
+        original = trigger
+        _name = State(initialValue: trigger.name)
+        _when = State(initialValue: ConditionParts(trigger.when))
+        _then = State(initialValue: ActionParts(trigger.then, settings: host.state.settings))
+        _notes = State(initialValue: editing.draft.notes)
+        needsProject = if case .startAgent(let plan) = trigger.then { plan.projectPath.isEmpty } else { false }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                overview
+                DryRun(host: host, trigger: trigger)
+                ConditionEditor(host: host, triggerID: original.id, parts: $when)
+                ActionEditor(host: host, condition: when.kind, parts: $then, hidesProject: needsProject)
+                Section {
+                    TextField("Name", text: $name, prompt: Text("Name"))
+                }
+                #if os(iOS)
+                if let secondary { Section { secondary.frame(maxWidth: .infinity) } }
+                #endif
+            }
+            .formStyle(.grouped)
+            .disabled(isSaving)
+            .navigationTitle(isNew ? "New Trigger" : "Edit Trigger")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar { buttons }
+        }
+        .onChange(of: when.kind) {
+            if when.kind != .agent, then.kind == .reply { then.kind = .notify }
+        }
+        .interactiveDismissDisabled(isNew || trigger != original)
+        .confirmationDialog(isNew ? "Discard this trigger?" : "Discard your changes?", isPresented: $isDiscarding) {
+            Button("Discard", role: .destructive) { dismiss() }
+        }
+        .onDisappear { changing?.cancel() }
+        #if os(macOS)
+        .frame(minWidth: 520, idealWidth: 600, minHeight: 480, idealHeight: 720)
+        #endif
+    }
+
+    /// What is in the form now.
+    private var trigger: Trigger {
+        var trigger = original
+        trigger.when = when.condition
+        trigger.then = then.action
+        let sentence = trigger.when.sentence(among: host.state.triggers)
+        trigger.name = name.trimmed.isEmpty ? sentence : name.trimmed
+        return trigger
+    }
+
+    // MARK: Overview
+
+    @ViewBuilder private var overview: some View {
+        Section {
+            Text(trigger.sentence(among: host.state.triggers))
+                .font(.title3)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+                .padding(.vertical, 4)
+            ForEach(notes, id: \.self) { note in
+                Label(note, systemImage: "text.bubble").foregroundStyle(.secondary)
+            }
+            if needsProject {
+                VStack(alignment: .leading, spacing: 4) {
+                    ProjectPicker(host: host, path: $then.plan.projectPath)
+                    if then.plan.projectPath.isEmpty {
+                        Text("The agent needs a project to work in before this can be turned on.")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } else if let missing = trigger.missing {
+                Label(missing, systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
+            }
+            if let problem {
+                Label(problem, systemImage: "exclamationmark.triangle").symbolRenderingMode(.multicolor)
+            }
+            refine
+        }
+    }
+
+    @ViewBuilder private var refine: some View {
+        if changing != nil {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Claude is changing it…").foregroundStyle(.secondary)
+                Spacer()
+                Button("Cancel") { changing?.cancel(); changing = nil }
+            }
+        } else {
+            SentenceField(prompt: "Ask for a change, such as “only for the shop project”", label: "Ask for a change", text: $change, submit: revise)
+        }
+    }
+
+    private func revise() {
+        let sentence = change.trimmed
+        guard !sentence.isEmpty else { return }
+        problem = nil
+        changing = Task {
+            do {
+                let result = try await host.perform(.draftTrigger(sentence, revising: trigger))
+                guard !Task.isCancelled else { return }
+                if case .draft(let draft) = result {
+                    name = draft.trigger.name
+                    when = ConditionParts(draft.trigger.when)
+                    then = ActionParts(draft.trigger.then, settings: host.state.settings)
+                    notes = draft.notes
+                    change = ""
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                problem = error.localizedDescription
+            }
+            changing = nil
+        }
+    }
+
+    // MARK: Buttons
+
+    @ToolbarContentBuilder private var buttons: some ToolbarContent {
+        ToolbarItem(placement: .cancellationAction) {
+            Button("Cancel") {
+                if trigger == original, !isNew { dismiss() } else { isDiscarding = true }
+            }
+        }
+        #if os(macOS)
+        if let secondary { ToolbarItem(placement: .automatic) { secondary } }
+        #endif
+        ToolbarItem(placement: .confirmationAction) {
+            Button(isOnAlready ? "Save" : "Turn On") { save(turnedOn: true) }
+                .disabled(trigger.missing != nil || isSaving || changing != nil)
+                .help(trigger.missing ?? "")
+                .accessibilityHint(trigger.missing ?? "")
+        }
+    }
+
+    private var isOnAlready: Bool { !isNew && original.isOn }
+
+    private var secondary: (some View)? {
+        isOnAlready ? nil : Button(isNew ? "Save Turned Off" : "Save") { save(turnedOn: false) }
+            .disabled(isSaving || changing != nil)
+    }
+
+    private func save(turnedOn: Bool) {
+        var trigger = trigger
+        trigger.isOn = turnedOn
+        problem = nil
+        isSaving = true
+        Task {
+            do {
+                _ = try await host.perform(.saveTrigger(trigger))
+                dismiss()
+            } catch {
+                problem = error.localizedDescription
+            }
+            isSaving = false
+        }
+    }
+}
+
+/// A sentence for Claude, with a send button. Return sends it.
+struct SentenceField: View {
+    let prompt: String
+    let label: String
+    @Binding var text: String
+    let submit: () -> Void
+
+    var body: some View {
+        HStack(alignment: .lastTextBaseline, spacing: 8) {
+            TextField(label, text: $text, prompt: Text(prompt).foregroundStyle(.secondary), axis: .vertical)
+                .labelsHidden()
+                .textFieldStyle(.plain)
+                .lineLimit(1...6)
+                .multilineTextAlignment(.leading)
+                .onSubmit(submit)
+                #if os(iOS)
+                .submitLabel(.send)
+                .onChange(of: text) { old, new in
+                    // On iOS, Return in a field that can grow types a line break instead of submitting.
+                    guard new == old + "\n" else { return }
+                    text = old
+                    submit()
+                }
+                #endif
+            Button(action: submit) {
+                Label("Send to Claude", systemImage: "arrow.up.circle.fill")
+                    .labelStyle(.iconOnly)
+                    .font(.title2)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(text.trimmed.isEmpty ? AnyShapeStyle(.tertiary) : AnyShapeStyle(Color.carRed))
+            .disabled(text.trimmed.isEmpty)
+            .help("Send to Claude")
+        }
+    }
+}

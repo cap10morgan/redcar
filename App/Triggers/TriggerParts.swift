@@ -1,0 +1,113 @@
+import RedcarModel
+
+/// A condition taken apart for editing. Every kind keeps its own fields, so switching
+/// kinds and back loses nothing.
+struct ConditionParts: Hashable {
+    enum Kind: CaseIterable, Identifiable {
+        case jira, github, agent, schedule, command
+        var id: Self { self }
+
+        var title: String {
+            switch self {
+            case .jira: "Something changes in Jira"
+            case .github: "Something changes on GitHub"
+            case .agent: "An agent needs or does something"
+            case .schedule: "It’s a certain time"
+            case .command: "A script finds something"
+            }
+        }
+    }
+
+    var kind: Kind
+    var jiraQuery = ""
+    var githubQuery = ""
+    var agent = Trigger.AgentCondition(moment: .asks)
+    var schedule = Trigger.Schedule(hour: 9, minute: 0)
+    var script = ""
+    var everySeconds = 300
+
+    init(_ condition: Trigger.Condition) {
+        switch condition {
+        case .jira(let query): kind = .jira; jiraQuery = query
+        case .github(let query): kind = .github; githubQuery = query
+        case .agent(let condition): kind = .agent; agent = condition
+        case .schedule(let value): kind = .schedule; schedule = value
+        case .command(let text, let seconds): kind = .command; script = text; everySeconds = seconds
+        }
+    }
+
+    var condition: Trigger.Condition {
+        switch kind {
+        case .jira: .jira(query: jiraQuery.trimmed)
+        case .github: .github(query: githubQuery.trimmed)
+        case .agent: .agent(agent)
+        case .schedule: .schedule(schedule)
+        case .command: .command(script: script, everySeconds: everySeconds)
+        }
+    }
+}
+
+/// An action taken apart for editing.
+struct ActionParts: Hashable {
+    enum Kind: CaseIterable, Identifiable {
+        case startAgent, reply, notify, morningSummary
+        var id: Self { self }
+
+        var title: String {
+            switch self {
+            case .startAgent: "Start an agent"
+            case .reply: "Answer the agent"
+            case .notify: "Notify me"
+            case .morningSummary: "Write my morning summary"
+            }
+        }
+    }
+
+    var kind: Kind
+    var plan: AgentPlan
+    var reply = ""
+    var notice = ""
+
+    /// `settings` fills in how an agent would work if the action isn't to start one yet.
+    init(_ action: Trigger.Action, settings: HostSettings) {
+        plan = AgentPlan(prompt: "", projectPath: "", model: settings.defaultModel, effort: settings.defaultEffort, permissionMode: settings.defaultPermissionMode, usesWorktree: settings.defaultUsesWorktree)
+        switch action {
+        case .startAgent(let value): kind = .startAgent; plan = value
+        case .reply(let text): kind = .reply; reply = text
+        case .notify(let text): kind = .notify; notice = text
+        case .morningSummary: kind = .morningSummary
+        }
+    }
+
+    var action: Trigger.Action {
+        switch kind {
+        case .startAgent: .startAgent(plan)
+        case .reply: .reply(text: reply.trimmed)
+        case .notify: .notify(text: notice.trimmed)
+        case .morningSummary: .morningSummary
+        }
+    }
+}
+
+extension Trigger {
+    /// What to fill in before this can be turned on. Nil when it is complete.
+    var missing: String? {
+        switch when {
+        case .jira(let query) where query.trimmed.isEmpty: return "Enter a Jira search."
+        case .github(let query) where query.trimmed.isEmpty: return "Enter a GitHub search."
+        case .schedule(let schedule) where schedule.weekdays.isEmpty: return "Choose at least one day."
+        case .command(let script, _) where script.trimmed.isEmpty: return "Enter a script."
+        default: break
+        }
+        switch then {
+        case .startAgent(let plan) where plan.projectPath.isEmpty: return "Choose a project for the agent to work in."
+        case .startAgent(let plan) where plan.prompt.trimmed.isEmpty: return "Say what the agent should do."
+        case .reply(let text) where text.trimmed.isEmpty: return "Enter the answer to give."
+        case .reply:
+            guard case .agent = when else { return "Only an agent can be answered. Choose something else to do." }
+        case .notify(let text) where text.trimmed.isEmpty: return "Enter what to tell you."
+        default: break
+        }
+        return nil
+    }
+}
