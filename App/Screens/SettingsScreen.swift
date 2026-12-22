@@ -1,7 +1,11 @@
-import RedcarModel
 import SwiftUI
 
 struct SettingsScreen: View {
-
-    var body: some View { Text("SettingsScreen") }
+    var body: some View {
+        #if os(macOS)
+        MacSettings()
+        #else
+        MobileSettings()
+        #endif
+    }
 }
