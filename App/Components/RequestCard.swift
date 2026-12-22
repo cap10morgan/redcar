@@ -35,7 +35,7 @@ struct RequestCard: View {
             CopyButton(text: leftover.words)
             Button("Dismiss", systemImage: "xmark") { host.leftovers[agent.id] = nil }
                 .labelStyle(.iconOnly)
-                .buttonStyle(.plain)
+                .quietButton()
                 .foregroundStyle(.secondary)
         }
         .font(.callout)
@@ -469,7 +469,7 @@ private struct RequestParts<Content: View, Actions: View>: View {
     private func scroll(@ViewBuilder _ parts: () -> some View) -> some View {
         let parts = parts()
         return ScrollViewReader { proxy in
-            FittingScrollView(startsAtEnd: startsAtEnd) { VStack(alignment: .leading, spacing: 12) { parts } }
+            FittingScrollView(startsAtEnd: startsAtEnd, marksMore: writing == nil) { VStack(alignment: .leading, spacing: 12) { parts } }
                 .onScrollGeometryChange(for: CGSize.self) { CGSize(width: $0.contentSize.height, height: $0.containerSize.height) } action: { _, _ in
                     if let writing { proxy.scrollTo(writing) }
                 }

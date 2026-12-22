@@ -69,9 +69,11 @@ struct TriggerRow: View {
                 .labelStyle(.iconOnly)
                 .frame(minWidth: 24, minHeight: 28)
                 .contentShape(.rect)
+                .fingerSized()
         }
         .menuIndicator(.hidden)
         .buttonStyle(.plain)
+        .reachingOut()
         .foregroundStyle(.secondary)
     }
 

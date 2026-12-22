@@ -395,7 +395,8 @@ import Testing
             try await host.say(id, "say Again")
             try await host.wait(id, .finished)
             try await Task.sleep(for: .milliseconds(200))
-            #expect(host.agent(id).unpushed == .init(files: 2, commits: 1))
+            // The doubt may have come by now, on a busy Mac.
+            #expect(host.agent(id).unpushed?.files == 2 && host.agent(id).unpushed?.commits == 1)
             try await host.wait("the doubt") { host.agent(id).unpushed?.isUnsure == true }
             #expect(host.agent(id).unpushed?.files == 2 && host.agent(id).hasUnpushedWork)
         }

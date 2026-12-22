@@ -9,6 +9,8 @@ extension ShapeStyle where Self == Color {
 struct FittingScrollView<Content: View>: View {
     var maxHeight: CGFloat?
     var startsAtEnd = false
+    /// Off while someone writes in it: what they write is kept in view, and the marker would cover it.
+    var marksMore = true
     @ViewBuilder let content: Content
     @State private var height: CGFloat = 0
     @State private var hasMore = false
@@ -26,13 +28,14 @@ struct FittingScrollView<Content: View>: View {
         .mask {
             VStack(spacing: 0) {
                 Rectangle()
-                LinearGradient(colors: [.black, .black.opacity(0.1)], startPoint: .top, endPoint: .bottom).frame(height: hasMore ? 36 : 0)
+                LinearGradient(colors: [.black, .black.opacity(0.1)], startPoint: .top, endPoint: .bottom).frame(height: hasMore && marksMore ? 36 : 0)
             }
         }
         .overlay(alignment: .bottom) {
-            if hasMore {
+            if hasMore, marksMore {
                 Label("More below", systemImage: "chevron.down")
                     .font(.caption.weight(.medium))
+                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 3)
                     .background(.background, in: .capsule)

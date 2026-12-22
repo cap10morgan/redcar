@@ -64,4 +64,5 @@ a folder at a time.
 - Blue (`unpushed`) means "not pushed" and nothing else.
 - Red (`carRed`) is identity and the primary action. Brass (`brass`) means "waiting for you". State is
   always an icon and a word, never colour alone.
+- `@AppStorage` always gets `store: .redcar`, or the demo and `--data` would change the real app's settings.
 - Tests, previews, screenshots and docs use made-up names and data only.

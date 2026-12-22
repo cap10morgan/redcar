@@ -77,7 +77,8 @@ struct UnpushedBar: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 16)
             .padding(.vertical, 7)
-            .background(Color.unpushedBar)
+            // Not further down: beside a tall card nothing is left between this and the bottom of the page.
+            .background(Color.unpushedBar, ignoresSafeAreaEdges: .horizontal)
         }
     }
 }

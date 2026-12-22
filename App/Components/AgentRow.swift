@@ -21,7 +21,7 @@ struct AgentRow: View {
                         .layoutPriority(1)
                     Spacer(minLength: 4)
                     if agent.isUnread { UnreadDot() }
-                    AgeText(date: agent.updatedAt).font(.footnote).foregroundStyle(quiet)
+                    if !typeSize.isAccessibilitySize { age }
                 }
                 if showsActivity {
                     Text(AgentRowWords.activity(agent)).font(.callout).lineLimit(lineLimit)
@@ -43,6 +43,7 @@ struct AgentRow: View {
                         .font(.footnote)
                         .foregroundStyle(quiet)
                 }
+                if typeSize.isAccessibilitySize { age }
             }
         } icon: {
             StateIcon(state: agent.state)
@@ -52,6 +53,7 @@ struct AgentRow: View {
         .accessibilityLabel(spoken)
     }
 
+    private var age: some View { AgeText(date: agent.updatedAt).font(.footnote).foregroundStyle(quiet) }
     private var lineLimit: Int? { typeSize.isAccessibilitySize ? nil : 2 }
     /// Secondary text is too faint on a selected row's red.
     private var quiet: AnyShapeStyle { prominence == .increased ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.secondary) }
@@ -68,14 +70,16 @@ struct AgentRow: View {
     }
 }
 
-/// An icon beside text that may run to several lines, level with the first one.
+/// An icon beside text that may run to several lines, level with the first one. Above it when the text needs the width.
 struct IconRow<Content: View, Icon: View>: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .body) private var iconWidth = 22
     @ViewBuilder let content: Content
     @ViewBuilder let icon: Icon
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+        layout {
             icon.frame(width: iconWidth)
             content
         }
