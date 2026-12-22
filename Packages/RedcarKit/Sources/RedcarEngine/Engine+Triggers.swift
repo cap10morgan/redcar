@@ -219,7 +219,9 @@ extension Engine {
                   condition.fromTrigger == nil || condition.fromTrigger == origin,
                   // An agent this trigger brought about, directly or through others, must not set it off again.
                   !session.work.lineage.contains(trigger.id) else { return false }
-            if case .reply = trigger.then, hasHadEnough {
+            guard case .reply = trigger.then else { return true }
+            if session.work.repliers?.contains(trigger.id) == true { return false }
+            if hasHadEnough {
                 held = true
                 return false
             }
@@ -238,7 +240,7 @@ extension Engine {
             // Answered or withdrawn in the last instant. It stays with the person.
             return
         }
-        session.countAutomaticAnswer()
+        session.countAutomaticAnswer(by: trigger.id)
         markFired(trigger.id)
         record(.answeredAutomatically, "Answered \(session.agent.title) for you: \(AgentWords.short(text, 100))", agent: session.agent.id, trigger: trigger.id)
     }

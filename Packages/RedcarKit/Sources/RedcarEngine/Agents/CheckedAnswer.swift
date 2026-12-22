@@ -43,6 +43,14 @@ enum CheckedAnswer: Hashable, Sendable {
         return answers
     }
 
+    /// Whether the person said more than yes or no.
+    var hasOwnWords: Bool {
+        switch self {
+        case .yes, .no(nil): false
+        case .no, .words, .choices: true
+        }
+    }
+
     var images: [Data] { if case .words(_, let images) = self { images } else { [] } }
 
     var words: String {

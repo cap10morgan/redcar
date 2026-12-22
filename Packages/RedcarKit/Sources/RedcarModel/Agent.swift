@@ -49,8 +49,11 @@ public struct Agent: Codable, Hashable, Identifiable, Sendable {
     public var queuedMessages: [String]
     /// `claude --resume` id, once known.
     public var claudeSession: String?
+    /// True while Claude has arranged to come back to this by itself later. `.stop` puts an end to that,
+    /// also when the agent has finished.
+    public var isScheduled: Bool?
 
-    public init(id: UUID = UUID(), title: String, reason: Reason, state: State, activity: String, request: Request? = nil, outcome: String? = nil, projectPath: String, workingPath: String? = nil, branch: String? = nil, model: String? = nil, effort: Effort? = nil, permissionMode: PermissionMode = .acceptEdits, createdAt: Date = .now, updatedAt: Date = .now, isUnread: Bool = false, costUSD: Double? = nil, changes: ChangeCount? = nil, unpushed: Unpushed? = nil, pullRequest: PullRequest? = nil, contextUsed: Double? = nil, limitedUntil: Date? = nil, queuedMessages: [String] = [], claudeSession: String? = nil) {
+    public init(id: UUID = UUID(), title: String, reason: Reason, state: State, activity: String, request: Request? = nil, outcome: String? = nil, projectPath: String, workingPath: String? = nil, branch: String? = nil, model: String? = nil, effort: Effort? = nil, permissionMode: PermissionMode = .acceptEdits, createdAt: Date = .now, updatedAt: Date = .now, isUnread: Bool = false, costUSD: Double? = nil, changes: ChangeCount? = nil, unpushed: Unpushed? = nil, pullRequest: PullRequest? = nil, contextUsed: Double? = nil, limitedUntil: Date? = nil, queuedMessages: [String] = [], claudeSession: String? = nil, isScheduled: Bool? = nil) {
         self.id = id
         self.title = title
         self.reason = reason
@@ -75,6 +78,7 @@ public struct Agent: Codable, Hashable, Identifiable, Sendable {
         self.limitedUntil = limitedUntil
         self.queuedMessages = queuedMessages
         self.claudeSession = claudeSession
+        self.isScheduled = isScheduled
     }
 
     public var projectName: String { (projectPath as NSString).lastPathComponent }

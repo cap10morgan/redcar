@@ -142,6 +142,21 @@ import Testing
         }
     }
 
+    @Test func whatIsSaidWithANoIsKeptForTheNextStart() async throws {
+        try await withHost(TestHost()) { host in
+            host.git.set { $0.runnable.all = [settings] }
+            let id = try await host.start("say Hello")
+            try await host.wait(id, .waiting)
+            try await host.reply(id, .deny(reason: "say Without the hooks, please"))
+            #expect(host.agent(id).state == .stopped && host.launches.isEmpty)
+            #expect(host.agent(id).queuedMessages == ["say Without the hooks, please"])
+            host.git.set { $0.runnable.all = [] }
+            _ = try await host.client.perform(.resume(id))
+            try await host.wait("both") { host.agent(id).outcome == "Without the hooks, please" }
+            #expect(host.said == ["say Hello", "say Without the hooks, please"])
+        }
+    }
+
     @Test func whatClaudeCodeWasToldInTerminalCounts() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "redcar-trust-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }

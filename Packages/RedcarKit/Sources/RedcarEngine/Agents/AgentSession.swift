@@ -148,6 +148,7 @@ final class AgentSession {
     private func recover() {
         syncQueuedMessages()
         if let request = agent.request { answerWasSought(requestID: request.id) }
+        update(touching: false) { $0.isScheduled = nil }
         guard agent.state == .working else { return }
         update {
             $0.state = .stopped
@@ -222,7 +223,12 @@ final class AgentSession {
         owner?.record(.asked, "\(agent.title) is waiting for you", agent: agent.id, trigger: nil)
     }
 
-    func countAutomaticAnswer() { work.automaticAnswers += 1; save() }
+    func countAutomaticAnswer(by trigger: Trigger.ID) {
+        work.automaticAnswers += 1
+        work.repliers = (work.repliers ?? []) + [trigger]
+        save()
+    }
+
     func note(_ text: String) { transcript.add(.note(text), at: now()) }
 
     // MARK: - Starting
@@ -400,12 +406,16 @@ final class AgentSession {
         if showsNow {
             transcript.add(.user(text: text, answeredBy: actor.triggerName, imageCount: images.count), at: now())
         }
-        // Whatever is said to it now is the answer.
-        work.openQuestion = nil
+        // Whatever is said to it now is the answer, unless it is taken back.
+        if let question = work.openQuestion {
+            work.openQuestion = nil
+            work.answeredQuestion = showsNow ? nil : question
+        }
         syncQueuedMessages()
         save()
         if agent.state == .queued { return }
-        if !isBusy || agent.state == .waiting { setWorking(process == nil ? "Starting Claude Code" : "Thinking") }
+        // A permission or plan is still waiting for its yes or no; the message comes after it.
+        if !isBusy || agent.state == .waiting && prompts.isEmpty { setWorking(process == nil ? "Starting Claude Code" : "Thinking") }
         wake()
     }
 
@@ -421,6 +431,7 @@ final class AgentSession {
         inFlight.removeAll { $0 == id }
         guard let i = work.outbox.firstIndex(where: { $0.id == id }) else { return }
         let message = work.outbox.remove(at: i)
+        work.answeredQuestion = nil
         if !message.isInTranscript {
             transcript.add(.user(text: message.text, answeredBy: message.answeredBy, imageCount: message.images.count), at: now())
         }
@@ -450,6 +461,11 @@ final class AgentSession {
         work.outbox.removeAll { $0.id == message.id }
         inFlight.removeAll { $0 == message.id }
         syncQueuedMessages()
+        if let question = work.answeredQuestion, agent.queuedMessages.isEmpty {
+            work.answeredQuestion = nil
+            work.openQuestion = question
+            if agent.state == .working, stopping == nil { showAgain(question) }
+        }
         save()
         settleIfDone()
         return message.images
@@ -463,7 +479,7 @@ final class AgentSession {
         guard canContinue else {
             throw HostError("Claude Code no longer has this conversation, so it can’t be continued. Start a new agent instead.")
         }
-        personSpoke(actor)
+        personSpoke(actor, inWords: false)
         // With messages still unsent there is no need for a made-up one.
         if work.start == nil, work.outbox.isEmpty {
             work.outbox.append(.init(text: Self.carryOn, isInTranscript: true))
@@ -472,8 +488,11 @@ final class AgentSession {
         enqueue()
     }
 
-    private func personSpoke(_ actor: Requester) {
-        if case .person = actor { work.automaticAnswers = 0 }
+    /// A yes to a permission says nothing new: the triggers that have had their say stay quiet.
+    private func personSpoke(_ actor: Requester, inWords: Bool = true) {
+        guard case .person = actor else { return }
+        work.automaticAnswers = 0
+        if inWords { work.repliers = nil }
     }
 
     // MARK: - Answers
@@ -499,7 +518,16 @@ final class AgentSession {
         let answer = try CheckedAnswer(reply, to: request)
         if let folder = work.folderRequest, folder.id == requestID {
             work.folderRequest = nil
-            guard case .yes = answer else { return showStopped(by: actor, "Not started: \(actor.nameAtEnd) said no to the folder’s own settings") }
+            guard case .yes = answer else {
+                showStopped(by: actor, "Not started: \(actor.nameAtEnd) said no to the folder’s own settings")
+                if answer.hasOwnWords {
+                    // There is no Claude to tell yet. It hears this first when it does start.
+                    work.outbox.append(.init(text: answer.words, images: answer.images, isInTranscript: false))
+                    syncQueuedMessages()
+                    save()
+                }
+                return
+            }
             owner?.allow(folder, in: agent.projectPath)
             // It looks again first, in case something has changed since.
             setWorking("Starting Claude Code")
@@ -510,7 +538,7 @@ final class AgentSession {
             // The plan's own approval would have left plan mode.
             update { $0.permissionMode = .manual }
         }
-        personSpoke(actor)
+        personSpoke(actor, inWords: answer.hasOwnWords)
         if isLivePrompt, let prompt = prompts.first(where: { $0.id == requestID }) {
             respond(to: prompt, with: answer, from: actor)
         } else if case .message = request.kind {
@@ -616,9 +644,13 @@ final class AgentSession {
             request.isBeingChecked = owner?.agentAsked(self, requestID: request.id, text: text) ?? false
         }
         switch request.kind {
-        case .message: work.openQuestion = request
+        case .message:
+            work.openQuestion = request
+            work.answeredQuestion = nil
         // Claude has moved on to another decision.
-        case .questions, .plan: work.openQuestion = nil
+        case .questions, .plan:
+            work.openQuestion = nil
+            work.answeredQuestion = nil
         case .permission, .start: break
         }
         show(request)
@@ -644,9 +676,10 @@ final class AgentSession {
 
     // MARK: - Stopping
 
-    /// Ends the current turn and keeps the conversation. With `ending`, ends the process too.
+    /// Ends the current turn and keeps the conversation. With `ending`, ends the process too, and also if
+    /// Claude has arranged to come back to this: it would start again with nobody having asked.
     func stop(by actor: Requester, ending: Bool) {
-        endsAfterTurn = endsAfterTurn || ending
+        endsAfterTurn = endsAfterTurn || ending || checkBacks.last != nil
         if stopping != nil { return }
         if isTurnOpen, let process {
             stopping = Stopping(actor: actor, dropped: Set(work.outbox.map(\.id) + inFlight))
@@ -676,7 +709,11 @@ final class AgentSession {
             let hadStarted = work.start == nil
             dropQueued(Set(work.outbox.map(\.id)))
             showStopped(by: actor, hadStarted ? "Stopped by \(actor.nameAtEnd)" : "Stopped by \(actor.nameAtEnd) before it started")
-        case .finished, .failed, .stopped: break
+        case .finished, .failed, .stopped:
+            if agent.isScheduled == true {
+                transcript.add(.note("Stopped by \(actor.nameAtEnd). It won’t come back to this by itself."), at: now())
+                owner?.record(.stopped, "\(actor.name) stopped what \(agent.title) had planned for later", agent: agent.id, trigger: actor.triggerID)
+            }
         }
         if endsAfterTurn { endProcess() }
     }
@@ -696,6 +733,8 @@ final class AgentSession {
     private func showStopped(by actor: Requester?, _ activity: String, deed: String = "stopped") {
         work.queuedAt = nil
         work.openQuestion = nil
+        work.answeredQuestion = nil
+        givenYes = nil
         update {
             $0.state = .stopped
             $0.request = nil
@@ -1114,6 +1153,7 @@ final class AgentSession {
         isTurnOpen = false
         lastResult = nil
         givenYes = nil
+        showCheckBacks()
         stopping?.timer?.cancel()
         stopping = nil
         finishDrafts()
@@ -1197,6 +1237,11 @@ final class AgentSession {
         }
     }
 
+    private func showCheckBacks() {
+        let isScheduled = process != nil && checkBacks.last.map { $0 > now() } == true
+        update(touching: false) { $0.isScheduled = isScheduled ? true : nil }
+    }
+
     private func processExited(_ exit: ClaudeProcess.Exit) {
         let wasEnding = endsAfterTurn
         let result = lastResult
@@ -1205,8 +1250,10 @@ final class AgentSession {
         idleTimer?.cancel()
         inFlight = []
         backgroundTasks = []
+        checkBacks = CheckBacks()
         for id in Array(controls.keys) { finishControl(id, .failure(HostError("Claude Code quit before it could do that."))) }
         guard !isQuitting else { return }
+        showCheckBacks()
         defer { owner?.processEnded(self) }
 
         guard isTurnOpen else { return }
@@ -1214,6 +1261,11 @@ final class AgentSession {
             dropQueued(stopping.dropped)
             closeTurn(tools: .failed)
             showInterrupted(by: stopping.actor)
+            if !work.outbox.isEmpty {
+                // Said after Stop, so it still counts.
+                setWorking("Starting Claude Code")
+                wake()
+            }
         } else if !prompts.isEmpty {
             // The question outlives the process: it is answered with a message to a new one.
             prompts = []

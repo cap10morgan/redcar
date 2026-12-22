@@ -198,7 +198,7 @@ import Testing
 
     @Test func noMoreThanThreeAutomaticAnswersInARow() async throws {
         try await withHost(TestHost()) { host in
-            try await host.add(Trigger(name: "Again", isOn: true, when: asking("anything"), then: .reply(text: "then ask Again?")))
+            for name in 1...4 { try await host.add(Trigger(name: "Again \(name)", isOn: true, when: asking("anything"), then: .reply(text: "then ask Again?"))) }
             let id = try await host.start("ask Again?")
             try await host.wait("the limit") { host.agent(id).state == .waiting && host.decisions.count == 3 && host.agent(id).request?.summary == "Again?" }
             try await Task.sleep(for: .milliseconds(200))
