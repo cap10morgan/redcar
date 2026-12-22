@@ -109,7 +109,8 @@ struct Composer: View {
         switch agent.state {
         case .waiting:
             if case .message = agent.request?.kind { "Answer" } else { "Message" }
-        case .working, .queued: "Add something while it works"
+        case .working: "Add something while it works"
+        case .queued: "Add something before it starts"
         case .finished: "Ask for something else"
         case .failed, .stopped: "Reply to carry on"
         }
