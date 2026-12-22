@@ -26,6 +26,7 @@ struct ShipSheet: View {
                         ContentUnavailableView("Can’t commit or push", systemImage: "arrow.triangle.branch", description: Text(problem))
                     } else {
                         Form {
+                            leftBehindSection
                             commitSection(plan)
                             pushSection(plan)
                             pullRequestSection(plan)
@@ -61,6 +62,22 @@ struct ShipSheet: View {
 
     // MARK: Steps
 
+    /// First, so nobody takes a finished push for everything being pushed.
+    @ViewBuilder private var leftBehindSection: some View {
+        let left = UnpushedWords.leftBehind(agent.unpushed)
+        if !left.isEmpty {
+            Section {
+                ForEach(left, id: \.self) { text in
+                    Label { Text(text) } icon: { Image(systemName: UnpushedWords.symbol).foregroundStyle(Color.unpushed) }
+                }
+            } header: {
+                Text("Not pushed by the steps below")
+            } footer: {
+                Text("You can ask the agent to do it.")
+            }
+        }
+    }
+
     private func commitSection(_ plan: ShipPlan) -> some View {
         Section {
             if plan.uncommittedFiles.isEmpty {
@@ -91,7 +108,7 @@ struct ShipSheet: View {
         Section {
             if let remote = plan.remote {
                 if plan.unpushedCommits.isEmpty {
-                    if plan.uncommittedFiles.isEmpty { Done("Everything is pushed") } else { Text("Nothing to push until you commit").foregroundStyle(.secondary) }
+                    if plan.uncommittedFiles.isEmpty { Done("Everything on \(plan.branch) is pushed") } else { Text("Nothing to push until you commit").foregroundStyle(.secondary) }
                 } else {
                     Text("Sends \(commits(plan.unpushedCommits.count)) to \(name(plan.branch)) at \(name(remote)).")
                     ForEach(Array(plan.unpushedCommits.enumerated()), id: \.offset) { _, subject in

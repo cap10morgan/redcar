@@ -78,6 +78,7 @@ extension GitWorker {
             var commits = Set(try await git.commits(on: tips, notOn: base.map { [$0.ref] } ?? []))
             commits.formUnion(try await git.commits(on: tips, notOn: [], since: question.since))
             found.commits = commits.count
+            if isThere { found.away = try await git.count(of: commits, awayFrom: tips) }
             return found
         }
         let shared = await git.sharedFolder()
@@ -97,6 +98,7 @@ extension GitWorker {
             for tip in tips where !(try await git.commits(on: [tip], notOn: pushed, most: 1)).isEmpty {
                 if await memory.isKnownApart(tip, from: start) { continue }
                 found.commits = commits.count
+                if isThere { found.away = try await git.count(of: Set(commits), awayFrom: tips) }
                 tell(.early(found))
                 if await isSquashed(tip, into: start, in: git) {
                     // It stays true, whatever happens to the default branch later.
@@ -109,6 +111,7 @@ extension GitWorker {
             commits = try await git.commits(on: tips, notOn: pushed)
         }
         found.commits = commits.count
+        found.away = isThere ? try await git.count(of: Set(commits), awayFrom: tips) : 0
         return found
     }
 
@@ -224,6 +227,13 @@ private extension Git {
         // Without the last word git takes a file called "head" for a commit. Objects can be cleaned away.
         let output = try await text(["rev-list", "--ignore-missing", "--max-count=\(most)"] + since + tips + (others.isEmpty ? [] : ["--not"] + others) + ["--"])
         return output.split(separator: "\n").map(String.init)
+    }
+
+    /// How many of `commits`, all of them on `tips`, aren't on what is checked out.
+    func count(of commits: Set<String>, awayFrom tips: [String]) async throws -> Int {
+        guard !commits.isEmpty else { return 0 }
+        guard let head = await commit("HEAD") else { return commits.count }
+        return tips == [head] ? 0 : commits.intersection(try await self.commits(on: tips, notOn: [head])).count
     }
 
     /// As `base()`, also when the only remote isn't called origin.

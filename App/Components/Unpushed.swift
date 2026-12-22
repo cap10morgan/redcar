@@ -20,10 +20,23 @@ enum UnpushedWords {
     private static func parts(_ unpushed: Agent.Unpushed) -> [String] {
         var parts: [String] = []
         if unpushed.files > 0 { parts.append("\(unpushed.files == 1 ? "1 file" : "\(unpushed.files) files") not committed") }
-        if unpushed.commits > 0 { parts.append(unpushed.commits == 1 ? "1 commit" : "\(unpushed.commits) commits") }
+        if unpushed.commits > unpushed.away { parts.append(commits(unpushed.commits - unpushed.away)) }
+        if unpushed.away > 0 { parts.append(commits(unpushed.away) + " on another branch") }
         if unpushed.stashes > 0 { parts.append(unpushed.stashes == 1 ? "1 stash" : "\(unpushed.stashes) stashes") }
         if unpushed.inside > 0 { parts.append("work in \(unpushed.inside == 1 ? "a repository" : "\(unpushed.inside) repositories") inside it") }
         return parts
+    }
+
+    private static func commits(_ count: Int) -> String { count == 1 ? "1 commit" : "\(count) commits" }
+
+    /// What committing and pushing in the folder leaves behind, and what to do about each.
+    static func leftBehind(_ unpushed: Agent.Unpushed?) -> [String] {
+        guard let unpushed else { return [] }
+        var left: [String] = []
+        if unpushed.away > 0 { left.append("\(commits(unpushed.away)) on another branch. Check that branch out to push \(unpushed.away == 1 ? "it" : "them").") }
+        if unpushed.stashes > 0 { left.append(unpushed.stashes == 1 ? "1 stash. Git can’t push it until it is applied and committed." : "\(unpushed.stashes) stashes. Git can’t push them until they are applied and committed.") }
+        if unpushed.inside > 0 { left.append("Work in \(unpushed.inside == 1 ? "a repository" : "\(unpushed.inside) repositories") inside this folder. Each has to be pushed by itself.") }
+        return left
     }
 
     /// The same for an agent's page. An agent without a folder of its own shares one, and what is in it may not be its work.
@@ -53,11 +66,12 @@ struct UnpushedBar: View {
                     Image(systemName: UnpushedWords.symbol)
                 }
                 .accessibilityElement(children: .combine)
-                Button(isCompact ? "Push…" : "Commit and Push…", action: ship)
+                let canBeSent = agent.unpushed?.canBeSent == true
+                Button(!canBeSent ? "Details…" : isCompact ? "Push…" : "Commit and Push…", action: ship)
                     .buttonStyle(.bordered)
                     .tint(.white)
                     .fixedSize()
-                    .accessibilityLabel("Commit and Push")
+                    .accessibilityLabel(canBeSent ? "Commit and Push" : "Details of what isn’t pushed")
             }
             .font(.callout)
             .foregroundStyle(.white)

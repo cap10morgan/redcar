@@ -58,7 +58,7 @@ import Testing
         try box.write("x", to: "x", in: tree.path)
         try await box.commitAll("Work", in: tree.path)
         try await box.git("checkout", "-q", "--detach", "origin/main", in: tree.path)
-        #expect(try await look(box, tree.path, tree.branch) == .init(files: 0, commits: 1))
+        #expect(try await look(box, tree.path, tree.branch) == .init(files: 0, commits: 1, away: 1), "pushing from here would leave it behind")
         #expect(try await look(box, tree.path, nil, since: .now.addingTimeInterval(60)) == .init(files: 0, commits: 0))
     }
 
@@ -197,7 +197,10 @@ import Testing
         try box.write("put away", to: "list.txt")
         #expect(try await shared()?.files == 1)
         try await box.git("stash")
-        #expect(try await shared() == .init(files: 0, commits: 2, stashes: 1))
+        #expect(try await shared() == .init(files: 0, commits: 2, away: 2, stashes: 1))
+        try await box.git("checkout", "-q", "feature")
+        #expect(try await shared() == .init(files: 0, commits: 2, away: 1, stashes: 1))
+        try await box.git("checkout", "-q", "main")
         // Another agent of the same repository has nothing to do with any of it.
         let tree = try await worktree(box)
         #expect(try await look(box, tree.path, tree.branch, since: start)?.isEmpty == true)
