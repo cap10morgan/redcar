@@ -8,13 +8,6 @@ public protocol IdentityStore: Sendable {
     func identity() throws -> DeviceIdentity
 }
 
-/// For tests and previews.
-public final class MemoryIdentityStore: IdentityStore {
-    private let kept = DeviceIdentity()
-    public init() {}
-    public func identity() -> DeviceIdentity { kept }
-}
-
 /// Keeps the key in a file only the user can read. For trying Redcar out in a folder of its own,
 /// where it must neither use nor disturb this device's real key.
 public struct FileIdentityStore: IdentityStore {
@@ -32,8 +25,9 @@ public struct FileIdentityStore: IdentityStore {
     }
 }
 
-/// Keeps the key in the Keychain: only on this device, never in iCloud or in a backup that is
-/// restored elsewhere, and readable once the device was unlocked after starting up.
+/// Keeps the key in the Keychain, never in iCloud, and readable once the device was unlocked after
+/// starting up. It stays on this device, except in a Mac app without a developer team: the login
+/// keychain is a file that backups contain and that moves to a new Mac with the account.
 public struct KeychainIdentityStore: IdentityStore {
     private let service: String
     private static let account = "device-key"

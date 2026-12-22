@@ -25,13 +25,6 @@ public struct SummaryWriter: SummaryWriting {
         self.now = now
     }
 
-    /// The start of the previous working day: Friday, on a Monday.
-    public static func previousWorkday(before date: Date, workdays: Set<Int> = Trigger.Schedule.workdays, calendar: Calendar = .autoupdatingCurrent) -> Date {
-        let today = calendar.startOfDay(for: date)
-        let earlier = (1...7).compactMap { calendar.date(byAdding: .day, value: -$0, to: today) }
-        return earlier.first { workdays.contains(calendar.component(.weekday, from: $0)) } ?? earlier.first ?? today
-    }
-
     public func write(since: Date, agents: [Agent], recent: [Activity], waitsForNetwork: Bool) async throws -> MorningSummary {
         let date = now()
         let earliest = calendar.date(byAdding: .day, value: -SummaryFacts.lookbackDays, to: calendar.startOfDay(for: date)) ?? since
