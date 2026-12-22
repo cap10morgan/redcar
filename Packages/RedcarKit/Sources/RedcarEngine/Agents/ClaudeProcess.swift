@@ -58,7 +58,7 @@ final class ClaudeProcess: Sendable {
     private let continuation: AsyncStream<Event>.Continuation
     private let process: Mutex<Process>
     private let input: Input
-    private let hasExited: Flag
+    private let family: ProcessFamily
 
     init(_ launch: Launch) throws {
         var isFolder: ObjCBool = false
@@ -91,10 +91,11 @@ final class ClaudeProcess: Sendable {
             errorTail.withLock { $0 = ($0 + chunk).suffix(8_000) }
         }
         let input = input
-        let hasExited = Flag()
-        self.hasExited = hasExited
+        let family = ProcessFamily()
+        self.family = family
         process.terminationHandler = { process in
-            hasExited.raise()
+            // Before anyone hears of the exit: Redcar may be waiting for it to quit itself.
+            family.killSurvivors()
             let status = process.terminationStatus
             // Something Claude started may still hold the pipes open, so don't wait for the end of
             // file: everything Claude itself wrote is already in them.
@@ -140,52 +141,49 @@ final class ClaudeProcess: Sendable {
 
     /// Asks it to end, then insists. Also ends anything it started that outlives it.
     func terminate(insistAfter grace: Duration = .seconds(4)) {
-        guard !hasExited.isRaised else { return }
-        let pid = processID, hasExited = hasExited
-        let family = ProcessFamily(of: pid)
-        process.withLock { $0.terminate() }
-        DispatchQueue.global(qos: .userInitiated).async {
-            let deadline = ContinuousClock.now + grace
-            while !hasExited.isRaised, ContinuousClock.now < deadline { usleep(20_000) }
-            if !hasExited.isRaised { kill(pid, SIGKILL) }
-            family.killSurvivors()
+        process.withLock { process in
+            guard process.isRunning else { return }
+            family.remember(descendantsOf: processID)
+            process.terminate()
         }
-    }
-
-    private final class Flag: Sendable {
-        private let state = Mutex(false)
-        var isRaised: Bool { state.withLock { $0 } }
-        func raise() { state.withLock { $0 = true } }
+        let grace = Double(grace.components.seconds) + Double(grace.components.attoseconds) / 1e18
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + grace) { [family] in family.killRoot() }
     }
 }
 
-/// The descendants of a process at one moment. Tools Claude runs are put in groups of their own,
-/// so killing Claude alone, or its group, would leave them behind.
-private struct ProcessFamily: Sendable {
+/// A process that was told to end, and its descendants at that moment. Tools Claude runs are put in
+/// groups of their own, so killing Claude alone, or its group, would leave them behind.
+private final class ProcessFamily: Sendable {
     private struct Member: Sendable {
         var pid: pid_t
         /// Told apart from a later process that got the same number.
         var started: UInt64
+
+        func kill() {
+            if ProcessFamily.startTime(of: pid) == started { _ = Darwin.kill(pid, SIGKILL) }
+        }
     }
 
-    private var members: [Member] = []
+    private let members = Mutex<(root: Member?, others: [Member])>((nil, []))
 
-    init(of root: pid_t) {
+    func remember(descendantsOf root: pid_t) {
         var pending = [root]
         var seen: Set<pid_t> = [root]
+        var found: [Member] = []
         while let parent = pending.popLast() {
             for child in Self.children(of: parent) where seen.insert(child).inserted {
                 pending.append(child)
-                if let started = Self.startTime(of: child) { members.append(Member(pid: child, started: started)) }
+                if let started = Self.startTime(of: child) { found.append(Member(pid: child, started: started)) }
             }
+        }
+        members.withLock { members in
+            members.root = Self.startTime(of: root).map { Member(pid: root, started: $0) }
+            members.others += found
         }
     }
 
-    func killSurvivors() {
-        for member in members where Self.startTime(of: member.pid) == member.started {
-            kill(member.pid, SIGKILL)
-        }
-    }
+    func killRoot() { members.withLock(\.root)?.kill() }
+    func killSurvivors() { members.withLock(\.others).forEach { $0.kill() } }
 
     private static func children(of pid: pid_t) -> [pid_t] {
         var capacity = 64

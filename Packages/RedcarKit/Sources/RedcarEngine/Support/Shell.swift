@@ -208,21 +208,15 @@ public actor UserEnvironment {
 
     private func ask() {
         isAsking = true
-        let (answered, answer) = AsyncStream.makeStream(of: Never.self)
-        waiting = Task { for await _ in answered {} }
-        Task {
+        let asking = Task {
             found = await Self.load(shell, limit: limit).map(Self.complete)
             isAsking = false
             nextTry = .now + pause
-            answer.finish()
             guard found == nil else { return }
             report?("Your shell didn’t answer, so agents and triggers run without the settings from its startup files. Redcar keeps trying.")
             report = nil
         }
-        Task { [patience] in
-            try? await Task.sleep(for: patience)
-            answer.finish()
-        }
+        waiting = Task { [patience] in await asking.wait(atMost: patience) }
     }
 
     private static func load(_ shell: String?, limit: Duration) async -> [String: String]? {

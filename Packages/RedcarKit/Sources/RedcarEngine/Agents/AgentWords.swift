@@ -172,6 +172,9 @@ enum AgentWords {
         case "max_turns": return "It reached its limit on turns."
         default: break
         }
+        if result.apiStatus == 401 || result.text?.trimmed.hasPrefix("Not logged in") == true {
+            return "Claude Code isn’t signed in. Run “claude” in Terminal and sign in, then press Resume."
+        }
         let said = [result.text] + result.errors.map { $0.hasPrefix("[ede_diagnostic]") ? nil : $0 }
         return said.compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }
             ?? "Claude Code reported an error without saying what went wrong."

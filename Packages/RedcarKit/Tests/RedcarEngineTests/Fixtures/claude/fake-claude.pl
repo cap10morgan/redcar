@@ -10,7 +10,7 @@ print $log $json->encode({ args => [@ARGV], pid => $$, states => $ENV{CLAUDE_COD
 my %arg; for my $i (0 .. $#ARGV) { $arg{$ARGV[$i]} = $ARGV[$i + 1] if $ARGV[$i] =~ /^--/ }
 my $session = $arg{'--resume'} // $arg{'--session-id'};
 my $mode = ($arg{'--permission-mode'} // 'default') eq 'manual' ? 'default' : $arg{'--permission-mode'};
-my ($n, $cost, $busy, $deaf, @queue, @replay, %pending) = (0, 0, 0, 0);
+my ($n, $cost, $busy, $deaf, $lingers, @queue, @replay, %pending) = (0, 0, 0, 0, 0);
 $SIG{TERM} = sub { exit 143 unless $deaf };
 
 sub out { print $json->encode($_[0]), "\n" }
@@ -65,12 +65,18 @@ sub act { my $c = shift;
     elsif ($c =~ /^write/) { request('Write', { file_path => '/tmp/a.txt', content => 'hi' }, { type => 'setMode', mode => 'acceptEdits', destination => 'session' }) }
     elsif ($c =~ /^plan (.*)/s) { request('ExitPlanMode', { plan => $1 }) }
     elsif ($c =~ /^deaf/) { $deaf = 1; tool('Bash', { command => 'sleep 100', description => 'Wait a long time' }) }
+    elsif ($c =~ /^linger/) { $lingers = 1; tool('Bash', { command => 'make test', description => 'Run the tests' }) }
     elsif ($c =~ /^slow/) { text('Working on it'); tool('Bash', { command => 'make test', description => 'Run the tests' }) }
     elsif ($c =~ /^crash/) { text('About to go'); print STDERR "something broke badly\n"; exit 1 }
     elsif ($c =~ /^error (.*)/s) { result($1, is_error => JSON::PP::true, terminal_reason => 'api_error') }
     elsif ($c =~ /^limit (\d+)/) { out({ type => 'rate_limit_event', rate_limit_info => { status => 'rejected', resetsAt => $1 + 0, rateLimitType => 'five_hour', isUsingOverage => JSON::PP::false } }); result('Limit reached', is_error => JSON::PP::true, terminal_reason => 'api_error') }
     elsif ($c =~ /^subagent/) { sys('background_tasks_changed', tasks => [{ task_id => 'b1', task_type => 'local_agent', description => 'Look around' }]); result(text('Started one')); sleep 0.3;
         sys('background_tasks_changed', tasks => []); begin({ message => { content => 'say All done' } }) }
+    # Ends its turn with a question, then takes a turn by itself, as after a background command.
+    elsif ($c =~ /^aside (\w+) (.*)/s) { my $then = $1; result(text($2)); sleep 0.3; $busy = 1; sys('session_state_changed', state => 'running'); sys('init', session_id => $session, permissionMode => $mode, model => 'claude-fake');
+        $then eq 'dies' ? exit 1 : act({ quietly => 'say The command is done', asks => 'say Never mind. Shall I go on?', permits => 'permit ls', works => 'slow', fails => 'error Overloaded' }->{$then}) }
+    elsif ($c =~ /^schedule (\{.*\})/s) { my $input = $json->decode($1); my $name = delete $input->{tool}; my $says = delete $input->{says}; tool_done(tool($name, $input), $says); result(text('Scheduled')) }
+    elsif ($c =~ /^detach/) { my $pid = fork; if (!$pid) { setpgrp(0, 0); $SIG{TERM} = 'IGNORE'; close STDIN; close STDOUT; close STDERR; sleep 60; exit } print $log $json->encode({ child => $pid }), "\n"; tool('Bash', { command => 'make test', description => 'Run the tests' }) }
     elsif ($c =~ /^delegate/) { sys('background_tasks_changed', tasks => [{ task_id => 'b2', task_type => 'local_agent', description => 'Take for ever' }]); result(text('Started one')) }
     elsif ($c =~ /^quiet/) { $busy = 0; sys('session_state_changed', state => 'idle') }
     elsif ($c =~ /^replay (\w+)/) { open(my $in, '<', "$ENV{FAKE_CAPTURES}/$1.jsonl") or die; @replay = <$in>; replay() }
@@ -92,6 +98,7 @@ while (my $line = <STDIN>) {
         next if $deaf;
         my ($id, $r) = ($m->{request_id}, $m->{request}); my %body;
         if ($r->{subtype} eq 'interrupt') {
+            sleep 0.5 if $lingers;
             my @gone = $r->{cancel_queued} ? splice(@queue) : ();
             lifecycle($_, 'cancelled') for @gone;
             out({ type => 'control_cancel_request', request_id => $_ }) for keys %pending; %pending = ();

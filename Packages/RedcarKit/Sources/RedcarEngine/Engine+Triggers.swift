@@ -129,7 +129,7 @@ extension Engine {
 
     // MARK: - Moments in an agent's life
 
-    func agentAsked(_ session: AgentSession, requestID: String, text: String) {
+    func agentAsked(_ session: AgentSession, requestID: String, text: String) -> Bool {
         respond(to: session, .asks, text: text, requestID: requestID)
     }
 
@@ -137,18 +137,18 @@ extension Engine {
         respond(to: session, moment, text: text, requestID: nil)
     }
 
-    /// Finds the trigger that fits, if any, and does what it says.
-    private func respond(to session: AgentSession, _ moment: Trigger.AgentCondition.Moment, text: String, requestID: String?) {
-        guard !isShuttingDown else { return }
+    /// Finds the trigger that fits, if any, and does what it says. Returns false if there is none to choose from.
+    @discardableResult
+    private func respond(to session: AgentSession, _ moment: Trigger.AgentCondition.Moment, text: String, requestID: String?) -> Bool {
+        guard !isShuttingDown else { return false }
         let candidates = candidates(for: moment, session)
-        guard !candidates.isEmpty else { return }
+        guard !candidates.isEmpty else { return false }
         let agent = session.agent, turn = session.turnNumber
-        if let requestID { session.setBeingChecked(true, requestID: requestID) }
         Task { [weak self] in
             guard let self else { return }
             let match = await self.watcher.match(moment, text: text, agent: agent, among: candidates)
             // Whatever comes of it, the question is the person's again unless it is answered right here.
-            defer { if let requestID { session.setBeingChecked(false, requestID: requestID) } }
+            defer { if let requestID { session.answerWasSought(requestID: requestID) } }
             guard let match, !self.isShuttingDown, self.sessions[agent.id] === session,
                   // Deciding can take seconds. It may have been turned off or changed meanwhile.
                   let trigger = self.state.triggers.first(where: { $0.id == match.id })?.trigger, trigger.isOn, trigger == match
@@ -157,7 +157,7 @@ extension Engine {
             if let requestID, session.agent.request?.id != requestID { return }
 
             if case .reply(let answer) = trigger.then {
-                guard session.turnNumber == turn else { return }
+                guard requestID != nil || session.turnNumber == turn else { return }
                 self.reply(to: session, with: answer, trigger, requestID: requestID)
             } else {
                 let event = TriggerEvent(
@@ -168,6 +168,7 @@ extension Engine {
                 self.act(trigger, event, lineage: session.work.lineage + [trigger.id])
             }
         }
+        return true
     }
 
     private func candidates(for moment: Trigger.AgentCondition.Moment, _ session: AgentSession) -> [Trigger] {

@@ -42,6 +42,8 @@ struct PendingWork: Codable, Sendable {
     /// The last thing it asked that a standing answer could cover, kept after it is answered:
     /// people decide to "always answer like this" with the answer already given.
     var lastQuestion: String?
+    /// A question it ended a turn with, until someone answers it, even while something else goes on.
+    var openQuestion: Agent.Request?
     /// Its place in the queue, while queued.
     var queuedAt: Date?
 
