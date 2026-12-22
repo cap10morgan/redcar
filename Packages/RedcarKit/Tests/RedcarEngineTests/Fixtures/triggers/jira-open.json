@@ -1,0 +1,5 @@
+{"isLast":true,"issues":[
+{"key":"ABC-2","fields":{"summary":"Export page","updated":"2026-12-18T09:00:00.000-0700","status":{"name":"In Progress","statusCategory":{"key":"indeterminate"}},"issuelinks":[]}},
+{"key":"ABC-3","fields":{"summary":"Billing webhooks","updated":"2026-12-18T09:00:00.000-0700","status":{"name":"In Progress","statusCategory":{"key":"indeterminate"}},"issuelinks":[{"type":{"inward":"is blocked by"},"inwardIssue":{"key":"OPS-9","fields":{"status":{"name":"To Do","statusCategory":{"key":"new"}}}}}]}},
+{"key":"ABC-4","fields":{"summary":"SSO for admins","updated":"2026-12-18T09:00:00.000-0700","status":{"name":"Blocked","statusCategory":{"key":"new"}},"issuelinks":[]}},
+{"key":"ABC-5","fields":{"summary":"Someday","updated":"2026-12-18T09:00:00.000-0700","status":{"name":"To Do","statusCategory":{"key":"new"}},"issuelinks":[{"type":{"inward":"is blocked by"},"inwardIssue":{"key":"OPS-9","fields":{"status":{"name":"To Do","statusCategory":{"key":"new"}}}}}]}}]}

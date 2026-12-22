@@ -1,0 +1,4 @@
+{"isLast":true,"issues":[{"key":"ABC-1","fields":{"summary":"Login loop on Safari","status":{"name":"Done","statusCategory":{"key":"done"}}},"changelog":{"histories":[
+{"created":"2026-12-18T23:30:00.000-0700","author":{"accountId":"me1"},"items":[{"field":"status","fromString":"In Review","toString":"Done"}]},
+{"created":"2026-12-18T09:00:00.000-0700","author":{"accountId":"me1"},"items":[{"field":"assignee","fromString":"a","toString":"b"},{"field":"status","fromString":"In Progress","toString":"In Review"}]},
+{"created":"2026-12-19T09:00:00.000-0700","author":{"accountId":"other"},"items":[{"field":"status","fromString":"Done","toString":"To Do"}]}]}}]}
