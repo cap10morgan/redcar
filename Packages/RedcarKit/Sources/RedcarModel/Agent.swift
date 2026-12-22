@@ -1,0 +1,310 @@
+import Foundation
+
+/// One Claude Code conversation doing one job.
+public struct Agent: Codable, Hashable, Identifiable, Sendable {
+    /// In the order the UI lists them.
+    public enum State: String, Codable, Hashable, Sendable, CaseIterable {
+        case waiting, working, queued, finished, failed, stopped
+    }
+
+    /// Why the agent exists.
+    public enum Reason: Codable, Hashable, Sendable {
+        /// Someone started it by hand. `device` is nil for the host itself.
+        case person(device: String?)
+        case trigger(id: Trigger.ID, name: String, event: String, url: URL?)
+    }
+
+    public var id: UUID
+    public var title: String
+    public var reason: Reason
+    public var state: State
+    /// What it is doing now, or how it ended. One line, always filled in.
+    public var activity: String
+    /// Set exactly when `state` is `.waiting`.
+    public var request: Request?
+    /// The final answer of the last turn, or why it failed.
+    public var outcome: String?
+    public var projectPath: String
+    /// Where it really works: the project, or its own worktree.
+    public var workingPath: String
+    public var branch: String?
+    public var model: String?
+    public var effort: Effort?
+    public var permissionMode: PermissionMode
+    public var createdAt: Date
+    public var updatedAt: Date
+    /// Finished or failed since anyone last looked.
+    public var isUnread: Bool
+    public var costUSD: Double?
+    public var changes: ChangeCount?
+    /// The pull request for `branch`, once there is one.
+    public var pullRequest: PullRequest?
+    /// How full Claude's context window is, 0 to 1.
+    public var contextUsed: Double?
+    /// Claude's usage limit was hit; it can carry on after this.
+    public var limitedUntil: Date?
+    /// Messages sent while it was working that it hasn't picked up yet.
+    public var queuedMessages: [String]
+    /// `claude --resume` id, once known.
+    public var claudeSession: String?
+
+    public init(id: UUID = UUID(), title: String, reason: Reason, state: State, activity: String, request: Request? = nil, outcome: String? = nil, projectPath: String, workingPath: String? = nil, branch: String? = nil, model: String? = nil, effort: Effort? = nil, permissionMode: PermissionMode = .acceptEdits, createdAt: Date = .now, updatedAt: Date = .now, isUnread: Bool = false, costUSD: Double? = nil, changes: ChangeCount? = nil, pullRequest: PullRequest? = nil, contextUsed: Double? = nil, limitedUntil: Date? = nil, queuedMessages: [String] = [], claudeSession: String? = nil) {
+        self.id = id
+        self.title = title
+        self.reason = reason
+        self.state = state
+        self.activity = activity
+        self.request = request
+        self.outcome = outcome
+        self.projectPath = projectPath
+        self.workingPath = workingPath ?? projectPath
+        self.branch = branch
+        self.model = model
+        self.effort = effort
+        self.permissionMode = permissionMode
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.isUnread = isUnread
+        self.costUSD = costUSD
+        self.changes = changes
+        self.pullRequest = pullRequest
+        self.contextUsed = contextUsed
+        self.limitedUntil = limitedUntil
+        self.queuedMessages = queuedMessages
+        self.claudeSession = claudeSession
+    }
+
+    public var projectName: String { (projectPath as NSString).lastPathComponent }
+
+    /// What a waiting agent needs from the user.
+    public struct Request: Codable, Hashable, Identifiable, Sendable {
+        public enum Kind: Codable, Hashable, Sendable {
+            /// A trigger wants to start this agent and was told to ask first.
+            case start(prompt: String)
+            /// Claude asked one or more questions with choices.
+            case questions([Question])
+            case permission(Permission)
+            /// Claude finished planning and wants a yes before changing anything.
+            case plan(String)
+            /// Claude ended its turn with a question in plain words.
+            case message(String)
+        }
+
+        /// Changes with every request, so a late answer can't land on a newer question.
+        public var id: String
+        public var kind: Kind
+
+        public init(id: String = UUID().uuidString, kind: Kind) {
+            self.id = id
+            self.kind = kind
+        }
+
+        /// The request as one line of text.
+        public var summary: String {
+            switch kind {
+            case .start: "Wants to start"
+            case .questions(let questions): questions.first?.text ?? "Has a question"
+            case .permission(let permission): "Wants to use \(permission.tool)"
+            case .plan: "Has a plan for you to approve"
+            case .message(let text): text
+            }
+        }
+    }
+
+    public struct Question: Codable, Hashable, Identifiable, Sendable {
+        public struct Option: Codable, Hashable, Identifiable, Sendable {
+            public var label: String
+            public var detail: String
+            public var id: String { label }
+            public init(label: String, detail: String = "") {
+                self.label = label
+                self.detail = detail
+            }
+        }
+
+        public var text: String
+        public var header: String
+        public var options: [Option]
+        public var allowsSeveral: Bool
+        public var id: String { text }
+
+        public init(text: String, header: String = "", options: [Option], allowsSeveral: Bool = false) {
+            self.text = text
+            self.header = header
+            self.options = options
+            self.allowsSeveral = allowsSeveral
+        }
+    }
+
+    public struct Permission: Codable, Hashable, Sendable {
+        public var tool: String
+        /// The command, path or address, in full. Never shortened: people approve what they can read.
+        public var detail: String
+        /// What "Always allow" would allow, as Claude Code words the rule. Nil if it offers none.
+        public var alwaysRule: String?
+
+        public init(tool: String, detail: String, alwaysRule: String? = nil) {
+            self.tool = tool
+            self.detail = detail
+            self.alwaysRule = alwaysRule
+        }
+    }
+
+    public struct PullRequest: Codable, Hashable, Sendable {
+        public enum State: String, Codable, Hashable, Sendable { case draft, open, merged, closed }
+        public enum Checks: String, Codable, Hashable, Sendable { case none, running, passed, failed }
+        public enum Review: String, Codable, Hashable, Sendable { case none, waiting, approved, changesRequested }
+        public var number: Int
+        public var url: URL
+        public var state: State
+        public var checks: Checks
+        public var review: Review
+        public init(number: Int, url: URL, state: State, checks: Checks = .none, review: Review = .none) {
+            self.number = number
+            self.url = url
+            self.state = state
+            self.checks = checks
+            self.review = review
+        }
+    }
+
+    public struct ChangeCount: Codable, Hashable, Sendable {
+        public var files: Int
+        public var added: Int
+        public var removed: Int
+        public init(files: Int, added: Int, removed: Int) {
+            self.files = files
+            self.added = added
+            self.removed = removed
+        }
+    }
+}
+
+/// How a person (or a standing answer) responds to an agent.
+public enum Reply: Codable, Hashable, Sendable {
+    /// A message. Also answers a question in the user's own words.
+    case text(String, images: [Data] = [])
+    /// Chosen option labels, or typed text, by question text.
+    case answers([String: [String]])
+    /// Yes to a start request or a permission.
+    case allow
+    /// Yes, and add the rule Claude Code suggested.
+    case allowAlways
+    case deny(reason: String?)
+}
+
+/// One entry in an agent's conversation. Entries are updated in place by `id`.
+public struct TranscriptItem: Codable, Hashable, Identifiable, Sendable {
+    public enum Kind: Codable, Hashable, Sendable {
+        /// `answeredBy` is the trigger that replied, when it wasn't a person.
+        case user(text: String, answeredBy: String?, imageCount: Int)
+        case assistant(text: String)
+        case tool(ToolUse)
+        case note(String)
+        case problem(String)
+    }
+
+    public struct ToolUse: Codable, Hashable, Sendable {
+        public enum Status: String, Codable, Hashable, Sendable { case running, done, failed, denied }
+        public var name: String
+        public var detail: String
+        public var status: Status
+        public var output: String?
+        public init(name: String, detail: String, status: Status, output: String? = nil) {
+            self.name = name
+            self.detail = detail
+            self.status = status
+            self.output = output
+        }
+    }
+
+    public var id: String
+    public var date: Date
+    public var kind: Kind
+
+    public init(id: String = UUID().uuidString, date: Date = .now, kind: Kind) {
+        self.id = id
+        self.date = date
+        self.kind = kind
+    }
+}
+
+/// What an agent changed in its working folder.
+public struct Changes: Codable, Hashable, Sendable {
+    public enum Scope: String, Codable, Hashable, Sendable, CaseIterable {
+        /// Everything since the branch left its base, committed or not.
+        case branch
+        case uncommitted
+    }
+
+    public struct File: Codable, Hashable, Identifiable, Sendable {
+        public enum Status: String, Codable, Hashable, Sendable { case added, modified, deleted, renamed }
+        public var path: String
+        public var status: Status
+        public var added: Int
+        public var removed: Int
+        /// Unified diff text. Nil when binary or too large to show.
+        public var diff: String?
+        public var id: String { path }
+        public init(path: String, status: Status, added: Int, removed: Int, diff: String?) {
+            self.path = path
+            self.status = status
+            self.added = added
+            self.removed = removed
+            self.diff = diff
+        }
+    }
+
+    public var base: String
+    public var files: [File]
+    /// Why there is nothing to show, for example "Not a git repository".
+    public var note: String?
+
+    public init(base: String = "", files: [File] = [], note: String? = nil) {
+        self.base = base
+        self.files = files
+        self.note = note
+    }
+}
+
+/// Everything the user should see before committing, pushing or opening a pull request.
+public struct ShipPlan: Codable, Hashable, Sendable {
+    public var branch: String
+    public var base: String
+    /// `origin`'s address, so it is clear where a push goes.
+    public var remote: String?
+    public var uncommittedFiles: [String]
+    /// Subjects of commits not on the remote yet, newest first.
+    public var unpushedCommits: [String]
+    public var suggestedMessage: String
+    public var suggestedTitle: String
+    public var suggestedBody: String
+    public var pullRequest: Agent.PullRequest?
+    /// Why shipping isn't possible, for example "Not a git repository".
+    public var problem: String?
+
+    public init(branch: String = "", base: String = "", remote: String? = nil, uncommittedFiles: [String] = [], unpushedCommits: [String] = [], suggestedMessage: String = "", suggestedTitle: String = "", suggestedBody: String = "", pullRequest: Agent.PullRequest? = nil, problem: String? = nil) {
+        self.branch = branch
+        self.base = base
+        self.remote = remote
+        self.uncommittedFiles = uncommittedFiles
+        self.unpushedCommits = unpushedCommits
+        self.suggestedMessage = suggestedMessage
+        self.suggestedTitle = suggestedTitle
+        self.suggestedBody = suggestedBody
+        self.pullRequest = pullRequest
+        self.problem = problem
+    }
+}
+
+/// A `/command` or skill the composer can complete.
+public struct SlashCommand: Codable, Hashable, Identifiable, Sendable {
+    /// Without the slash.
+    public var name: String
+    public var detail: String
+    public var id: String { name }
+    public init(name: String, detail: String) {
+        self.name = name
+        self.detail = detail
+    }
+}

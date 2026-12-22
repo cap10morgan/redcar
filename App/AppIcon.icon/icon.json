@@ -1,0 +1,8 @@
+{
+  "fill" : { "solid" : "srgb:0.63922,0.14118,0.16863,1.00000" },
+  "groups" : [
+    { "layers" : [ { "image-name" : "Headlight.svg", "name" : "Headlight" } ], "shadow" : { "kind" : "neutral", "opacity" : 0.4 }, "translucency" : { "enabled" : false, "value" : 0.5 } },
+    { "layers" : [ { "image-name" : "Windows.svg", "name" : "Windows" }, { "image-name" : "Roof.svg", "name" : "Roof" } ], "shadow" : { "kind" : "neutral", "opacity" : 0.4 }, "translucency" : { "enabled" : false, "value" : 0.5 } }
+  ],
+  "supported-platforms" : { "squares" : "shared" }
+}
