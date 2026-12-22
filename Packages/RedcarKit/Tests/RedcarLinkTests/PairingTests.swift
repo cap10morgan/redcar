@@ -69,7 +69,7 @@ struct PairingTests {
     /// A host made by hand, to break the rules with.
     func rogueHost(_ behave: @escaping @Sendable (LinkChannel, DeviceIdentity) async throws -> Void) async throws -> (Listening, NWEndpoint) {
         let rogue = DeviceIdentity(), queue = DispatchQueue(label: "test.rogue")
-        let listening = try await Listening.start(ports: [], service: nil, loopbackOnly: true, queue: queue, parameters: { try LinkTLS.parameters(identity: rogue, queue: queue) { _ in true } }, accept: { connection in
+        let listening = try await Listening.start(ports: [], announcement: nil, loopbackOnly: true, queue: queue, parameters: { try LinkTLS.parameters(identity: rogue, queue: queue) { _ in true } }, accept: { connection in
             Task {
                 guard let channel = try? await LinkChannel.open(connection, on: DispatchQueue(label: "test.rogue.connection"), timeout: .seconds(10)) else { return }
                 try? await behave(channel, rogue)

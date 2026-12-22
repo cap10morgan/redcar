@@ -58,7 +58,7 @@ public final class PairingHost: Sendable {
     func start(ports: [UInt16], advertised: Bool, loopbackOnly: Bool) async throws -> UInt16 {
         let listening = try await Listening.start(
             ports: ports,
-            service: advertised ? (MacFinder.pairingService, info.name, identity.fingerprint) : nil,
+            announcement: advertised ? Announcement(type: MacFinder.pairingService, name: info.name, key: identity.fingerprint) : nil,
             loopbackOnly: loopbackOnly,
             queue: queue,
             parameters: { try LinkTLS.parameters(identity: identity, queue: queue) { _ in true } },
