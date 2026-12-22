@@ -126,6 +126,5 @@ struct SuggestionList: View {
         }
         .background(.background, in: .rect(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.separator))
-        .accessibilityLabel("Suggestions")
     }
 }

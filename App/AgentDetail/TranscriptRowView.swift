@@ -300,7 +300,7 @@ struct SelectableTextSheet: View {
                 .padding(.horizontal, 8)
                 .navigationTitle(content.title)
                 .toolbar {
-                    ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                    ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.tint(.carRedFill) }
                     ToolbarItem(placement: .primaryAction) {
                         Button("Copy All", systemImage: "square.on.square") { Clipboard.copy(content.text) }
                     }

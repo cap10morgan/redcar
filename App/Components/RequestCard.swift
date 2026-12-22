@@ -42,6 +42,20 @@ struct RequestCard: View {
     }
 }
 
+/// How much room a card has, which decides what of it scrolls.
+enum CardRoom {
+    /// Whatever the card is in scrolls. Only very long parts scroll by themselves.
+    case free
+    /// All but the buttons scrolls.
+    case limited
+    /// Everything scrolls, the buttons too.
+    case tight
+}
+
+extension EnvironmentValues {
+    @Entry var cardRoom = CardRoom.free
+}
+
 /// One request being answered.
 private struct RequestForm: View {
     let host: HostModel
@@ -49,6 +63,10 @@ private struct RequestForm: View {
     let request: Agent.Request
     @Bindable var answer: AnswerModel
     @State private var standingAnswer: PendingAnswer?
+    /// The field that is being written in: the question it answers, or `ownWords`.
+    @FocusState private var writing: String?
+
+    static let ownWords = "own words"
 
     struct PendingAnswer: Identifiable {
         var text: String
@@ -66,15 +84,15 @@ private struct RequestForm: View {
             Group {
                 switch request.kind {
                 case .start(let prompt):
-                    StartRequest(agent: agent, prompt: prompt, send: send)
+                    StartRequest(host: host, agent: agent, prompt: prompt, send: send)
                 case .questions(let questions):
-                    QuestionsRequest(questions: questions, answers: $answer.choices, send: send) { standingAnswer = PendingAnswer(text: $0, reply: $1) }
+                    QuestionsRequest(questions: questions, answers: $answer.choices, writing: $writing, send: send) { standingAnswer = PendingAnswer(text: $0, reply: $1) }
                 case .permission(let permission):
-                    PermissionRequest(permission: permission, reason: $answer.words, send: send)
+                    PermissionRequest(permission: permission, reason: $answer.words, writing: $writing, send: send)
                 case .plan(let plan):
-                    PlanRequest(plan: plan, feedback: $answer.words, send: send)
+                    PlanRequest(plan: plan, feedback: $answer.words, writing: $writing, send: send)
                 case .message(let text):
-                    MessageRequest(text: text, answer: $answer.words, send: send) { standingAnswer = PendingAnswer(text: $0, reply: .text($0)) }
+                    MessageRequest(text: text, answer: $answer.words, writing: $writing, send: send) { standingAnswer = PendingAnswer(text: $0, reply: .text($0)) }
                 }
             }
             .disabled(answer.isSending)
@@ -91,8 +109,9 @@ private struct RequestForm: View {
                     .foregroundStyle(.red)
             }
         }
+        .preference(key: IsWriting.self, value: writing != nil)
         .sheet(item: $standingAnswer) { pending in
-            StandingAnswerSheet(host: host, agent: agent, answer: pending.text, reply: pending.reply) { answer.clear() }
+            StandingAnswerSheet(host: host, agent: agent, answer: pending.text, reply: pending.reply, card: answer)
         }
         .onAppear { answer.cards += 1 }
         .onDisappear { answer.cards -= 1 }
@@ -106,45 +125,42 @@ private struct RequestForm: View {
 private struct QuestionsRequest: View {
     let questions: [Agent.Question]
     @Binding var answers: QuestionAnswers
+    let writing: FocusState<String?>.Binding
     let send: (Reply) -> Void
     let answerAlways: (String, Reply) -> Void
-    @FocusState private var isWriting: Bool
 
     var body: some View {
-        ForEach(questions) { question in
-            VStack(alignment: .leading, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    if questions.count > 1, !question.header.isEmpty {
-                        Text(question.header).font(.caption).foregroundStyle(.secondary)
-                    }
-                    RequestText(question.text)
-                    if question.allowsSeveral {
-                        Text("Choose any that apply").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(question.options) { option in
-                        OptionRow(option: option, isChosen: answers.isChosen(option, for: question), allowsSeveral: question.allowsSeveral) {
-                            answers.choose(option, for: question)
+        RequestParts(writing: writing.wrappedValue) {
+            ForEach(questions) { question in
+                VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        if questions.count > 1, !question.header.isEmpty {
+                            Text(question.header).font(.caption).foregroundStyle(.secondary)
+                        }
+                        RequestText(question.text)
+                        if question.allowsSeveral {
+                            Text("Choose any that apply").font(.caption).foregroundStyle(.secondary)
                         }
                     }
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(question.options) { option in
+                            OptionRow(option: option, isChosen: answers.isChosen(option, for: question), allowsSeveral: question.allowsSeveral) {
+                                answers.choose(option, for: question)
+                            }
+                        }
+                    }
+                    AnswerField(prompt: question.options.isEmpty ? "Your answer" : "Or in your own words", text: words(for: question), id: question.id, writing: writing, submit: submit)
                 }
-                let hint = question.options.isEmpty ? "Your answer" : "Or in your own words"
-                TextField(hint, text: words(for: question), prompt: Text(hint), axis: .vertical)
-                    .labelsHidden()
-                    .textFieldStyle(.roundedBorder)
-                    .lineLimit(1...5)
-                    .focused($isWriting)
-                    .onSubmit(submit)
             }
-        }
-        RequestButtons {
-            Button(questions.count > 1 ? "Send Answers" : "Send Answer", action: submit)
-                .buttonStyle(.borderedProminent)
-                .sendShortcut(isOn: isWriting)
-                .disabled(reply == nil)
-            Button("Always Answer Like This…") { if let reply { answerAlways(answers.inWords(questions), reply) } }
-                .disabled(reply == nil)
+        } actions: {
+            RequestButtons {
+                Button(questions.count > 1 ? "Send Answers" : "Send Answer", action: submit)
+                    .primaryButton()
+                    .sendShortcut(isOn: writing.wrappedValue != nil)
+                    .disabled(reply == nil)
+                Button("Always Answer Like This…") { if let reply { answerAlways(answers.inWords(questions), reply) } }
+                    .disabled(reply == nil)
+            }
         }
     }
 
@@ -199,101 +215,126 @@ private struct OptionRow: View {
 private struct PermissionRequest: View {
     let permission: Agent.Permission
     @Binding var reason: String
+    let writing: FocusState<String?>.Binding
     let send: (Reply) -> Void
     @State private var isDenying: Bool
 
-    init(permission: Agent.Permission, reason: Binding<String>, send: @escaping (Reply) -> Void) {
+    init(permission: Agent.Permission, reason: Binding<String>, writing: FocusState<String?>.Binding, send: @escaping (Reply) -> Void) {
         self.permission = permission
         _reason = reason
+        self.writing = writing
         self.send = send
         _isDenying = State(initialValue: reason.wrappedValue.nilIfBlank != nil)
     }
 
     var body: some View {
-        let detail = permission.detail.showingHiddenCharacters
-        // Changes and settings files take more reading than a command.
-        let isLong = permission.diff != nil || detail.utf8.count > 600
-        RequestText(permission.summary.showingHiddenCharacters)
-        ReadingBox(maxHeight: isLong ? 300 : 140) {
-            Text(ChangeText.colored(detail, tool: permission.tool))
-                .font(.callout.monospaced())
-                .textSelection(.enabled)
+        RequestParts(writing: writing.wrappedValue) {
+            PermissionDetail(permission: permission)
+            if isDenying {
+                AnswerField(prompt: "What should it do instead? (optional)", text: $reason, writing: writing, startsWriting: true) { send(.deny(reason: reason.nilIfBlank)) }
+            }
+        } actions: {
+            if isDenying {
+                RequestButtons {
+                    Button("Deny") { send(.deny(reason: reason.nilIfBlank)) }
+                        .primaryButton()
+                    Button("Cancel") { isDenying = false }
+                }
+            } else {
+                RequestButtons {
+                    Button("Allow") { send(.allow) }
+                        .primaryButton()
+                    if permission.alwaysRule != nil {
+                        Button("Always Allow") { send(.allowAlways) }
+                    }
+                    Button("Deny…") { isDenying = true }
+                }
+                if let rule = permission.alwaysRule {
+                    Text("Always Allow covers \(PermissionRule.inWords(permission.alwaysRules ?? [rule]).showingHiddenCharacters).")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .help(rule.showingHiddenCharacters)
+                }
+            }
         }
-        .accessibilityLabel(detail)
+    }
+}
+
+/// A view of its own, so that a long change is read once and not again with every letter typed below it.
+private struct PermissionDetail: View {
+    let permission: Agent.Permission
+
+    var body: some View {
+        let detail = permission.detail.showingHiddenCharacters
+        // A command is short enough to show whole. Changes and settings files may not be.
+        let isLong = permission.diff != nil || detail.utf8.count > 600
+        let pieces = ChangeText.pieces(of: detail, tool: permission.tool)
+        HStack(alignment: .firstTextBaseline) {
+            RequestText(permission.summary.showingHiddenCharacters)
+            Spacer(minLength: 0)
+            // Only one piece at a time can be selected.
+            if pieces.count > 1 { CopyButton(text: permission.detail) }
+        }
         if permission.detail.hasHiddenCharacters {
             Label("This contains hidden characters. They are shown as codes such as ⟨U+202E⟩.", systemImage: "exclamationmark.triangle.fill")
                 .font(.callout)
                 .foregroundStyle(.red)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        if isDenying {
-            ReasonField(prompt: "What should it do instead? (optional)", text: $reason) { send(.deny(reason: $0)) }
-            RequestButtons {
-                Button("Deny") { send(.deny(reason: reason.nilIfBlank)) }
-                    .buttonStyle(.borderedProminent)
-                Button("Cancel") { isDenying = false }
-            }
-        } else {
-            RequestButtons {
-                Button("Allow") { send(.allow) }
-                    .buttonStyle(.borderedProminent)
-                if permission.alwaysRule != nil {
-                    Button("Always Allow") { send(.allowAlways) }
-                }
-                Button("Deny…") { isDenying = true }
-            }
-            if let rule = permission.alwaysRule {
-                Text("Always Allow covers \(PermissionRule.inWords(permission.alwaysRules ?? [rule]).showingHiddenCharacters).")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .help(rule.showingHiddenCharacters)
-            }
-        }
+        ReadingBox(maxHeight: isLong ? 300 : nil) { LongText(pieces: pieces).font(.callout.monospaced()) }
     }
 }
 
 private struct PlanRequest: View {
     let plan: String
     @Binding var feedback: String
+    let writing: FocusState<String?>.Binding
     let send: (Reply) -> Void
     @State private var isAsking: Bool
     @State private var isReading = false
 
-    init(plan: String, feedback: Binding<String>, send: @escaping (Reply) -> Void) {
+    init(plan: String, feedback: Binding<String>, writing: FocusState<String?>.Binding, send: @escaping (Reply) -> Void) {
         self.plan = plan
         _feedback = feedback
+        self.writing = writing
         self.send = send
         _isAsking = State(initialValue: feedback.wrappedValue.nilIfBlank != nil)
     }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            RequestText("Has a plan for you to approve")
-            Spacer()
-            Button("Read Full Size") { isReading = true }
-                .buttonStyle(.plain)
-                .foregroundStyle(.tint)
-                .font(.callout)
-        }
-        ReadingBox(maxHeight: 240) { RequestMarkdown(text: plan) }
-        if isAsking {
-            ReasonField(prompt: "What should change?", text: $feedback) { if let words = $0 { send(.deny(reason: words)) } }
-            RequestButtons {
-                Button("Ask for Changes") { send(.deny(reason: feedback.nilIfBlank)) }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(feedback.nilIfBlank == nil)
-                Button("Cancel") { isAsking = false }
+        RequestParts(writing: writing.wrappedValue) {
+            HStack(alignment: .firstTextBaseline) {
+                RequestText("Has a plan for you to approve")
+                Spacer()
+                Button("Read Full Size") { isReading = true }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.tint)
+                    .font(.callout)
             }
-        } else {
-            RequestButtons {
-                Button("Approve Plan") { send(.allow) }
-                    .buttonStyle(.borderedProminent)
-                Button("Ask for Changes…") { isAsking = true }
+            ReadingBox(maxHeight: 240) { RequestMarkdown(text: plan) }
+            if isAsking {
+                AnswerField(prompt: "What should change?", text: $feedback, writing: writing, startsWriting: true) {
+                    if let words = feedback.nilIfBlank { send(.deny(reason: words)) }
+                }
+            }
+        } actions: {
+            if isAsking {
+                RequestButtons {
+                    Button("Ask for Changes") { send(.deny(reason: feedback.nilIfBlank)) }
+                        .primaryButton()
+                        .disabled(feedback.nilIfBlank == nil)
+                    Button("Cancel") { isAsking = false }
+                }
+            } else {
+                RequestButtons {
+                    Button("Approve Plan") { send(.allow) }
+                        .primaryButton()
+                    Button("Ask for Changes…") { isAsking = true }
+                }
             }
         }
-        EmptyView()
-            .sheet(isPresented: $isReading) { PlanSheet(plan: plan) { send(.allow) } }
+        .sheet(isPresented: $isReading) { PlanSheet(plan: plan) { send(.allow) } }
     }
 }
 
@@ -309,7 +350,7 @@ private struct PlanSheet: View {
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Approve Plan") { approve(); dismiss() }
+                        Button("Approve Plan") { approve(); dismiss() }.tint(.carRedFill)
                     }
                 }
                 #if os(iOS)
@@ -325,25 +366,24 @@ private struct PlanSheet: View {
 private struct MessageRequest: View {
     let text: String
     @Binding var answer: String
+    let writing: FocusState<String?>.Binding
     let send: (Reply) -> Void
     let answerAlways: (String) -> Void
-    @FocusState private var isWriting: Bool
 
     var body: some View {
         // The question is what the message ends with.
-        ReadingBox(maxHeight: 180, startsAtEnd: true) { RequestMarkdown(text: text) }
-        TextField("Answer", text: $answer, axis: .vertical)
-            .textFieldStyle(.roundedBorder)
-            .lineLimit(1...6)
-            .focused($isWriting)
-            .onSubmit(submit)
-        RequestButtons {
-            Button("Send Answer", action: submit)
-                .buttonStyle(.borderedProminent)
-                .sendShortcut(isOn: isWriting)
-                .disabled(answer.nilIfBlank == nil)
-            Button("Always Answer Like This…") { if let words = answer.nilIfBlank { answerAlways(words) } }
-                .disabled(answer.nilIfBlank == nil)
+        RequestParts(writing: writing.wrappedValue, startsAtEnd: true) {
+            ReadingBox(maxHeight: 180, startsAtEnd: true) { RequestMarkdown(text: text) }
+            AnswerField(prompt: "Answer", text: $answer, writing: writing, submit: submit)
+        } actions: {
+            RequestButtons {
+                Button("Send Answer", action: submit)
+                    .primaryButton()
+                    .sendShortcut(isOn: writing.wrappedValue != nil)
+                    .disabled(answer.nilIfBlank == nil)
+                Button("Always Answer Like This…") { if let words = answer.nilIfBlank { answerAlways(words) } }
+                    .disabled(answer.nilIfBlank == nil)
+            }
         }
     }
 
@@ -351,30 +391,85 @@ private struct MessageRequest: View {
 }
 
 private struct StartRequest: View {
+    let host: HostModel
     let agent: Agent
     let prompt: String
     let send: (Reply) -> Void
+    @Environment(ShellModel.self) private var shell
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            RequestText("Wants to start in \(agent.projectName)")
-            Text("\(AgentWords.model(agent.model)). \(AgentWords.permissionDetail(agent.permissionMode)).")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-        }
-        ReadingBox(maxHeight: 160) {
-            Text(prompt).font(.callout).textSelection(.enabled)
-        }
-        .accessibilityLabel("Prompt: \(prompt)")
-        RequestButtons {
-            Button("Start") { send(.allow) }
-                .buttonStyle(.borderedProminent)
-            Button("Don’t Start") { send(.deny(reason: nil)) }
+        RequestParts {
+            VStack(alignment: .leading, spacing: 2) {
+                if let missing = agent.missingRepository {
+                    RequestText("Can’t start yet: \(missing) isn’t one of your projects")
+                    Text(host.isLocal ? "Add its folder, then start the agent." : "Add its folder on \(host.state.host.name), then start the agent.")
+                        .font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    RequestText("Wants to start in \(agent.projectName)")
+                }
+                Text("\(AgentWords.model(agent.model)). \(AgentWords.permissionDetail(agent.permissionMode)).")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            ReadingBox(maxHeight: 160) { LongText(pieces: ChangeText.pieces(of: prompt)).font(.callout) }
+        } actions: {
+            RequestButtons {
+                #if os(macOS)
+                if agent.missingRepository != nil, host.isLocal {
+                    Button("Add Project…") {
+                        shell.showWindow()
+                        shell.isAddingProject = true
+                    }
+                }
+                #endif
+                Button("Start") { send(.allow) }
+                    .primaryButton()
+                Button("Don’t Start") { send(.deny(reason: nil)) }
+            }
         }
     }
 }
 
 // MARK: - Pieces
+
+/// What to read and fill in, then the buttons, which stay in view unless there is hardly any room.
+private struct RequestParts<Content: View, Actions: View>: View {
+    @Environment(\.cardRoom) private var room
+    /// The field that must stay in view while it grows and the keyboard comes and goes.
+    var writing: String?
+    var startsAtEnd = false
+    @ViewBuilder let content: Content
+    @ViewBuilder let actions: Actions
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            switch room {
+            case .free:
+                content
+                actions
+            case .limited:
+                scroll { content }
+                actions
+            case .tight:
+                scroll {
+                    content
+                    actions
+                }
+            }
+        }
+    }
+
+    private func scroll(@ViewBuilder _ parts: () -> some View) -> some View {
+        let parts = parts()
+        return ScrollViewReader { proxy in
+            FittingScrollView(startsAtEnd: startsAtEnd) { VStack(alignment: .leading, spacing: 12) { parts } }
+                .onScrollGeometryChange(for: CGSize.self) { CGSize(width: $0.contentSize.height, height: $0.containerSize.height) } action: { _, _ in
+                    if let writing { proxy.scrollTo(writing) }
+                }
+        }
+    }
+}
 
 private struct RequestText: View {
     let text: String
@@ -388,19 +483,23 @@ private struct RequestText: View {
     }
 }
 
-private struct ReasonField: View {
+private struct AnswerField: View {
     let prompt: String
     @Binding var text: String
-    let submit: (String?) -> Void
-    @FocusState private var isFocused: Bool
+    var id = RequestForm.ownWords
+    let writing: FocusState<String?>.Binding
+    var startsWriting = false
+    let submit: () -> Void
 
     var body: some View {
-        TextField(prompt, text: $text, axis: .vertical)
+        TextField(prompt, text: $text, prompt: Text(prompt), axis: .vertical)
+            .labelsHidden()
             .textFieldStyle(.roundedBorder)
             .lineLimit(1...5)
-            .focused($isFocused)
-            .onAppear { isFocused = true }
-            .onSubmit { submit(text.nilIfBlank) }
+            .focused(writing, equals: id)
+            .onAppear { if startsWriting { writing.wrappedValue = id } }
+            .onSubmit(submit)
+            .id(id)
     }
 }
 
@@ -420,13 +519,21 @@ private struct RequestButtons<Content: View>: View {
 
 /// Something to read in full before deciding.
 private struct ReadingBox<Content: View>: View {
-    let maxHeight: CGFloat
+    @Environment(\.cardRoom) private var room
+    /// Where the card itself doesn't scroll. Nil for what is never long.
+    let maxHeight: CGFloat?
     var startsAtEnd = false
     @ViewBuilder let content: Content
 
     var body: some View {
-        FittingScrollView(maxHeight: maxHeight, startsAtEnd: startsAtEnd) { content.padding(10) }
-            .background(.quietFill, in: .rect(cornerRadius: 8))
+        Group {
+            if room == .free, let maxHeight {
+                FittingScrollView(maxHeight: maxHeight, startsAtEnd: startsAtEnd) { content.padding(10) }
+            } else {
+                content.padding(10).frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .background(.quietFill, in: .rect(cornerRadius: 8))
     }
 }
 

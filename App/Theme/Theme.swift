@@ -4,6 +4,8 @@ import SwiftUI
 extension Color {
     /// The red of the car. Identity and the primary action only.
     static let carRed = Color("CarRed")
+    /// The same behind white text, for which the lighter red of the dark mode is too light.
+    static let carRedFill = Color("CarRedFill")
     /// Waiting for you, and nothing else.
     static let brass = Color("Brass")
     /// "Not pushed", as text on an ordinary background, as the bar behind white text, and as a whole page.
@@ -15,6 +17,37 @@ extension Color {
     /// Tint behind the morning summary.
     static let cream = Color("Cream")
 }
+
+extension View {
+    /// The one thing most people will want to press.
+    func primaryButton() -> some View { buttonStyle(.borderedProminent).tint(.carRedFill) }
+
+    /// `.plain`, and on a touch screen large enough for a finger, however small it is drawn.
+    func quietButton() -> some View {
+        #if os(iOS)
+        buttonStyle(FingerSizedButton())
+        #else
+        buttonStyle(.plain)
+        #endif
+    }
+
+    /// The same for the label of a menu.
+    func fingerSized() -> some View {
+        #if os(iOS)
+        frame(minWidth: 44, minHeight: 44).contentShape(.rect)
+        #else
+        self
+        #endif
+    }
+}
+
+#if os(iOS)
+private struct FingerSizedButton: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.fingerSized().opacity(configuration.isPressed ? 0.4 : 1)
+    }
+}
+#endif
 
 extension Agent.State {
     var title: String {

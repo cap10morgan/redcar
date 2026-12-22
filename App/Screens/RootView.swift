@@ -196,7 +196,7 @@ private struct NoMacsView: View {
         } description: {
             Text("Redcar runs on your Mac. Open it there, turn on “Let my other devices connect”, then pair this device.")
         } actions: {
-            Button("Find My Mac") { model.screen = .devices }.buttonStyle(.borderedProminent)
+            Button("Find My Mac") { model.screen = .devices }.primaryButton()
         }
     }
 }

@@ -169,29 +169,13 @@ extension ComposerTextView: NSViewRepresentable {
         }
 
         override func paste(_ sender: Any?) {
-            let images = Self.pasteboardImages()
+            let images = ComposerImage.onClipboard()
             if images.isEmpty { pasteAsPlainText(sender) } else { coordinator?.parent.onPasteImages(images) }
         }
 
         private static var pasteboardHasImage: Bool {
             NSPasteboard.general.canReadItem(withDataConformingToTypes: [UTType.image.identifier])
-                || NSPasteboard.general.canReadObject(forClasses: [NSURL.self], options: imageFiles)
-        }
-
-        private static let imageFiles: [NSPasteboard.ReadingOptionKey: Any] = [
-            .urlReadingFileURLsOnly: true,
-            .urlReadingContentsConformToTypes: [UTType.image.identifier],
-        ]
-
-        /// Copied text can carry a picture of itself, so text wins.
-        private static func pasteboardImages() -> [Data] {
-            let board = NSPasteboard.general
-            let files = board.readObjects(forClasses: [NSURL.self], options: imageFiles) as? [URL] ?? []
-            if !files.isEmpty { return files.compactMap { try? Data(contentsOf: $0) } }
-            guard board.string(forType: .string) == nil else { return [] }
-            return (board.pasteboardItems ?? []).compactMap { item in
-                item.types.first { UTType($0.rawValue)?.conforms(to: .image) == true }.flatMap(item.data)
-            }
+                || NSPasteboard.general.canReadObject(forClasses: [NSURL.self], options: ComposerImage.imageFiles)
         }
     }
 }
@@ -251,10 +235,7 @@ extension ComposerTextView: UIViewRepresentable {
         }
         view.accessibilityLabel = label
         coordinator.isUpdating = false
-        if isFocused != coordinator.knownFocus, view.window != nil {
-            coordinator.knownFocus = isFocused
-            if isFocused { view.becomeFirstResponder() } else { view.resignFirstResponder() }
-        }
+        view.followFocusSoon()
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: TextView, context: Context) -> CGSize? {
@@ -267,6 +248,27 @@ extension ComposerTextView: UIViewRepresentable {
 
     final class TextView: UITextView {
         weak var coordinator: Coordinator?
+
+        /// Not at once: the keyboard changes the layout, and in the middle of a view update SwiftUI never gets done with that.
+        func followFocusSoon() {
+            guard isBehind else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, isBehind, let coordinator else { return }
+                coordinator.knownFocus = coordinator.parent.isFocused
+                if coordinator.parent.isFocused { becomeFirstResponder() } else { resignFirstResponder() }
+            }
+        }
+
+        private var isBehind: Bool {
+            guard window != nil, let coordinator else { return false }
+            return coordinator.parent.isFocused != coordinator.knownFocus
+        }
+
+        /// Focus is often asked for before there is a window.
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            followFocusSoon()
+        }
 
         override var keyCommands: [UIKeyCommand]? {
             var commands = [UIKeyCommand(title: "Send", action: #selector(send), input: "\r", modifierFlags: .command)]
@@ -294,10 +296,8 @@ extension ComposerTextView: UIViewRepresentable {
         }
 
         override func paste(_ sender: Any?) {
-            let board = UIPasteboard.general
-            guard board.hasImages, !board.hasStrings else { return super.paste(sender) }
-            let images = (board.images ?? []).compactMap { $0.pngData() }
-            coordinator?.parent.onPasteImages(images)
+            let images = ComposerImage.onClipboard()
+            if images.isEmpty { super.paste(sender) } else { coordinator?.parent.onPasteImages(images) }
         }
     }
 }

@@ -98,6 +98,8 @@ import Testing
             let c = color.resolve(in: environment), a = Double(c.opacity)
             return 0.2126 * (Double(c.linearRed) * a + back * (1 - a)) + 0.7152 * (Double(c.linearGreen) * a + back * (1 - a)) + 0.0722 * (Double(c.linearBlue) * a + back * (1 - a))
         }
+        let front = brightness(.carRedFill, on: 0)
+        #expect(1.05 / (front + 0.05) >= 4.5, "white on a red button")
         let back = scheme == .light ? 1 : 0.013
         for color in [Color.addedLines, .removedLines] {
             let front = brightness(color, on: back)
@@ -130,6 +132,32 @@ import Testing
         draft.unfinished?.text = " \n"
         draft.finishComment()
         #expect(draft == AgentDraft(comments: [comment]))
+    }
+}
+
+@Suite struct BottomFollowerTests {
+    /// Someone opens a row near the end, and it grows by more than a screen, a little at a time.
+    @Test func whatIsOpenedStaysPut() {
+        var follower = BottomFollower()
+        func follows(_ offset: CGFloat, _ distance: CGFloat) -> Bool { follower.moved(to: .init(offset: offset, distanceToEnd: distance)) }
+        _ = follows(1000, 0)
+        follower.hold()
+        #expect([0, 20, 35, 500, 900].filter { follows(1000, $0) }.isEmpty)
+        // Rows further up turn out to be higher than expected.
+        #expect(!follows(1100, 900))
+        #expect(!follows(1100, 10))
+        #expect(!follower.isFollowing)
+    }
+
+    @Test(arguments: [false, true]) func scrollingBackToTheEndFollowsAgain(isScrolling: Bool) {
+        var follower = BottomFollower()
+        _ = follower.moved(to: .init(offset: 1000, distanceToEnd: 0))
+        follower.hold()
+        _ = follower.moved(to: .init(offset: 1000, distanceToEnd: 300))
+        _ = follower.moved(to: .init(offset: 1300, distanceToEnd: 0), isScrolling: isScrolling)
+        #expect(follower.isFollowing)
+        let follows = follower.moved(to: .init(offset: 1300, distanceToEnd: 60))
+        #expect(follows)
     }
 }
 
@@ -205,6 +233,21 @@ import Testing
         window.close()
     }
 
+    /// One layer for all of it takes gigabytes, and stays empty beyond some height.
+    @Test func aLongChangeIsNeverOnePicture() async throws {
+        let detail = "/tmp/shop/cart.py\n\n@@ -0,0 +1,10000 @@\n" + (0..<10_000).map { "+line \($0) " + String(repeating: "x", count: 50) }.joined(separator: "\n")
+        let agent = testAgent(.waiting, .permission(.init(tool: "Write", detail: detail))), client = ScriptedHost([agent])
+        for room in [CardRoom.free, .limited, .tight] {
+            let window = TestWindow(client, size: .init(width: 600, height: 500)) { AgentCardHarness(host: $0, id: agent.id).environment(\.cardRoom, room) }
+            await window.settle(1)
+            func heights(_ layer: CALayer) -> [CGFloat] { [layer.contents == nil ? 0 : layer.bounds.height] + (layer.sublayers ?? []).flatMap(heights) }
+            let layer = try #require(window.window.contentView?.layer)
+            #expect(heights(layer).max() ?? 0 > 200, "nothing is drawn")
+            #expect(heights(layer).max() ?? 0 < 3000)
+            window.close()
+        }
+    }
+
     @Test(arguments: [false, true]) func returnSendsAnAnswerInOwnWords(withCommand: Bool) async throws {
         let agent = testAgent(.waiting, .questions([.init(text: "Which one?", options: [.init(label: "Red")])])), client = ScriptedHost([agent])
         let window = TestWindow(client) { AgentCardHarness(host: $0, id: agent.id) }
@@ -241,6 +284,52 @@ import Testing
                 #expect(heights.count { $0 > 60 } == agents.count, "\(heights)")
             }
         }
+        window.close()
+    }
+
+    @Test func everyShortcutOfAnAgentsPageIsInAMenu() async throws {
+        func items(_ menu: NSMenu) -> [NSMenuItem] { menu.items.flatMap { [$0] + ($0.submenu.map(items) ?? []) } }
+        let all = items(try #require(NSApp.mainMenu))
+        for (title, key, modifiers) in [("Find in Conversation", "f", .command), ("Find Next", "g", .command), ("Find Previous", "g", [.command, .shift]), ("Show or Hide Info", "i", [.command, .option])] as [(String, String, NSEvent.ModifierFlags)] {
+            let item = all.first { $0.title == title }
+            #expect(item?.keyEquivalent.lowercased() == key && item?.keyEquivalentModifierMask.subtracting(.shift) == modifiers.subtracting(.shift), "\(title)")
+        }
+
+        let agent = testAgent(), window = TestWindow(ScriptedHost([agent])) { AgentDetail(host: $0, agentID: agent.id) }
+        await eventually { window.shell.page != nil }
+        window.shell.page?.find()
+        #expect(await window.waitFor(NSTextField.self) { $0.placeholderString == "Find in conversation" } != nil)
+        window.host.stop()
+        window.close()
+    }
+
+    /// What an iPhone's page makes room by.
+    @Test func whereSomeoneWritesIsKnown() async throws {
+        let written = Agent.Question(text: "Which one?", options: [.init(label: "Red")])
+        var agent = testAgent(.waiting, .questions([written]))
+        let client = ScriptedHost([agent]), id = agent.id
+        var isWriting = false
+        let window = TestWindow(client) { AgentCardHarness(host: $0, id: id).onPreferenceChange(IsWriting.self) { value in MainActor.assumeIsolated { isWriting = value } } }
+        let field = try #require(await window.waitFor(NSTextField.self) { $0.isEditable })
+        #expect(!isWriting)
+        window.window.makeFirstResponder(field)
+        #expect(await eventually { isWriting })
+        // Answered elsewhere.
+        agent.request = nil
+        await client.send(.agent(agent))
+        #expect(await eventually { !isWriting })
+        window.close()
+    }
+
+    @Test(arguments: [("", true), ("Sort this", false)]) func onlyANewCommentTakesTheKeyboard(text: String, takes: Bool) async throws {
+        let agent = testAgent(.working)
+        let client = ScriptedHost([agent]) { if case .loadChanges = $0 { .changes(DemoHost.sampleChanges) } else { nil } }
+        let window = TestWindow(client) { ChangesHarness(host: $0, id: agent.id) }
+        await eventually { window.host.agent(agent.id) != nil }
+        window.host.message(to: agent.id).draft.unfinished = .init(path: DemoHost.sampleChanges.files[0].path, line: 16, isRemoved: false, code: "        let subtotal = items.reduce(0) { $0 + $1.price }", text: text)
+        let view = try #require(await window.waitFor(ComposerTextView.TextView.self))
+        await window.settle(0.3)
+        #expect((window.window.firstResponder === view) == takes)
         window.close()
     }
 

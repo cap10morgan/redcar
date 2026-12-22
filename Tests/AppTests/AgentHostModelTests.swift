@@ -120,6 +120,8 @@ private struct Refused: Error, LocalizedError { var errorDescription: String? { 
         #expect(await host.takeBack("Also the docs", from: agent.id))
         #expect(host.message(to: agent.id).draft.text == "Also the docs")
         #expect(host.message(to: agent.id).draft.images.map(\.data) == [Data([1])])
+        // By now it exists nowhere else.
+        #expect(DraftStorage.standard.load(host: host.id, agent: agent.id).text == "Also the docs")
     }
 }
 
@@ -146,12 +148,15 @@ private struct Refused: Error, LocalizedError { var errorDescription: String? { 
         #expect(host.message(to: agent.id).draft.text == "Green")
     }
 
-    @Test func aSentAnswerIsNotALeftover() async throws {
+    /// The agent's news can come before the answer to the command, most of all from another Mac.
+    @Test(arguments: [false, true]) func aSentAnswerIsNotALeftover(fromSheet: Bool) async throws {
         var agent = testAgent(.waiting, .questions([question]))
         let gate = Gate(), client = ScriptedHost([agent]) { _ in await gate.wait(); return nil }
         let host = await connected(client), request = try #require(agent.request), answer = host.answer(to: request, of: agent.id)
         answer.choices.write("Green", for: question)
-        answer.send(.answers(["Which one?": ["Green"]]), on: host)
+        let reply = Reply.answers(["Which one?": ["Green"]])
+        if fromSheet { Task { try? await answer.sendNow(reply, on: host) } } else { answer.send(reply, on: host) }
+        await eventually { await client.commands.count == 1 }
         agent.request = nil
         await client.send(.agent(agent))
         await eventually { host.agent(agent.id)?.request == nil }
@@ -160,6 +165,21 @@ private struct Refused: Error, LocalizedError { var errorDescription: String? { 
         #expect(answer.typed == nil)
         #expect(host.leftovers.isEmpty)
         #expect(host.message(to: agent.id).draft.isEmpty)
+    }
+
+    @Test func anAnswerThatFailsInTheSheetIsKept() async throws {
+        var agent = testAgent(.waiting, .message("Which one?"))
+        let gate = Gate(), client = ScriptedHost([agent]) { _ in await gate.wait(); throw Refused() }
+        let host = await connected(client), request = try #require(agent.request), answer = host.answer(to: request, of: agent.id)
+        answer.words = "Green"
+        let sending = Task { try await answer.sendNow(.text("Green"), on: host) }
+        await eventually { answer.isSending }
+        agent.request = nil
+        await client.send(.agent(agent))
+        await eventually { host.agent(agent.id)?.request == nil }
+        await gate.open()
+        await #expect(throws: Refused.self) { try await sending.value }
+        #expect(host.message(to: agent.id).draft.text == "Green")
     }
 
     @Test func anAnswerThatFailsWithNobodyLookingIsKeptAndAnnounced() async throws {
