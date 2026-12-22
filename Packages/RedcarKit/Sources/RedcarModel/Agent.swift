@@ -207,6 +207,8 @@ public struct Agent: Codable, Hashable, Identifiable, Sendable {
         /// Not committed, new files included.
         public var files: Int
         public var commits: Int
+        /// Those of `commits` that aren't on what is checked out, so pushing from the folder leaves them behind.
+        public var away: Int
         public var stashes: Int
         /// Repositories inside the folder with such work of their own.
         public var inside: Int
@@ -215,15 +217,27 @@ public struct Agent: Codable, Hashable, Identifiable, Sendable {
         /// Git can't tell at the moment, so there may be more than this.
         public var isUnsure: Bool
 
-        public init(files: Int, commits: Int, stashes: Int = 0, hasRemote: Bool = true, inside: Int = 0, isUnsure: Bool = false) {
+        public init(files: Int, commits: Int, away: Int = 0, stashes: Int = 0, hasRemote: Bool = true, inside: Int = 0, isUnsure: Bool = false) {
             self.files = files
             self.commits = commits
+            self.away = away
             self.stashes = stashes
             self.inside = inside
             self.hasRemote = hasRemote
             self.isUnsure = isUnsure
         }
 
+        /// What is saved may be from a version that counted less. It is looked at anew anyway.
+        public init(from decoder: any Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            func count(_ key: CodingKeys) throws -> Int { try values.decodeIfPresent(Int.self, forKey: key) ?? 0 }
+            self.init(files: try count(.files), commits: try count(.commits), away: try count(.away), stashes: try count(.stashes),
+                      hasRemote: try values.decodeIfPresent(Bool.self, forKey: .hasRemote) ?? true, inside: try count(.inside),
+                      isUnsure: try values.decodeIfPresent(Bool.self, forKey: .isUnsure) ?? false)
+        }
+
+        /// Whether committing and pushing in the folder would send any of it.
+        public var canBeSent: Bool { files > 0 || commits > away }
         /// Certainly nothing. Not knowing is not the same as nothing.
         public var isEmpty: Bool { files == 0 && commits == 0 && stashes == 0 && inside == 0 && !isUnsure }
     }

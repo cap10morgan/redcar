@@ -12,7 +12,16 @@ import Testing
         #expect(UnpushedWords.what(.init(files: 1, commits: 0)) == "1 file not committed")
         #expect(UnpushedWords.what(.init(files: 3, commits: 2)) == "3 files not committed, 2 commits")
         #expect(UnpushedWords.what(.init(files: 0, commits: 1)) == "1 commit")
+        #expect(UnpushedWords.what(.init(files: 0, commits: 1, away: 1)) == "1 commit on another branch")
+        #expect(UnpushedWords.what(.init(files: 0, commits: 3, away: 2)) == "1 commit, 2 commits on another branch")
         #expect(UnpushedWords.what(.init(files: 0, commits: 0, stashes: 1, inside: 2)) == "1 stash, work in 2 repositories inside it")
+    }
+
+    @Test func whatAPushLeavesBehindIsSaid() {
+        #expect(UnpushedWords.leftBehind(.init(files: 2, commits: 1)).isEmpty && UnpushedWords.leftBehind(nil).isEmpty)
+        #expect(UnpushedWords.leftBehind(.init(files: 0, commits: 2, away: 1, stashes: 1, inside: 1)).count == 3)
+        #expect(Agent.Unpushed(files: 0, commits: 2, away: 1).canBeSent && Agent.Unpushed(files: 1, commits: 0).canBeSent)
+        #expect(!Agent.Unpushed(files: 0, commits: 1, away: 1, stashes: 1, inside: 1).canBeSent)
     }
 
     @Test func isQuietOnlyWhenThereIsNothingOrNobodyKnows() {
