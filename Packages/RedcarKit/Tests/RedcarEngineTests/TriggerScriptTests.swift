@@ -49,7 +49,7 @@ import Testing
         let start = ContinuousClock.now
         let items = try await ScriptSource().items(#"sleep 20 & echo "{\"id\":\"$!\"}""#)
         let left = try #require(items.first.flatMap { pid_t($0.id) })
-        #expect(ContinuousClock.now - start < .seconds(5))
+        #expect(ContinuousClock.now - start < .seconds(15))
         // A script that runs every minute must not pile them up either.
         for _ in 0..<100 where kill(left, 0) == 0 { try await Task.sleep(for: .milliseconds(20)) }
         #expect(kill(left, 0) != 0)

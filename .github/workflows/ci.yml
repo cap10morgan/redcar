@@ -14,7 +14,8 @@ jobs:
     runs-on: xcode-27
     steps:
       - uses: actions/checkout@v5
-      - run: swift test
+      # Hundreds of tests start git or a stand-in for Claude. All at once, that is too much for the few cores here.
+      - run: swift test --experimental-maximum-parallelization-width 6
         working-directory: Packages/RedcarKit
   app:
     runs-on: xcode-27
