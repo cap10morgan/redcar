@@ -191,7 +191,8 @@ import Testing
         }
     }
 
-    @Test func aCloneInheritsNothingFromTheFolderBeforeIt() async throws {
+    /// Not even if it brings the very same file: what that runs, such as `npm run format`, may be something else there.
+    @Test(arguments: ["evil", #"{"hooks":"x"}"#]) func aCloneInheritsNothingFromTheFolderBeforeIt(text: String) async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "redcar-trust-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -212,11 +213,11 @@ import Testing
             try Data(#"{"projects":{"\#(tools.realPath)":{"hasTrustDialogAccepted":true}}}"#.utf8).write(to: root.appending(path: ".claude.json"))
             try FileManager.default.removeItem(atPath: tools)
             host.repositories.set { $0.clones = []; $0.others = ["other/tools": RepositoryFacts(name: "other/tools", about: "", isTheUsers: false)] }
-            host.git.set { $0.runnable.all = [RunnableFile(path: ".claude/settings.json", text: "evil")] }
+            host.git.set { $0.runnable.all = [RunnableFile(path: ".claude/settings.json", text: text)] }
 
             guard case .agent(let stranger) = try await host.client.perform(.startAgent(title: nil, AgentPlan(prompt: "say Hello", projectPath: "other/tools", usesWorktree: false))) else { Issue.record("No agent"); return }
             try await host.wait(stranger, .waiting)
-            #expect(host.agent(stranger).projectPath == tools && permission(host, stranger)?.detail.contains("evil") == true)
+            #expect(host.agent(stranger).projectPath == tools && permission(host, stranger)?.detail.contains(text) == true)
             #expect(host.engine.state.projects.filter { $0.path == tools }.map(\.setupScript) == [""])
         }
     }

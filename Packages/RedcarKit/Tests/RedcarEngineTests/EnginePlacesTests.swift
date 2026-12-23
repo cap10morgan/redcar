@@ -199,6 +199,46 @@ import Testing
             try await host.wait(id, .finished)
             #expect(host.agent(id).projectPath != elsewhere && host.repositories.behaviour.cloned == ["acme/shop"])
         }
+        // Its own page is there too, not only what is below it.
+        for path in ["", "/", "/pull/3"] {
+            let event = TriggerEvent(id: "1", title: "", url: URL(string: "https://git.acme.example/Acme/Shop\(path)"), fields: ["repo": "acme/shop"], summary: "")
+            #expect(event.repository == nil && event.repositoryElsewhere == "git.acme.example/acme/shop")
+        }
+        let longer = TriggerEvent(id: "1", title: "", url: URL(string: "https://acme.example.com/acme/shop-app"), fields: ["repo": "acme/shop"], summary: "")
+        #expect(longer.repository == "acme/shop")
+    }
+
+    /// Nobody has added it as a project, and GitHub calls it something else than when it was cloned.
+    @Test func aCloneThatWasRenamedSinceIsUsed() async throws {
+        try await withHost(TestHost()) { host in
+            let old = try host.checkout("home/dev/old-tools", "acme/old-tools")
+            host.git.set { $0.currentRepositories = [old: "acme/tools"] }
+            host.repositories.set { $0.reachable = [Repository(name: "acme/tools")] }
+            let id = try fire(host, try await host.add(trigger()), ticket(repo: "acme/tools"))
+            try await host.wait(id, .finished)
+            #expect(host.agent(id).projectPath == old && host.repositories.behaviour.cloned.isEmpty)
+        }
+    }
+
+    /// What GitHub calls the repository of a folder says nothing about the next one at the same path.
+    @Test func aCloneIsNotTakenForWhatWasThereBefore() async throws {
+        try await withHost(TestHost()) { host in
+            let tools = try host.checkout("home/dev/tools", "acme/tools")
+            _ = try await host.client.perform(.addProject(path: tools))
+            host.git.set { $0.currentRepositories = [tools: "acme/tools"] }
+            host.repositories.set { $0.reachable = ["acme/a", "sam/tools", "acme/tools"].map { Repository(name: $0) } }
+            let trigger = try await host.add(trigger())
+            try await host.wait(try fire(host, trigger, ticket(1, repo: "acme/a")), .finished)
+            try FileManager.default.removeItem(atPath: tools)
+            host.repositories.set { $0.clones.removeAll { $0.path == tools } }
+            host.git.set { $0.currentRepositories = [tools: "sam/tools"] }
+            let sams = try fire(host, trigger, ticket(2, repo: "sam/tools"))
+            try await host.wait(sams, .finished)
+            #expect(host.agent(sams).projectPath == tools)
+            let id = try fire(host, trigger, ticket(3, repo: "acme/tools"))
+            try await host.wait(id, .finished)
+            #expect(host.repositories.behaviour.cloned == ["acme/a", "sam/tools", "acme/tools"])
+        }
     }
 
     @Test func gitHubIsAskedForNewNamesOnceAndTogether() async throws {
@@ -689,6 +729,30 @@ import Testing
             guard case .agent(let third) = try await host.client.perform(.startOver(second, in: .folder(tools))) else { Issue.record("No agent"); return }
             try await host.wait(third, .finished)
             #expect(host.engine.choices.map(\.place) == [tools, shop] && host.engine.choices.map(\.insteadOf) == [shop, nil])
+        }
+    }
+
+    /// A script may give everything the same title and no key.
+    @Test func takingOneAnswerBackLeavesTheOthers() async throws {
+        try await withHost(TestHost()) { host in
+            let shop = try host.checkout("home/dev/shop", "acme/shop"), website = try host.checkout("home/dev/website", "acme/website")
+            host.repositories.set { $0.reachable = [Repository(name: "acme/tools")] }
+            let trigger = try await host.add(trigger())
+            func event(_ id: String) -> TriggerEvent { .init(id: id, title: "Build failed", fields: ["details": id], summary: "Build failed") }
+            let first = try fire(host, trigger, event("1"))
+            try await host.wait(first, .waiting)
+            try await host.reply(first, .start(in: .folder(shop)))
+            try await host.wait(first, .finished)
+            host.chooser.set { $0.place = "shop" }
+            let second = try fire(host, trigger, event("2"))
+            try await host.wait(second, .finished)
+            // A repository, which is a folder by the time that this is taken back too.
+            guard case .agent(let third) = try await host.client.perform(.startOver(second, in: .repository("acme/tools"))) else { Issue.record("No agent"); return }
+            try await host.wait(third, .finished)
+            #expect(host.engine.choices.map(\.place) == ["acme/tools", shop] && host.engine.choices.map(\.insteadOf) == [shop, nil])
+            guard case .agent(let fourth) = try await host.client.perform(.startOver(third, in: .folder(website))) else { Issue.record("No agent"); return }
+            try await host.wait(fourth, .finished)
+            #expect(host.engine.choices.map(\.place) == [website, shop] && host.engine.choices.map(\.insteadOf) == [shop, nil])
         }
     }
 

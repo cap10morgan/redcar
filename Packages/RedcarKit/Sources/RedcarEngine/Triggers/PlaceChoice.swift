@@ -5,6 +5,8 @@ import RedcarModel
 /// Where a person had an agent work, in `choices.json`. It helps to tell the next time.
 struct PlaceChoice: Codable, Hashable, Sendable {
     var date: Date?
+    /// The one it was about.
+    var agent: Agent.ID?
     var trigger: Trigger.ID?
     /// Of the ticket or pull request it was about, such as `SHOP-148`.
     var key: String?
@@ -37,7 +39,7 @@ extension TriggerEvent {
     /// The same for a company's own GitHub and the like, as `host/owner/name`.
     var repositoryElsewhere: String? {
         guard agentID == nil, let named = fields["repo"], Place.isRepository(named), let url, let host = url.host()?.lowercased(),
-              !["github.com", "www.github.com"].contains(host), url.path().lowercased().hasPrefix("/\(named.lowercased())/") else { return nil }
+              !["github.com", "www.github.com"].contains(host), "\(url.path().lowercased())/".hasPrefix("/\(named.lowercased())/") else { return nil }
         return "\(host)/\(named)"
     }
 }

@@ -29,7 +29,7 @@ struct PlaceSearches {
     var clones: [String: Clone] = [:]
     let folders = Lately<[String], [LocalClone]>(keeps: .seconds(10))
     let facts = Lately<String, RepositoryFacts>(keeps: .seconds(300))
-    /// What GitHub calls each project's repository now, by the project's path.
+    /// What GitHub calls repositories now, by the lowercase name they were cloned under.
     let names = Lately<String, String>(keeps: .seconds(600))
 }
 
@@ -291,21 +291,20 @@ extension Engine {
         let here = await checkouts()
         if let path = Self.path(of: repository, in: here) { return path }
         // The repository or its owner may have been renamed since it was cloned.
-        let projects = Set(state.projects.map(\.path))
-        let onGitHub = here.filter { projects.contains($0.path) && $0.repositories.first.map(Place.isRepository) ?? false }.map(\.path)
-        let names = await currentNames(of: onGitHub)
-        return onGitHub.first { names[$0]?.lowercased() == repository.lowercased() }
+        let names = await currentNames(of: here)
+        return here.first { names[$0.path]?.lowercased() == repository.lowercased() }?.path
     }
 
-    /// What GitHub calls the repositories of these projects now, by path. Asks about several at once, and not twice at a time.
-    private func currentNames(of projects: [String]) async -> [String: String] {
+    /// What GitHub calls the repositories of those that are from there now, by path. Asks about several at once, and not twice at a time.
+    private func currentNames(of checkouts: [Checkout]) async -> [String: String] {
         let known = searches.names, git = git
-        var left = projects[...], names: [String: String] = [:]
+        var left = checkouts.compactMap { one in one.repositories.first.flatMap { Place.isRepository($0) ? (path: one.path, origin: $0.lowercased()) : nil } }[...]
+        var names: [String: String] = [:]
         await withTaskGroup(of: (String, String?).self) { group in
             func next() {
-                guard let path = left.popFirst() else { return }
+                guard let (path, origin) = left.popFirst() else { return }
                 group.addTask {
-                    (path, try? await known.ask(path) {
+                    (path, try? await known.ask(origin) {
                         guard let name = await git.currentRepository(at: path) else { throw HostError("GitHub can’t say.") }
                         return name
                     })
@@ -403,7 +402,11 @@ extension Engine {
             let project = (try? await git.project(at: path)) ?? Project(path: path, isGitRepository: true)
             // An earlier folder of that name may be gone. What it was allowed, and its setup script, aren't for this one.
             let isInIt = { (old: String) in (old.realPath + "/").hasPrefix(path.realPath + "/") }
-            trust.projects = trust.projects.filter { !isInIt($0) }
+            if trust.projects.contains(where: isInIt) {
+                trust.projects = trust.projects.filter { !isInIt($0) }
+                // Nobody can tell from these which folder they are about. What other projects' branches bring is asked about once more.
+                trust.files = []
+            }
             trust.clones = (trust.clones ?? []).union([path, project.path])
             disk.save(trust, "trust.json")
             searches.folders.forget()
@@ -438,14 +441,14 @@ extension Engine {
 
     private static func chosen(by client: EngineClient) -> String { "\(client.requester.name) chose it." }
 
-    /// Only what became of triggers can help to tell the next time.
-    private func remember(_ place: Place, for session: AgentSession, insteadOf old: Place?) {
+    /// Only what became of triggers can help to tell the next time. `new` is the agent that takes over from this one.
+    private func remember(_ place: Place, for session: AgentSession, insteadOf old: Place?, startedOverAs new: Agent.ID? = nil) {
         guard case .trigger(let trigger, _, _, _) = session.agent.reason else { return }
         let event = session.work.job?.event
-        var choice = PlaceChoice(date: now(), trigger: trigger, key: event?.fields["key"], title: event?.title ?? session.agent.title,
+        var choice = PlaceChoice(date: now(), agent: new ?? session.agent.id, trigger: trigger, key: event?.fields["key"], title: event?.title ?? session.agent.title,
                                  jiraProject: event?.jiraProject, place: place.text, insteadOf: old == place ? nil : old?.text, task: session.work.job?.template)
         // What a person takes back must not count any more.
-        if choice.insteadOf != nil, let i = choices.firstIndex(where: { $0.trigger == trigger && $0.key == choice.key && $0.title == choice.title }) {
+        if let i = choices.firstIndex(where: { $0.agent == session.agent.id }) {
             let earlier = choices.remove(at: i)
             if let wrong = earlier.insteadOf, wrong != choice.place { choice.insteadOf = wrong }
         }
@@ -462,11 +465,11 @@ extension Engine {
             throw HostError("This agent can’t be started over in another project. Start a new agent instead.")
         }
         guard place != agent.place, folder != agent.projectPath else { throw HostError("It already works in \(place.name). Choose another project.") }
-        remember(place, for: old, insteadOf: agent.place)
+        let new = UUID()
+        remember(place, for: old, insteadOf: agent.place, startedOverAs: new)
         // The person just said where and when.
         var plan = job.plan
         plan.asksFirst = false
-        let new = UUID()
         record(.started, "\(client.requester.name) started \(agent.title) over in \(place.name)", agent: new)
         old.note("Started over in \(place.name)")
         old.wasStartedOver()
