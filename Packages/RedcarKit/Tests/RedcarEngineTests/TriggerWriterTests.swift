@@ -101,7 +101,12 @@ import Testing
         let claude = try StubClaude(written(["event": "agentAsks", "about": "Asks", "fromTrigger": "t1", "action": "reply", "text": "Yes"]))
         #expect(try await draft(claude, triggers: [review]).trigger.when == .agent(.init(moment: .asks, about: "Asks", fromTrigger: review.id)))
         #expect(claude.calls[0].schema.contains(#""fromTrigger":{"enum":["t1",null]"#))
-        #expect(claude.calls[0].prompt.contains("review-requested:@me; starts an agent; off"))
+        #expect(claude.calls[0].prompt.contains("review-requested:@me; starts an agent with “"))
+        // Without its words Claude makes up how they differ.
+        let reply = Trigger(name: "Post them", isOn: true, when: asking("what next"), then: .reply(text: "Post your 6 most important findings"))
+        let other = try StubClaude(written())
+        _ = try await draft(other, triggers: [reply])
+        #expect(other.calls[0].prompt.contains("Agent asks: what next; replies to the agent “Post your 6 most important findings”; on"))
         let noted = try await draft(StubClaude(written(["notes": ["t1 already does this in p2, not t9."], "project": "p2"])), triggers: [review])
         #expect(noted.notes == ["“\(review.name)” already does this in api, not t9."])
     }
