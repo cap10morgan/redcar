@@ -24,7 +24,7 @@ protocol RepositoryKeeping: Sendable {
 
 struct LocalClone: Hashable, Sendable {
     var path: String
-    /// Those of its remotes, origin first.
+    /// Those of its remotes, origin first, as `GitWorking.repositories(at:)` names them.
     var repositories: [String]
 }
 

@@ -152,6 +152,15 @@ import Testing
         try await box.git("remote", "add", "fork", "https://github.com/sam/corner-shop")
         try await box.git("remote", "set-url", "origin", "git@github.com:acme/corner-shop.git")
         #expect(await box.worker.repositories(at: box.shop) == ["acme/corner-shop", "sam/corner-shop"])
+        // The names for a second account that people have in their ssh configuration.
+        for host in ["work", "github.com-work", "ssh.github.com"] {
+            try await box.git("remote", "set-url", "origin", "git@\(host):acme/corner-shop.git")
+            #expect(await box.worker.repositories(at: box.shop).first == "acme/corner-shop", "\(host)")
+        }
+        for host in ["gitlab.com", "github.acme.example", "notgithub.com", "github.com.acme.example"] {
+            try await box.git("remote", "set-url", "origin", "git@\(host):acme/corner-shop.git")
+            #expect(await box.worker.repositories(at: box.shop).first == "\(host)/acme/corner-shop")
+        }
     }
 
     @Test func asksGitHubForTheNameARepositoryHasNow() async throws {
@@ -161,6 +170,9 @@ import Testing
         try await box.git("remote", "set-url", "origin", "git@github.com:acme/corner-shop.git")
         #expect(await box.worker.currentRepository(at: box.shop) == "sam/old-shop")
         #expect(try String(contentsOfFile: box.root + "/calls", encoding: .utf8).contains("repos/acme/corner-shop\n"))
+        try await box.git("remote", "set-url", "origin", "git@gitlab.com:acme/corner-shop.git")
+        #expect(await box.worker.currentRepository(at: box.shop) == nil)
+        try await box.git("remote", "set-url", "origin", "git@github.com:acme/corner-shop.git")
         try stubGitHub(box, "Not Found", status: 1)
         #expect(await box.worker.currentRepository(at: box.shop) == nil)
     }

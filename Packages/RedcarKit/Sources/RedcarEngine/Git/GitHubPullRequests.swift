@@ -72,13 +72,12 @@ extension GitWorker {
     }
 
     public func repositories(at path: String) async -> [String] {
-        await git(path).remoteAddresses().map { "\($0.owner)/\($0.name)" }
+        await git(path).remoteAddresses().map(\.repository)
     }
 
     public func currentRepository(at path: String) async -> String? {
-        guard let address = await git(path).remoteURL().flatMap(GitHubAddress.init) else { return nil }
-        let host = address.enterpriseHost.map { ["--hostname", $0] } ?? []
-        guard let answer = try? await gh(["api", "repos/\(address.owner)/\(address.name)", "--jq", ".full_name"] + host, in: path), answer.succeeded else { return nil }
+        guard let address = await git(path).remoteURL().flatMap(GitHubAddress.init), address.enterpriseHost == nil else { return nil }
+        guard let answer = try? await gh(["api", "repos/\(address.repository)", "--jq", ".full_name", "--hostname", "github.com"], in: path), answer.succeeded else { return nil }
         return answer.text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
@@ -238,7 +237,11 @@ struct GitHubAddress: Equatable {
 
     /// Nil for github.com, and for an alias from the ssh configuration, which `gh` can't use.
     var enterpriseHost: String? {
-        host.contains(".") && host != "github.com" && !host.hasSuffix(".github.com") ? host : nil
+        // People with two accounts call the second one something like "github.com-work".
+        host.contains(".") && host.wholeMatch(of: /(.+\.)?github\.com([\-_][^.]*)?/) == nil ? host : nil
     }
+
+    /// `owner/name` on github.com. Elsewhere the host comes first, so that nobody takes it for the one of that name on GitHub.
+    var repository: String { (enterpriseHost.map { $0 + "/" } ?? "") + "\(owner)/\(name)" }
 }
 #endif

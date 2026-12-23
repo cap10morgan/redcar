@@ -118,6 +118,15 @@ import Testing
         #expect(question.why.hasSuffix("It looked at 300 of 500 places."))
     }
 
+    /// The engine does this on the main thread when Claude can't be asked.
+    @Test func longListsTakeNoTime() {
+        var asked = question(candidates: (1...410).map { .init(place: .folder("/code/r\($0)"), repositories: ["Acme/R\($0)", "sam/r\($0)"]) })
+        asked.choices = (1...PlaceChoice.most).map { PlaceChoice(key: "NEWS-\($0)", title: "Ticket", jiraProject: "NEWS", place: "acme/gone-\($0)", insteadOf: "acme/r\($0)") }
+        let began = ContinuousClock.now
+        _ = ProjectFinder.withoutClaude(asked, because: "")
+        #expect(ContinuousClock.now - began < .milliseconds(500))
+    }
+
     @Test func addressesOnGitHubNameRepositories() throws {
         let text = "See https://github.com/acme/tools/pull/3, git@github.com:sam/corner-shop.git and github.com/Acme/Tools. Not https://example.com/acme/other or github.com/acme."
         #expect(Place.repositories(linkedIn: text) == ["acme/tools", "sam/corner-shop"])
@@ -130,6 +139,10 @@ import Testing
         }
         #expect(repository("acme/tools", nil) == "acme/tools" && repository("https://github.com/acme/tools", nil) == "acme/tools")
         #expect(repository(nil, "https://github.com/acme/tools/issues/1") == "acme/tools")
+        for address in ["orgs/acme/projects/3", "user-attachments/assets/1", "settings/tokens"] { #expect(repository(nil, "https://github.com/\(address)") == nil, "\(address)") }
+        // Nobody may take these for the ones of that name on GitHub.
+        #expect(repository("acme/tools", "https://git.acme.example/acme/tools/pull/3") == nil)
+        #expect(repository("acme/tools", "https://ci.acme.example/builds/3") == "acme/tools")
         #expect(repository("../../etc", nil) == nil && repository("/etc", nil) == nil && repository("-x/y", nil) == nil)
         #expect(repository(nil, "https://github.com/acme/tools/pull/1", agent: UUID()) == nil)
     }

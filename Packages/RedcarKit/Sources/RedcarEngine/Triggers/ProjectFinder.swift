@@ -10,7 +10,7 @@ struct ProjectFinder: Sendable {
     struct Candidate: Hashable, Sendable {
         /// A folder on this Mac, or a repository that would have to be cloned.
         var place: Place
-        /// Those of its remotes, origin first.
+        /// Those of its remotes, origin first, as `GitWorking.repositories(at:)` names them.
         var repositories: [String]
         /// GitHub's description.
         var about = ""
@@ -106,20 +106,19 @@ private struct Shortlist {
 
     init(_ question: ProjectFinder.Question) {
         self.question = question
-        let event = question.job.event
+        let event = question.job.event, jiraProject = event.jiraProject
         let text = [event.title, event.url?.absoluteString ?? "", event.fields["details"] ?? "", question.job.template].joined(separator: "\n")
         let linked = Set(Place.repositories(linkedIn: text).map { $0.lowercased() })
         let mentioning = Set(question.mentioning.map { $0.lowercased() })
         // Those for work like this first.
         let isAlike = { (choice: PlaceChoice) in
-            choice.trigger != nil && choice.trigger == question.trigger || choice.jiraProject != nil && choice.jiraProject == event.jiraProject
+            choice.trigger != nil && choice.trigger == question.trigger || choice.jiraProject != nil && choice.jiraProject == jiraProject
         }
         let past = question.choices.filter(isAlike) + question.choices.filter { !isAlike($0) }
-        func isPlace(_ candidate: Candidate, _ text: String?) -> Bool {
-            text.map { candidate.place.text == $0 || candidate.isCheckout(of: [$0.lowercased()]) } ?? false
-        }
+        let names = { (candidate: Candidate) in [Self.key(candidate.place.text)] + candidate.repositories.map(Self.key) }
+        let chosen = Set(past.filter(isAlike).compactMap(\.place).map(Self.key))
         let points = question.candidates.map { candidate in
-            candidate.isCheckout(of: linked) || candidate.isCheckout(of: mentioning) || past.contains { isAlike($0) && isPlace(candidate, $0.place) }
+            candidate.isCheckout(of: linked) || candidate.isCheckout(of: mentioning) || names(candidate).contains(where: chosen.contains)
         }
         let first = zip(question.candidates, points).filter(\.1).map(\.0), rest = zip(question.candidates, points).filter { !$0.1 }.map(\.0)
         let shown = Array((first + rest).prefix(ProjectFinder.mostCandidates))
@@ -128,12 +127,16 @@ private struct Shortlist {
         leftOut = question.candidates.count - shown.count
         self.linked = linked
         self.mentioning = mentioning
+        let index = Dictionary(shown.enumerated().flatMap { index, candidate in names(candidate).map { ($0, index) } }) { first, _ in first }
         // One for a place that is gone says nothing.
         choices = Array(past.lazy.compactMap { choice in
-            guard let index = shown.firstIndex(where: { isPlace($0, choice.place) }) else { return nil }
-            return (choice, index, shown.firstIndex { isPlace($0, choice.insteadOf) })
+            guard let place = choice.place.flatMap({ index[Self.key($0)] }) else { return nil }
+            return (choice, place, choice.insteadOf.flatMap { index[Self.key($0)] })
         }.prefix(ProjectFinder.mostChoices))
     }
+
+    /// GitHub doesn't tell capitals from small letters.
+    private static func key(_ place: String) -> String { place.hasPrefix("/") ? place : place.lowercased() }
 
     func candidate(_ id: String) -> Candidate? {
         Int(id).flatMap { shown.indices.contains($0 - 1) && id == "\($0)" ? shown[$0 - 1] : nil }

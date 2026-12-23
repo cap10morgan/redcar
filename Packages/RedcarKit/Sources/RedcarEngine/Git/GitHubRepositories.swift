@@ -35,7 +35,7 @@ struct GitHubRepositories: RepositoryKeeping {
                 group.addTask {
                     // Naming the git folder keeps git from looking further up if this one is broken.
                     let addresses = await Git(folder: path, environment: environment).remoteAddresses(gitFolder: ".git")
-                    return LocalClone(path: path, repositories: addresses.filter { $0.enterpriseHost == nil }.map { "\($0.owner)/\($0.name)" }.filter(Place.isRepository))
+                    return LocalClone(path: path, repositories: addresses.map(\.repository))
                 }
             }
             for _ in 0..<8 { next() }
@@ -179,9 +179,9 @@ struct GitHubRepositories: RepositoryKeeping {
     /// Gives a finished clone the first name that is free. The system makes sure that it still is.
     private static func settle(_ temporary: String, name: String, in folder: String) throws -> String {
         let own = (name as NSString).lastPathComponent
-        for candidate in [own, name.replacing("/", with: "-")] + (2...99).map({ "\(own)-\($0)" }) {
+        // A name with a dot in front means something to programs: Claude Code takes instructions from a ".claude" beside a project.
+        for candidate in (own.hasPrefix(".") ? [] : [own]) + [name.replacing("/", with: "-")] + (2...99).map({ "\(own)-\($0)" }) {
             let path = folder + "/" + candidate
-            if isTemporary(path) { continue }
             if renamex_np(temporary, path, UInt32(RENAME_EXCL)) == 0 { return path }
             var problem = errno
             if problem == ENOTSUP {

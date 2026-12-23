@@ -11,6 +11,7 @@
   {
     "date" : "2026-12-23T03:00:00Z",
     "place" : "acme/tools",
+    "task" : "Remove what no tool uses any more.",
     "title" : "Tidy the tools",
     "trigger" : "5A3D0000-0000-4000-8000-000000000102"
   },

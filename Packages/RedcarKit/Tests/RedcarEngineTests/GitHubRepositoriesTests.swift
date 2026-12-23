@@ -46,9 +46,9 @@ import Testing
         try await makeClone(box, "code/.redcar-clone-\(UUID().uuidString)", origin: "git@github.com:acme/half.git", usedAt: now)
 
         let found = await repositories(box).clones(in: [box.root + "/code", box.root + "/code/", box.root + "/missing"])
-        #expect(found.map { ($0.path as NSString).lastPathComponent } == ["Shop", "shop-new", "elsewhere", "shop-old", "broken"])
-        #expect(found.first == LocalClone(path: box.root + "/code/Shop", repositories: ["acme/shop", "sam/shop"]))
-        #expect(found.first { $0.path.hasSuffix("elsewhere") }?.repositories == [])
+        #expect(found.map { ($0.path as NSString).lastPathComponent } == ["elsewhere", "Shop", "shop-new", "shop-old", "broken"])
+        #expect(found.contains(LocalClone(path: box.root + "/code/Shop", repositories: ["acme/shop", "sam/shop"])))
+        #expect(found.first { $0.path.hasSuffix("elsewhere") }?.repositories == ["gitlab.com/acme/elsewhere"])
     }
 
     @Test func aBrokenCloneIsNotTakenForTheRepositoryAroundIt() async throws {
@@ -193,6 +193,12 @@ import Testing
         #expect(try await github.clone("acme/shop", into: code) == code + "/shop-3")
         #expect(names(in: code) == ["SHOP-2", "acme-shop", "shop", "shop-3"] && box.read("SHOP-2", in: code) == "mine")
         #expect(calls(box)[0].wholeMatch(of: /repo clone acme\/shop \/.*\/new\/code\/\.redcar-clone-[0-9A-F-]{36} -- --no-recurse-submodules/) != nil)
+    }
+
+    /// Claude Code follows what a ".claude" says in every folder beside it.
+    @Test func aNameThatMeansSomethingToProgramsIsChanged() async throws {
+        let box = try await cloning()
+        #expect(try await repositories(box).clone("acme/.claude", into: box.root + "/code") == box.root + "/code/acme-.claude")
     }
 
     @Test func leavesAFolderAloneThatAppearsMeanwhile() async throws {

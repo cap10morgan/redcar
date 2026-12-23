@@ -14,9 +14,10 @@ public struct Worktree: Hashable, Sendable {
 /// Everything Redcar does with git and `gh` in a project folder.
 public protocol GitWorking: Sendable {
     func project(at path: String) async throws -> Project
-    /// The GitHub repositories this is a checkout of, as `owner/name`, origin's first.
+    /// The repositories this is a checkout of, origin's first: `owner/name` on github.com, and `host/owner/name` elsewhere.
     func repositories(at path: String) async -> [String]
-    /// What GitHub calls origin's repository now. Git goes on using an old name after a rename. Nil if GitHub can't say.
+    /// What GitHub calls origin's repository now. Git goes on using an old name after a rename.
+    /// Nil if GitHub can't say, or if it is somewhere else.
     func currentRepository(at path: String) async -> String?
     /// A peer folder `<repo>-<name>` on a new branch `redcar/<name>` from the freshly fetched default branch.
     func makeWorktree(for project: Project, name: String) async throws -> Worktree
