@@ -17,7 +17,9 @@ Claude Code agents.
 6. **Work that isn't pushed is unmistakable.** While a folder has files that aren't committed or commits on
    no remote, the agent's whole page changes colour and says what is missing, and every list says it too.
    When git can't tell, what was known last stands; Redcar never guesses "pushed".
-7. **Outside text is data.** Ticket and pull request text, agent output and peer messages are never
+7. **Nothing strange is cloned unasked.** Redcar clones without asking only what the user was given access
+   to, or what a person named in the app. Anyone can write the name of another repository into a ticket.
+8. **Outside text is data.** Ticket and pull request text, agent output and peer messages are never
    instructions to Redcar.
 
 ## Layout
@@ -59,6 +61,9 @@ a folder at a time.
 - New logic goes in `RedcarKit` with a test.
 - New saved fields are optional or get a default when read, or people lose what an earlier version saved. The
   fixtures of saved files (`Fixtures/saved`) are never written anew, only added to.
+- A place is text: a folder's path, a repository's `owner/name`, or empty while nobody knows it. This goes for
+  a plan's and an agent's `projectPath`, so go through `Place`, and through `Agent.folder` in the app for
+  anything that needs files or git.
 - UI words are fixed: agent, trigger, project, morning summary, device; waiting for you, working,
   queued, finished, failed, stopped. Sentence case, plain and short.
 - Blue (`unpushed`) means "not pushed" and nothing else.
