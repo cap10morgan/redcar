@@ -39,6 +39,7 @@ private struct AgentPage: View {
     @Environment(\.verticalSizeClass) private var heightClass
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.scenePhase) private var scenePhase
+    @State private var pageID = UUID()
     @State private var tab = Tab.conversation
     @State private var transcript = TranscriptModel()
     @State private var changes = ChangesModel()
@@ -132,12 +133,12 @@ private struct AgentPage: View {
             #endif
         }
         .onAppear {
-            shell.page = PageActions(agent: agent.id, find: find, step: { if transcript.isFinding { transcript.step($0) } }, toggleInfo: { showsInfo.toggle() })
+            shell.page = PageActions(id: pageID, find: find, step: { if transcript.isFinding { transcript.step($0) } }, toggleInfo: { showsInfo.toggle() })
         }
         .onDisappear {
             message.save()
             // The next page may be there already.
-            if shell.page?.agent == agent.id { shell.page = nil }
+            if shell.page?.id == pageID { shell.page = nil }
         }
         .onChange(of: scenePhase) { _, phase in if phase != .active { message.save() } }
         .onChange(of: host.leftovers[agent.id], initial: true) { _, leftover in

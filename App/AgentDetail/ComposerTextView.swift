@@ -113,7 +113,7 @@ extension ComposerTextView: NSViewRepresentable {
         }
         view.setAccessibilityLabel(label)
         coordinator.isUpdating = false
-        view.takeFocusIfWanted()
+        view.takeFocusSoon()
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
@@ -145,9 +145,21 @@ extension ComposerTextView: NSViewRepresentable {
     final class TextView: NSTextView {
         weak var coordinator: Coordinator?
 
+        /// Not at once: a field that has just taken the keyboard may be the reason for this update, and `isFocused`
+        /// only hears of that a turn later.
+        func takeFocusSoon() {
+            guard isBehind else { return }
+            Task { takeFocusIfWanted() }
+        }
+
+        private var isBehind: Bool {
+            guard window != nil, let coordinator else { return false }
+            return coordinator.parent.isFocused != coordinator.knownFocus
+        }
+
         /// Also called on joining a window, since focus is often asked for before there is one.
-        func takeFocusIfWanted() {
-            guard let window, let coordinator, coordinator.parent.isFocused != coordinator.knownFocus else { return }
+        private func takeFocusIfWanted() {
+            guard isBehind, let window, let coordinator else { return }
             coordinator.knownFocus = coordinator.parent.isFocused
             if coordinator.parent.isFocused { window.makeFirstResponder(self) }
         }

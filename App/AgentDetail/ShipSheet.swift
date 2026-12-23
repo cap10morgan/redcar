@@ -209,7 +209,8 @@ struct ShipSheet: View {
         problem = nil
         work = Task {
             do {
-                _ = try await host.perform(command) { isUnsure = true }
+                // In a task of its own, or git would be ended halfway when the page goes away and this with it.
+                _ = try await Task { try await host.perform(command) { isUnsure = true } }.value
                 await load()
             } catch is UnconfirmedError {
                 // By now it is back, so what the steps show says what became of this one.
