@@ -5,8 +5,9 @@ import RedcarModel
 import Testing
 
 /// Opens what earlier versions of Redcar saved. `Fixtures/saved` has a folder of made-up files for each version whose
-/// files look different, as that version wrote them. Add to them, but never change or write them anew: people have
-/// files like these. If a test fails here, the new field needs a default, or the old name must still be read.
+/// files look different, as that version wrote them (`1.0-2` is build 2 of 1.0). Add to them, but never change or
+/// write them anew: people have files like these. If a test fails here, the new field needs a default, or the old
+/// name must still be read.
 @MainActor
 @Suite struct SavedFilesTests {
     nonisolated private static let versions = (try? FileManager.default.contentsOfDirectory(atPath: saved.path))?.sorted() ?? []
