@@ -89,6 +89,8 @@ import Testing
                     before.work.start?.repository = nil
                     before.work.start?.search = .init(asksFirst: true)
                 }
+                // Whether a person stopped it was only said in words before build 4.
+                if before.agent.state == .stopped, before.agent.activity.hasPrefix("Stopped by") { before.work.isHeld = true }
                 if before.agent.state == .working {
                     #expect(agent.state == .stopped && agent.queuedMessages == before.agent.queuedMessages)
                 } else {

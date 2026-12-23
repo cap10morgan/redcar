@@ -81,7 +81,20 @@ extension GitWorker {
         return answer.text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    public func branch(at path: String) async -> String? { await git(path).currentBranch() }
+    public func ownBranch(at path: String, since date: Date) async -> String? {
+        let git = git(path)
+        // The oldest entry of its log says when and from what it was made. "gh pr checkout" and "git switch" make it from
+        // the branch of that name on the remote, or fetch into it.
+        guard let branch = await git.currentBranch(),
+              let log = try? await git.text(["log", "--walk-reflogs", "--date=unix", "--format=%gd%x09%gs", "refs/heads/" + branch, "--"]),
+              let first = log.split(whereSeparator: \.isNewline).last?.split(separator: "\t", maxSplits: 1), first.count == 2,
+              let time = first[0].firstMatch(of: /@\{(\d+)\}$/).flatMap({ TimeInterval($0.output.1) }),
+              // Git counts whole seconds.
+              time + 1 >= date.timeIntervalSince1970,
+              let source = first[1].wholeMatch(of: /branch: Created from (.+)/)?.output.1,
+              !source.hasSuffix("/" + branch) else { return nil }
+        return branch
+    }
 
     public func pullRequests(project: String, branches: [String]) async -> [String: Agent.PullRequest] {
         await pullRequests(project: project, branches: branches, includingEarlier: false)

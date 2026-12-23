@@ -255,7 +255,7 @@ final class FakeGit: GitWorking {
         set { $0.pullCalls += 1 }
         return behaviour.pulls
     }
-    func branch(at path: String) async -> String? { look(path); return behaviour.branches[path] }
+    func ownBranch(at path: String, since date: Date) async -> String? { look(path); return behaviour.branches[path] }
     func searchFiles(in folder: String, query: String) async throws -> [String] { [query] }
     func slashCommands(in folder: String) async -> [SlashCommand] { [] }
 }

@@ -72,6 +72,28 @@ struct TriggerLiveTests {
         if case .notify = trigger.then {} else { Issue.record("Should notify") }
     }
 
+    @Test(arguments: [
+        ("When checks fail on one of my PRs, have the agent that implemented it fix them", true),
+        ("When one of my pull requests has failing checks, fix it", true),
+        ("When a reviewer requests changes on my PR, address the feedback", true),
+        ("When one of my PRs gets merge conflicts, have its agent resolve them", true),
+        ("When checks fail on one of my PRs, start a new agent to find out why", false),
+        ("When someone asks me to review a pull request, review it", false),
+        ("When checks fail on one of my PRs, have its agent fix them, but ask me first", false),
+        ("When checks fail on one of my PRs, make a plan for a fix but don’t change anything", false),
+    ]) func whoGetsAPullRequest(sentence: String, isItsAuthor: Bool) async throws {
+        let trigger = try await draft(sentence)
+        #expect((trigger.tellsAuthor != nil) == isItsAuthor)
+        #expect(plan(trigger)?.asksFirst == sentence.contains("ask me first"))
+        if sentence.contains("conflicts") { #expect(query(trigger).hasPrefix("script ") && query(trigger).contains("url")) }
+    }
+
+    @Test func aTriggerThatStartsAnAgentCanTellTheAuthorInstead() async throws {
+        let before = Trigger(name: "Fix failing checks", when: .github(query: "is:pr is:open author:@me status:failure"), then: .startAgent(AgentPlan(prompt: "Checks failed on {{title}} ({{url}}). Check it out with gh pr checkout {{number}}, find out why, and fix it. Don’t push.", projectPath: "")))
+        let after = try await draft("send it to the agent that originally implemented the pull request", revising: before)
+        #expect(after.tellsAuthor != nil && after.when == before.when)
+    }
+
     @Test func labelledBugsInAProject() async throws {
         let trigger = try await draft("when a new issue labelled \"needs triage\" shows up in acme/storefront, have opus work out the cause in the storefront project, plan only, and check with me before starting")
         #expect(query(trigger).contains(#"label:"needs triage""#) && query(trigger).contains("repo:acme/storefront"))

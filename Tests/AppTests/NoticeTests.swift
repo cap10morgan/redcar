@@ -48,6 +48,18 @@ private let question = Agent.Question(text: "Which one?", options: [.init(label:
         #expect(plan(&planner, state([one])).notices.map(\.body) == ["B?"])
     }
 
+    /// It starts no agent, so nothing else would say so.
+    @Test func whatATriggerLeavesToThePersonIsNews() {
+        let trigger = Trigger(name: "Fix checks", isOn: true, when: .github(query: "is:pr"), then: .startAgent(AgentPlan(prompt: "x", projectPath: "", goesToAuthor: true)))
+        let stopped = agent(.stopped), triggers = [TriggerStatus(trigger: trigger)]
+        func fired(needsYou: Bool?) -> Activity { Activity(kind: .fired, text: "Left to you", agentID: stopped.id, triggerID: trigger.id, needsYou: needsYou) }
+        var planner = NoticePlanner()
+        _ = plan(&planner, state([stopped], triggers: triggers))
+        #expect(plan(&planner, state([stopped], triggers: triggers, recent: [fired(needsYou: nil)])).notices.isEmpty)
+        let news = plan(&planner, state([stopped], triggers: triggers, recent: [fired(needsYou: true)]))
+        #expect(news.notices.map(\.title) == ["Fix checks"] && news.notices.first?.body == "Left to you" && news.notices.first?.link.agent == stopped.id)
+    }
+
     @Test func theAgentOnScreenIsQuiet() {
         var planner = NoticePlanner(), one = agent(.working)
         _ = plan(&planner, state([one]))

@@ -32,6 +32,14 @@ struct ActionEditor: View {
 
     @ViewBuilder private var agent: some View {
         WideField("What to tell the agent", text: $parts.plan.prompt, prompt: "Review {{url}}. Ask me what to do with the findings.") { details($parts.plan.prompt) }
+        if [.github, .command].contains(condition) {
+            Toggle(isOn: Binding { parts.plan.goesToAuthor && !parts.plan.asksFirst } set: { parts.plan.goesToAuthor = $0 }) {
+                Text("Tell the agent that made the pull request")
+                Text(parts.plan.asksFirst ? "Not with “Ask me first”, because an agent that carries on doesn’t ask."
+                    : "It carries on in the same conversation, with the model and permissions it has. A new agent starts only if there is none, and the settings below are for that one.")
+            }
+            .disabled(parts.plan.asksFirst)
+        }
         VStack(alignment: .leading, spacing: 4) {
             ProjectPicker(host: host, path: $parts.plan.projectPath, canBeFound: true)
             if let note = PlaceWords.note(on: parts.plan, condition, here: host.here) {
@@ -44,14 +52,6 @@ struct ActionEditor: View {
         Toggle(isOn: $parts.plan.usesWorktree) {
             Text("Own worktree")
             Text("Works in a separate folder on a new branch, so agents don’t collide.")
-        }
-        if [.github, .command].contains(condition) {
-            Toggle(isOn: Binding { parts.plan.tellsAuthor } set: { parts.plan.goesToAuthor = $0 }) {
-                Text("Tell the agent that made the pull request")
-                Text(parts.plan.asksFirst ? "Not with “Ask me first”, because an agent that carries on doesn’t ask."
-                    : "It carries on in the same conversation, with the model and permissions it has. A new agent starts only if there is none.")
-            }
-            .disabled(parts.plan.asksFirst)
         }
         Toggle(isOn: $parts.plan.asksFirst) {
             Text("Ask me first")

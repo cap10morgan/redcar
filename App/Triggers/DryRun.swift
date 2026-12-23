@@ -24,7 +24,7 @@ struct DryRun: View {
         Section(title) {
             content
         }
-        .task(id: Key(when: trigger.when, findsProject: trigger.findsProject, tellsAuthor: trigger.tellsAuthor, runs: runs)) { await check() }
+        .task(id: Key(when: trigger.when, findsProject: trigger.findsProject, tellsAuthor: trigger.tellsAuthor != nil, runs: runs)) { await check() }
     }
 
     @ViewBuilder private var content: some View {
@@ -80,12 +80,12 @@ struct DryRun: View {
                     } else {
                         Text(match.title)
                     }
-                    if let author = match.author {
+                    if let author = match.author, match.note == nil {
                         Text("Would go to “\(author)”").font(.callout).foregroundStyle(.secondary)
-                    } else if let place = PlaceWords.place(of: match, for: trigger) {
+                    } else if match.author == nil, let place = PlaceWords.place(of: match, for: trigger) {
                         Text(place).font(.callout).foregroundStyle(.secondary)
                     }
-                    if let note = match.note, match.author == nil {
+                    if let note = match.note {
                         Label(note, systemImage: "exclamationmark.circle").font(.callout).foregroundStyle(.secondary)
                     }
                 }
@@ -143,7 +143,6 @@ extension HostState {
 }
 
 private extension Trigger {
-    var tellsAuthor: Bool { if case .startAgent(let plan) = then { plan.tellsAuthor } else { false } }
     var findsProject: Bool { if case .startAgent(let plan) = then { plan.projectPath.isEmpty } else { false } }
 
     /// There is nothing to try yet.

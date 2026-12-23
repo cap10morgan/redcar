@@ -46,8 +46,8 @@ protocol AgentSessionOwner: AnyObject {
     /// It stopped working for whatever reason, so another may have its place.
     func agentPaused(_ session: AgentSession)
     func processEnded(_ session: AgentSession)
-    /// Claude Code no longer has its conversation, so somebody else has to do this.
-    func hasNoConversation(_ session: AgentSession, for errands: [PendingWork.Errand])
+    /// Claude Code no longer has its conversation, so somebody else has to do this. Returns whether that is arranged.
+    func hasNoConversation(_ session: AgentSession, for errands: [PendingWork.Errand]) -> Bool
 }
 
 /// Runs one agent: turns what Claude Code reports into the agent's state and transcript, and what
@@ -100,7 +100,7 @@ final class AgentSession {
     private var drafts: [ClaudeMessage.DraftKey: Date] = [:]
     private var openTools: [String: TranscriptItem] = [:]
     /// Commands under way that make a pull request.
-    private var makingPullRequest: Set<String> = []
+    private var makingPullRequest: [String: String] = [:]
     /// What subagents reported, by the tool call that started them.
     private var reports: [String: String] = [:]
     private var blockCounts: [String: Int] = [:]
@@ -156,6 +156,8 @@ final class AgentSession {
     private func recover() {
         syncQueuedMessages()
         askInsteadOfWaitingForProject()
+        // Builds before 4 said who stopped it only in words.
+        if work.isHeld == nil, agent.state == .stopped, agent.activity.hasPrefix("Stopped by ") || agent.activity.hasPrefix("Not started: ") { work.isHeld = true }
         if let request = agent.request { answerWasSought(requestID: request.id) }
         update(touching: false) { $0.isScheduled = nil }
         // With a copy of these files, it may be at work for the Redcar that has the originals.
@@ -259,7 +261,10 @@ final class AgentSession {
     func askWhere(_ question: Agent.PlaceQuestion) { ask(Agent.Request(kind: .place(question))) }
     func askToStart() { ask(Agent.Request(kind: .start(prompt: work.start?.prompt ?? ""))) }
     /// Another agent does its job somewhere else now, which is enough once. This one doesn't go on by itself.
-    func wasStartedOver() { update(touching: false) { $0.projectReason = nil; $0.limitedUntil = nil } }
+    func wasStartedOver() {
+        work.parkedQuestions = nil
+        update(touching: false) { $0.projectReason = nil; $0.limitedUntil = nil }
+    }
     /// Someone said yes to starting it, wherever that will be.
     func startIsWanted() { work.start?.search?.asksFirst = false }
     func markRead() { update(touching: false) { $0.isUnread = false } }
@@ -269,15 +274,14 @@ final class AgentSession {
     var isInItsFolder: Bool { agent.workingPath.hasPrefix("/") && work.start.map { !$0.needsWorktree && agent.state == .working } ?? true }
     func setPullRequest(_ pull: Agent.PullRequest?) { update(touching: false) { $0.pullRequest = pull } }
 
-    func remember(pullRequest url: URL) {
-        guard work.pullRequests?.contains(url) != true else { return }
-        work.pullRequests = (work.pullRequests ?? []) + [url]
+    func remember(pullRequest: PullRequestAddress) {
+        guard !pullRequests.contains(pullRequest) else { return }
+        work.pullRequests = (work.pullRequests ?? []) + [pullRequest]
         save()
     }
 
-    func made(_ pullRequest: PullRequestAddress) -> Bool {
-        ([agent.pullRequest?.url].compactMap(\.self) + (work.pullRequests ?? [])).contains { PullRequestAddress($0) == pullRequest }
-    }
+    /// The pull requests it made, as far as that is known.
+    var pullRequests: [PullRequestAddress] { [agent.pullRequest.flatMap { PullRequestAddress($0.url) }].compactMap(\.self) + (work.pullRequests ?? []) }
 
     /// No standing answer came of it, so the question is the person's.
     func answerWasSought(requestID: String) {
@@ -453,7 +457,7 @@ final class AgentSession {
         prompts = []
         drafts = [:]
         openTools = [:]
-        makingPullRequest = []
+        makingPullRequest = [:]
         reports = [:]
         blockCounts = [:]
         backgroundTasks = []
@@ -465,6 +469,7 @@ final class AgentSession {
     }
 
     private func setWorking(_ activity: String) {
+        work.isHeld = nil
         update {
             $0.state = .working
             $0.request = nil
@@ -482,19 +487,23 @@ final class AgentSession {
         return work.start == nil && agent.claudeSession != nil && FileManager.default.fileExists(atPath: agent.workingPath, isDirectory: &isFolder) && isFolder.boolValue
     }
 
-    /// A person stopped it, or is doing so.
+    /// A person stopped it, or is doing so, and has said nothing since.
     var isHeld: Bool {
         if let stopping, case .person = stopping.actor { return true }
-        return agent.state == .stopped && work.isHeld == true
+        return work.isHeld == true
     }
 
     func timesSentBack(by trigger: Trigger.ID) -> Int { work.sentBack?.count { $0 == trigger } ?? 0 }
 
-    /// Something happened to a pull request it made. It isn't an answer, so a question to a person stays open, and
-    /// what waits for a yes or a choice goes on waiting.
+    /// Something happened to a pull request it made. What waits for a yes or a choice goes on waiting, and comes first.
+    /// A question in words is put aside, because this isn't the answer to it, and is asked again afterwards.
     func sendBack(for errand: PendingWork.Errand) {
         work.sentBack = (work.sentBack ?? []) + [errand.trigger]
-        work.errands = (work.errands ?? []) + [errand]
+        let isPutAside = work.openQuestion != nil
+        if let question = work.openQuestion {
+            work.openQuestion = nil
+            work.parkedQuestions = (work.parkedQuestions ?? []) + [question]
+        }
         let prompt = errand.job.plan.prompt
         // Claude Code sees a command only at the very beginning.
         let text = prompt.hasPrefix("/") ? prompt : """
@@ -502,15 +511,40 @@ final class AgentSession {
 
             \(prompt)
             """
-        let isAsking = agent.state == .waiting && prompts.isEmpty && agent.request?.isAnsweredByChoice == true
-        let isIdle = !isTurnOpen && [.finished, .failed, .stopped].contains(agent.state)
-        let showsNow = !isTurnOpen && !isAsking && agent.state != .queued
-        work.outbox.append(.init(text: text, answeredBy: errand.name, isInTranscript: showsNow))
-        if showsNow { transcript.add(.user(text: text, answeredBy: errand.name, imageCount: 0), at: now()) }
+        let isAsking = agent.state == .waiting && agent.request?.isAnsweredByChoice == true
+        let isIdle = !isTurnOpen && !isAsking && agent.state != .queued && launching == nil
+        let message = PendingWork.Outgoing(text: text, answeredBy: errand.name, isInTranscript: isIdle)
+        work.outbox.append(message)
+        var errand = errand
+        errand.message = message.id
+        work.errands = (work.errands ?? []) + [errand]
+        if isIdle { transcript.add(.user(text: text, answeredBy: errand.name, imageCount: 0), at: now()) }
+        if isPutAside { note("It asks its question again when it is done with this.") }
         syncQueuedMessages()
         save()
         if isIdle { return enqueue() }
-        if agent.state != .queued, !isAsking { wake() }
+        // Its own turn, such as after a background command, went on beside the question.
+        if agent.state == .waiting, !isAsking { setWorking("Thinking") }
+        if process != nil { flushOutbox() }
+    }
+
+    /// Asks again what was put aside. A new id, because it is news once more.
+    private func askParkedQuestion() -> Bool {
+        guard var question = work.parkedQuestions?.popLast() else { return false }
+        if work.parkedQuestions?.isEmpty == true { work.parkedQuestions = nil }
+        question.id = UUID().uuidString
+        work.openQuestion = question
+        showAgain(question)
+        save()
+        return true
+    }
+
+    /// Hands what it was sent back for to someone else, if Claude Code no longer has its conversation.
+    func passOnErrands() {
+        guard agent.claudeSession == nil, work.start == nil, let errands = work.errands, !errands.isEmpty else { return }
+        guard owner?.hasNoConversation(self, for: errands) == true else { return }
+        work.errands = nil
+        save()
     }
 
     // MARK: - Messages from people and triggers
@@ -556,7 +590,7 @@ final class AgentSession {
         inFlight.removeAll { $0 == id }
         guard let i = work.outbox.firstIndex(where: { $0.id == id }) else { return }
         let message = work.outbox.remove(at: i)
-        work.answeredQuestion = nil
+        if work.errands?.contains(where: { $0.message == id }) != true { work.answeredQuestion = nil }
         if !message.isInTranscript {
             transcript.add(.user(text: message.text, answeredBy: message.answeredBy, imageCount: message.images.count), at: now())
         }
@@ -570,6 +604,7 @@ final class AgentSession {
             if message.text != Self.carryOn { transcript.add(.note("Not sent: \(message.text)"), at: now()) }
         }
         work.outbox.removeAll { ids.contains($0.id) }
+        work.errands?.removeAll { ids.contains($0.message) }
         inFlight.removeAll { ids.contains($0) }
         syncQueuedMessages()
         save()
@@ -584,9 +619,14 @@ final class AgentSession {
             guard response["cancelled"]?.bool == true else { throw taken }
         }
         work.outbox.removeAll { $0.id == message.id }
+        work.errands?.removeAll { $0.message == message.id }
         inFlight.removeAll { $0 == message.id }
         syncQueuedMessages()
-        if let question = work.answeredQuestion, agent.queuedMessages.isEmpty {
+        if let question = work.answeredQuestion, work.errands?.isEmpty == false {
+            // It is on its way back to its pull request, so this is asked after that.
+            work.answeredQuestion = nil
+            work.parkedQuestions = (work.parkedQuestions ?? []) + [question]
+        } else if let question = work.answeredQuestion, agent.queuedMessages.isEmpty {
             work.answeredQuestion = nil
             work.openQuestion = question
             if agent.state == .working, stopping == nil { showAgain(question) }
@@ -869,7 +909,6 @@ final class AgentSession {
         work.queuedAt = nil
         work.openQuestion = nil
         work.answeredQuestion = nil
-        if work.outbox.isEmpty { work.errands = nil }
         givenYes = nil
         update {
             $0.state = .stopped
@@ -879,6 +918,8 @@ final class AgentSession {
         }
         save()
         owner?.record(.stopped, actor.map { "\($0.name) \(deed) \(agent.title)" } ?? "\(agent.title) stopped", agent: agent.id, trigger: actor?.triggerID)
+        // Only what it was sent back for was stopped, not what it had asked before.
+        if work.outbox.isEmpty { _ = askParkedQuestion() }
         owner?.agentPaused(self)
     }
 
@@ -1045,6 +1086,11 @@ final class AgentSession {
         guard !isTurnOpen else { return }
         if !backgroundHasNews { checkBacks.claudeCameBack(now: now()) }
         beginTurn()
+        // It was in the queue, and works now all the same, so it can have what it was to be told.
+        if agent.state == .queued {
+            work.queuedAt = nil
+            flushOutbox()
+        }
         // Nobody spoke to it, so what it asked stays open.
         if prompts.isEmpty, work.openQuestion == nil { setWorking("Thinking") }
     }
@@ -1095,10 +1141,10 @@ final class AgentSession {
 
     /// Claude has the opening prompt now, so from here on there is a conversation to resume.
     private func promptWasTaken() {
-        guard work.start != nil || work.errands != nil else { return }
+        let unread = work.errands?.filter { errand in work.outbox.contains { $0.id == errand.message } }
+        guard work.start != nil || unread != work.errands else { return }
         work.start = nil
-        // Those that Claude hasn't read are still in the outbox. The conversation is there, which is what counts.
-        work.errands = nil
+        work.errands = unread?.isEmpty == true ? nil : unread
         save()
     }
 
@@ -1167,7 +1213,7 @@ final class AgentSession {
         let detail = AgentWords.detail(for: call.name, input: call.input, folder: agent.workingPath)
         let item = TranscriptItem(id: call.id, date: now(), kind: .tool(.init(name: AgentWords.toolName(call.name), detail: detail, status: .running)))
         openTools[call.id] = item
-        if call.name == "Bash", let command = call.input["command"]?.string, PullRequestAddress.isCreated(by: command) { makingPullRequest.insert(call.id) }
+        if call.name == "Bash", let command = call.input["command"]?.string, PullRequestAddress.isCreated(by: command) { makingPullRequest[call.id] = command }
         transcript.put(item)
     }
 
@@ -1176,7 +1222,9 @@ final class AgentSession {
         guard var item = openTools.removeValue(forKey: result.toolUseID), case .tool(var use) = item.kind else { return }
         use.status = result.wasDenied ? .denied : result.isError ? .failed : .done
         // An error may say that there is one already, which is this agent's too.
-        if makingPullRequest.remove(result.toolUseID) != nil, let url = PullRequestAddress.created(in: result.text) { remember(pullRequest: url) }
+        if let command = makingPullRequest.removeValue(forKey: result.toolUseID), !result.wasDenied, let made = PullRequestAddress.created(by: command, printing: result.text) {
+            remember(pullRequest: made)
+        }
         let output = reports.removeValue(forKey: result.toolUseID) ?? result.text
         use.output = output.isEmpty ? nil : AgentWords.trimmedOutput(output)
         item.kind = .tool(use)
@@ -1285,15 +1333,19 @@ final class AgentSession {
             } else if let limit, limit.isReached {
                 showLimited(until: limit.resetsAt)
             } else {
-                var errands: [PendingWork.Errand] = []
                 if result.conversationIsMissing {
-                    errands = work.errands ?? []
-                    work.errands = nil
+                    // Whatever happens now, what it was sent back for is kept until someone else has it.
+                    let errands = work.errands
                     dropQueued(Set(work.outbox.map(\.id)))
+                    work.errands = errands
                     update { $0.claudeSession = nil }
+                    if work.parkedQuestions != nil {
+                        work.parkedQuestions = nil
+                        note("What it asked before can’t be answered any more, because Claude Code no longer has this conversation.")
+                    }
                 }
                 fail(AgentWords.failure(result))
-                if !errands.isEmpty { owner?.hasNoConversation(self, for: errands) }
+                passOnErrands()
             }
         } else {
             finish(with: result.text?.trimmed.nonEmpty ?? lastText.trimmed)
@@ -1327,8 +1379,10 @@ final class AgentSession {
             $0.isUnread = true
         }
         owner?.record(.finished, "\(agent.title) finished", agent: agent.id, trigger: nil)
+        // It isn't at its end while something is to be answered.
+        let asks = askParkedQuestion()
         owner?.agentPaused(self)
-        owner?.agentEnded(self, .finishes, text: text)
+        if !asks { owner?.agentEnded(self, .finishes, text: text) }
     }
 
     /// The end of a turn nobody asked for, such as when a background command is done.
@@ -1348,8 +1402,10 @@ final class AgentSession {
             $0.isUnread = true
         }
         owner?.record(.failed, "\(agent.title) failed: \(AgentWords.short(reason, 200))", agent: agent.id, trigger: nil)
+        // Without a conversation there is nobody to answer.
+        let asks = agent.claudeSession != nil && askParkedQuestion()
         owner?.agentPaused(self)
-        owner?.agentEnded(self, .fails, text: reason)
+        if !asks { owner?.agentEnded(self, .fails, text: reason) }
     }
 
     private func showInterrupted(by actor: Requester?) {

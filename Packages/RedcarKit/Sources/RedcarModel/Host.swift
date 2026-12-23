@@ -89,8 +89,10 @@ public struct Activity: Codable, Hashable, Identifiable, Sendable {
     public var triggerID: Trigger.ID?
     /// The ticket or pull request this is about. Always https.
     public var url: URL?
+    /// Redcar did nothing about it, so a person should hear of it.
+    public var needsYou: Bool?
 
-    public init(id: UUID = UUID(), date: Date = .now, kind: Kind, text: String, agentID: Agent.ID? = nil, triggerID: Trigger.ID? = nil, url: URL? = nil) {
+    public init(id: UUID = UUID(), date: Date = .now, kind: Kind, text: String, agentID: Agent.ID? = nil, triggerID: Trigger.ID? = nil, url: URL? = nil, needsYou: Bool? = nil) {
         self.id = id
         self.date = date
         self.kind = kind
@@ -98,6 +100,7 @@ public struct Activity: Codable, Hashable, Identifiable, Sendable {
         self.agentID = agentID
         self.triggerID = triggerID
         self.url = url
+        self.needsYou = needsYou
     }
 }
 

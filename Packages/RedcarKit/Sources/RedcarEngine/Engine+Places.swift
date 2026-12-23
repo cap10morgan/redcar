@@ -299,7 +299,7 @@ extension Engine {
     }
 
     /// The folder on this Mac that is a checkout of the repository: a project, or else a clone where those usually are.
-    private func checkout(of repository: String) async -> String? {
+    func checkout(of repository: String) async -> String? {
         let here = await checkouts()
         if let path = Self.path(of: repository, in: here) { return path }
         // The repository or its owner may have been renamed since it was cloned.
@@ -530,10 +530,14 @@ extension Engine {
         var preview = await watcher.preview(trigger)
         guard case .startAgent(let plan) = trigger.then, !preview.matches.isEmpty else { return preview }
         let pinned = Self.place(plan.projectPath)
-        if plan.tellsAuthor {
+        if trigger.tellsAuthor != nil {
             let events = preview.matches.map { TriggerEvent(id: $0.id, title: $0.title, url: $0.url, summary: "") }
             await findAuthors(for: events, trigger)
-            for (i, event) in events.enumerated() { preview.matches[i].author = author(of: event)?.agent.title }
+            for (i, event) in events.enumerated() {
+                guard let session = author(of: event) else { continue }
+                preview.matches[i].author = session.agent.title
+                if let why = whyLeft(session, by: trigger.id) { preview.matches[i].note = "Redcar would leave this one to you. \(why)" }
+            }
         }
         for i in preview.matches.indices {
             preview.matches[i].place = pinned ?? preview.matches[i].place ?? preview.matches[i].url.flatMap(Place.repositoryName).map(Place.repository)
@@ -546,7 +550,7 @@ extension Engine {
         let folders = names.reduce(into: [String: String]()) { $0[$1] = Self.path(of: $1, in: here) }
         let facts = pinned == nil ? await factsAtOnce(names.filter { folders[$0] == nil }) : [:]
         for i in preview.matches.indices {
-            guard case .repository(let name)? = preview.matches[i].place else { continue }
+            guard case .repository(let name)? = preview.matches[i].place, preview.matches[i].author == nil else { continue }
             if let path = folders[name] ?? facts[name].flatMap({ Self.path(of: $0.name, in: here) }) {
                 preview.matches[i].place = .folder(path)
             } else if facts[name]?.isTheUsers == false {

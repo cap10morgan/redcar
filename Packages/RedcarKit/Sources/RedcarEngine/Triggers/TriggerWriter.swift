@@ -93,7 +93,7 @@ public struct TriggerWriter: TriggerWriting {
         case .command: "Script"
         }
         let then = switch trigger.then {
-        case .startAgent(let plan): "\(plan.tellsAuthor ? "tells the agent that made it, or else starts one," : "starts an agent") with “\(PromptTemplate.oneLine(plan.prompt, limit: 200))”"
+        case .startAgent(let plan): "\(trigger.tellsAuthor != nil ? "tells the agent that made it, or else starts one," : "starts an agent") with “\(PromptTemplate.oneLine(plan.prompt, limit: 200))”"
         case .reply(let text): "replies to the agent “\(PromptTemplate.oneLine(text, limit: 200))”"
         case .notify(let text): "notifies me “\(PromptTemplate.oneLine(text, limit: 200))”"
         case .morningSummary: "writes the morning summary"
@@ -128,7 +128,7 @@ public struct TriggerWriter: TriggerWriting {
       `project`: the one of the projects above that the sentence names, also if it is named loosely or as owner/name.
       `repository`: a GitHub repository that the sentence names and that is none of the projects, as owner/name. Take both parts from the sentence or from a github.com address in it. If it names a repository or project that isn’t above and gives no owner, use null for both and say in a note that Redcar needs its owner/name to always work there, and finds the project each time until then. Never make up an owner.
       At most one of the two. A repository that only says which pull requests or issues to watch belongs in `query`: the agent works in it anyway. "In whichever project it belongs to" or "find the project each time" is null for both, also when the trigger to change has one.
-    - `goesToAuthor`: true sends `text` to the agent that made the pull request, in the conversation it already has. A new agent starts only if there is no such agent. Use true with github and script events about the user’s own pull requests that need more work, such as failed checks, requested changes or merge conflicts, and whenever the sentence asks for the agent that made, opened or implemented it. Then `text` must make sense to that agent and to a new one. Use false for reviewing or only reading pull requests, for other people’s, and if the sentence asks for a new agent. It goes by the pull request’s address, so a script has to print that as `url`. Never true together with asksFirst: an agent that carries on doesn’t ask. If the sentence wants both, asksFirst is the one that counts, and a note says so. Null for all other events.
+    - `goesToAuthor`: true sends `text` to the agent that made the pull request, in the conversation it already has. A new agent starts only if there is no such agent. Use true with github and script events about the user’s own pull requests that need more work, such as failed checks, requested changes or merge conflicts, and whenever the sentence asks for the agent that made, opened or implemented it. Then `text` must make sense to that agent and to a new one. Use false for reviewing or only reading pull requests, for other people’s, and if the sentence asks for a new agent. It goes by the pull request’s address, so a script has to print that as `url`. Never true together with asksFirst: an agent that carries on doesn’t ask. If the sentence wants both, asksFirst is the one that counts, and a note says so. The agent keeps its own model, effort and permissions, and those below count only for a new one. So if the sentence limits what the agent may do, such as only a plan or no changes, use false. If it names a model or an effort, use true, and say in a note that it counts only for a new agent. Null for all other events.
     - `model`, `effort`, `permissionMode`, `ownWorktree`, `asksFirst`: null unless the sentence says something about them. "Ask me before starting" is asksFirst true. "Just make a plan" or "don’t change anything" is permissionMode plan. "Work directly in my folder" is ownWorktree false.
 
     # Name and notes
@@ -294,6 +294,7 @@ struct WrittenTrigger: Codable, Hashable, Sendable {
         }
         if action == .startAgent, goesToAuthor == true {
             if asksFirst == true { problems.append("`goesToAuthor` and `asksFirst` can’t both be true.") }
+            if permissionMode == .plan { problems.append("`goesToAuthor` can’t be true with permissionMode plan: the agent that made it keeps its own permissions. Use false.") }
             if ![.github, .script].contains(event) { problems.append("`goesToAuthor` only works with github and script events, which can be about a pull request.") }
         }
         if fromTrigger != nil, context.trigger(fromTrigger) == nil { problems.append("There is no trigger “\(fromTrigger ?? "")”.") }
@@ -432,7 +433,7 @@ struct WrittenTrigger: Codable, Hashable, Sendable {
             permissionMode = plan.permissionMode
             ownWorktree = plan.usesWorktree
             asksFirst = plan.asksFirst
-            goesToAuthor = plan.tellsAuthor
+            goesToAuthor = trigger.tellsAuthor != nil
         }
     }
 }

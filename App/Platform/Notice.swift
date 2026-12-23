@@ -78,9 +78,10 @@ struct NoticePlanner {
                 news.notices.append(Notice(id: "summary", title: "Morning summary", body: summary.headline, link: link, makesSound: true))
             }
         }
-        // "Tell me" triggers.
+        // "Tell me" triggers, and what others left to the person.
         for activity in state.recent where activity.kind == .fired && !before.activities.contains(activity.id) {
-            guard let status = state.triggers.first(where: { $0.id == activity.triggerID }), case .notify = status.trigger.then else { continue }
+            guard let status = state.triggers.first(where: { $0.id == activity.triggerID }) else { continue }
+            if case .notify = status.trigger.then {} else if activity.needsYou != true { continue }
             let link = Notice.Link(place: activity.agentID == nil ? .triggers : .agent, host: state.host.id, agent: activity.agentID, url: activity.agentID == nil ? activity.webPage : nil)
             news.notices.append(Notice(id: activity.id.uuidString, title: status.trigger.name, body: activity.text, link: link, makesSound: true))
         }

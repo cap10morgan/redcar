@@ -110,7 +110,7 @@ extension Engine {
             let template = plan.prompt
             plan.prompt = render(trigger, event)
             let job = PendingWork.Job(plan: plan, template: template, event: event)
-            if plan.tellsAuthor, let session = author(of: event) { return sendBack(session, job, trigger) }
+            if trigger.tellsAuthor != nil, let session = author(of: event) { return sendBack(session, job, trigger) }
             launch(job, for: trigger, lineage: lineage)
         case .notify:
             let activity = record(.fired, render(trigger, event), agent: event.agentID, trigger: trigger.id, url: event.url)
@@ -139,20 +139,21 @@ extension Engine {
     func author(of event: TriggerEvent) -> AgentSession? {
         // What an agent did is about that agent, not about its pull request.
         guard event.agentID == nil, let address = event.url.flatMap(PullRequestAddress.init) else { return nil }
-        return sessions.values.filter { !removing.contains($0.agent.id) && $0.made(address) && $0.canGoBack }.min { $0.agent.createdAt < $1.agent.createdAt }
+        return sessions.values.filter { !removing.contains($0.agent.id) && $0.pullRequests.contains(address) && $0.canGoBack }.min { $0.agent.createdAt < $1.agent.createdAt }
+    }
+
+    /// Why a person has to see to it, if so.
+    func whyLeft(_ session: AgentSession, by trigger: Trigger.ID) -> String? {
+        let title = session.agent.title
+        if session.isHeld { return "“\(title)” made it, but was stopped by you." }
+        if session.timesSentBack(by: trigger) >= Self.automaticAnswerLimit { return "“\(title)” made it, and has been sent back to it \(Self.automaticAnswerLimit) times without a word from you." }
+        return nil
     }
 
     private func sendBack(_ session: AgentSession, _ job: PendingWork.Job, _ trigger: Trigger) {
         let agent = session.agent, event = job.event
-        let why: String? = if session.isHeld {
-            "“\(agent.title)” made it and was stopped, so this one is for you."
-        } else if session.timesSentBack(by: trigger.id) >= Self.automaticAnswerLimit {
-            "“\(agent.title)” was sent back to it \(Self.automaticAnswerLimit) times in a row, so this one is for you."
-        } else {
-            nil
-        }
-        if let why {
-            let activity = record(.fired, "\(event.summary). \(why)", agent: agent.id, trigger: trigger.id, url: event.url)
+        if let why = whyLeft(session, by: trigger.id) {
+            let activity = record(.fired, "\(event.summary) is left to you. \(why)", agent: agent.id, trigger: trigger.id, url: event.url, needsYou: true)
             session.note("\(event.summary). “\(trigger.name)” left it to you.")
             onNotify?(activity)
             return
@@ -162,14 +163,15 @@ extension Engine {
         startQueued()
     }
 
-    func hasNoConversation(_ session: AgentSession, for errands: [PendingWork.Errand]) {
-        guard !isShuttingDown else { return }
+    func hasNoConversation(_ session: AgentSession, for errands: [PendingWork.Errand]) -> Bool {
+        guard !isShuttingDown else { return false }
         session.note(errands.count == 1 ? "A new agent does it instead." : "New agents do it instead.")
         for errand in errands {
             // It may have been changed or deleted since. What was asked still counts.
             let trigger = Trigger(id: errand.trigger, name: errand.name, when: .github(query: ""), then: .startAgent(errand.job.plan))
             launch(errand.job, for: trigger, lineage: [])
         }
+        return true
     }
 
     private func markFired(_ id: Trigger.ID) {

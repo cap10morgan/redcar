@@ -33,16 +33,6 @@ extension Trigger.Condition {
     }
 }
 
-extension Trigger.Condition {
-    /// Whether an agent of Redcar's may have made what it finds.
-    var canBeAboutPullRequests: Bool {
-        switch self {
-        case .github, .command: true
-        case .jira, .agent, .schedule: false
-        }
-    }
-}
-
 private extension Trigger.Condition {
     /// Where an agent works if the trigger finds its project. The clock isn't about any, so it says nothing.
     var foundProject: String {
@@ -115,7 +105,7 @@ extension Trigger.Action {
         switch self {
         case .startAgent(let plan):
             let place = Place(plan.projectPath).map { " in \($0.name)" } ?? condition.foundProject
-            if plan.tellsAuthor, condition.canBeAboutPullRequests { return "tell the agent that made it, or start one\(place) if there is none" }
+            if plan.goesToAuthor, !plan.asksFirst, condition.canFindPullRequests { return "tell the agent that made it, or start one\(place) if there is none" }
             return plan.asksFirst ? "ask you, then start an agent\(place)" : "start an agent\(place)"
         case .reply(let text): return "answer “\(text.oneLine)”"
         case .notify(let text):

@@ -134,6 +134,7 @@ public final class Engine {
         watcher.onStatus = { [weak self] status in self?.adopt(status) }
         watchTriggers()
         checkServices()
+        for session in Array(sessions.values) { session.passOnErrands() }
         startQueued()
         background.append(Task { [weak self] in await self?.helpThoseThatAsk() })
         background.append(Task { [weak self, refreshEvery] in
@@ -272,8 +273,8 @@ public final class Engine {
     }
 
     @discardableResult
-    func record(_ kind: Activity.Kind, _ text: String, agent: Agent.ID? = nil, trigger: Trigger.ID? = nil, url: URL? = nil) -> Activity {
-        let activity = Activity(date: now(), kind: kind, text: text, agentID: agent, triggerID: trigger, url: url?.scheme == "https" ? url : nil)
+    func record(_ kind: Activity.Kind, _ text: String, agent: Agent.ID? = nil, trigger: Trigger.ID? = nil, url: URL? = nil, needsYou: Bool? = nil) -> Activity {
+        let activity = Activity(date: now(), kind: kind, text: text, agentID: agent, triggerID: trigger, url: url?.scheme == "https" ? url : nil, needsYou: needsYou)
         publish(.activity(activity))
         if saveRecent == nil, !isShuttingDown {
             saveRecent = Task { [weak self] in
@@ -428,9 +429,9 @@ public final class Engine {
     }
 
     /// Finds out which agents made the pull requests that a trigger is about to act on. Redcar looks at pull requests
-    /// only now and then, and only at the branches it made. An agent may be on another one by now.
+    /// only now and then, and only at the branches it made. An agent may be on another one of its own by now.
     func findAuthors(for events: [TriggerEvent], _ trigger: Trigger) async {
-        guard case .startAgent(let plan) = trigger.then, plan.tellsAuthor else { return }
+        guard trigger.tellsAuthor != nil else { return }
         let unknown = Set(events.filter { author(of: $0) == nil }.compactMap { $0.url.flatMap(PullRequestAddress.init) })
         guard !unknown.isEmpty else { return }
         let looking = Task { await lookForPullRequests(unknown) }
@@ -440,18 +441,36 @@ public final class Engine {
     }
 
     private func lookForPullRequests(_ wanted: Set<PullRequestAddress>) async {
-        let candidates = state.agents.filter { sessions[$0.id]?.canGoBack == true && $0.workingPath != $0.projectPath }
-        for (project, agents) in Dictionary(grouping: candidates, by: \.projectPath) {
-            let repositories = await Set(git.repositories(at: project).map { $0.lowercased() })
-            guard wanted.contains(where: { repositories.contains($0.repository) }) else { continue }
-            var branches: [Agent.ID: Set<String>] = [:]
-            for agent in agents { branches[agent.id] = await Set([agent.branch, git.branch(at: agent.workingPath)].compactMap(\.self)) }
-            let found = await git.pullRequests(project: project, branches: branches.values.reduce(into: Set()) { $0.formUnion($1) }.sorted())
+        for repository in Set(wanted.map(\.repository)) {
+            // Also finds one that has been renamed since it was cloned.
+            let clone = await checkout(of: repository)
+            for (project, agents) in Dictionary(grouping: state.agents.filter { sessions[$0.id]?.canGoBack == true }, by: \.projectPath) {
+                let names = await Set(git.repositories(at: project).map { $0.lowercased() })
+                guard project == clone || names.contains(repository) else { continue }
+                await lookForPullRequests(wanted.filter { $0.repository == repository }, among: agents, in: project, knownAs: names)
+                guard !isShuttingDown, !Task.isCancelled else { return }
+            }
+        }
+    }
+
+    private func lookForPullRequests(_ wanted: Set<PullRequestAddress>, among agents: [Agent], in project: String, knownAs names: Set<String>) async {
+        // The same one, under a name that the repository had before.
+        for agent in agents {
+            for old in sessions[agent.id]?.pullRequests ?? [] where names.contains(old.repository) {
+                for one in wanted where one.number == old.number && !names.contains(one.repository) { sessions[agent.id]?.remember(pullRequest: one) }
+            }
+        }
+        var branches: [(agent: Agent.ID, name: String)] = []
+        for agent in agents.sorted(by: { $0.updatedAt > $1.updatedAt }) where agent.workingPath != agent.projectPath {
+            for name in await Set([agent.branch, git.ownBranch(at: agent.workingPath, since: agent.createdAt)].compactMap(\.self)) { branches.append((agent.id, name)) }
+        }
+        // As many as one question may hold.
+        for start in stride(from: 0, to: branches.count, by: 100) {
+            let some = branches[start..<min(start + 100, branches.count)]
+            let found = await git.pullRequests(project: project, branches: Array(Set(some.map(\.name))).sorted())
             guard !isShuttingDown, !Task.isCancelled else { return }
-            for (id, branches) in branches {
-                for pull in branches.compactMap({ found[$0] }) where PullRequestAddress(pull.url).map(wanted.contains) == true {
-                    sessions[id]?.remember(pullRequest: pull.url)
-                }
+            for (id, name) in some {
+                if let one = found[name].flatMap({ PullRequestAddress($0.url) }), wanted.contains(one) { sessions[id]?.remember(pullRequest: one) }
             }
         }
     }

@@ -51,7 +51,7 @@ import Testing
         func told(_ changes: [String: Any], revising: Trigger? = nil) async throws -> AgentPlan {
             try await plan(draft(StubClaude(written(github.merging(changes) { $1 })), revising: revising))
         }
-        #expect(try await told(["goesToAuthor": true]).tellsAuthor)
+        #expect(try await told(["goesToAuthor": true]).goesToAuthor)
         #expect(try await !told([:]).goesToAuthor)
         // What the sentence doesn't touch stays, and asking first rules it out.
         let old = Trigger(name: "Fix", when: .github(query: "is:pr"), then: .startAgent(AgentPlan(prompt: "x", projectPath: "", goesToAuthor: true)))
@@ -60,6 +60,8 @@ import Testing
         #expect(try await !told(["event": "jira", "query": "a = b"], revising: old).goesToAuthor)
         let context = WrittenTrigger.Context(projects: [], triggers: [], settings: .init())
         #expect(WrittenTrigger(old, context).goesToAuthor == true)
+        // Left over from another kind of event, it is nothing Claude has to keep.
+        #expect(WrittenTrigger(Trigger(name: "Do", when: .jira(query: "a = b"), then: old.then), context).goesToAuthor == false)
     }
 
     @Test func schedulesAndScripts() async throws {
@@ -87,6 +89,7 @@ import Testing
         ["action": "morningSummary"], ["text": " "], ["text": "Do {{repo}}"], ["text": "Do {{status}}"], ["project": "p9"], ["fromTrigger": "t1"],
         ["repository": "tools"], ["repository": "https://github.com/acme/tools"], ["project": "p1", "repository": "acme/tools"],
         ["goesToAuthor": true], ["event": "github", "query": "is:pr", "goesToAuthor": true, "asksFirst": true],
+        ["event": "github", "query": "is:pr", "goesToAuthor": true, "permissionMode": "plan"],
     ] as [[String: any Sendable]])
     func noticesMistakes(changes: [String: any Sendable]) throws {
         let trigger = try JSONDecoder().decode(WrittenTrigger.self, from: Data(try written(changes).get().utf8))

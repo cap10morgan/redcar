@@ -10,9 +10,9 @@ import RedcarModel
 enum LinkProtocol {
     /// Raise it with every change to these messages or to anything in RedcarModel they carry:
     /// the values are encoded as they are, so an older Redcar can't read a newer one's.
-    static let version = 3
+    static let version = 4
     /// The oldest version this Redcar can still talk to.
-    static let oldest = 3
+    static let oldest = 4
 
     /// Nil if both can talk.
     static func outdated(theirs: Version, ours: Version) -> LinkError.Outdated? {

@@ -103,8 +103,8 @@ kept, with everything it did.
 
 A trigger about your own pull requests, such as "when checks fail on one of my pull requests, fix it",
 can tell the agent that made it. That agent carries on in the same conversation, with the branch and
-everything it knows. If it is busy, or waiting for you, the message waits its turn, and what it asked
-you stays open. Turn on "Tell the agent that made the pull request" in the trigger's editor. Claude does that
+everything it knows. If it is busy, or waiting for your yes, the message waits its turn. If it asked you
+something else, it asks again when it is done. Turn on "Tell the agent that made the pull request" in the trigger's editor. Claude does that
 for you when it writes a trigger like this.
 
 A new agent starts if you opened the pull request yourself, removed the agent, or Claude Code no longer

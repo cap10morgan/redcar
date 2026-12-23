@@ -75,6 +75,22 @@ public struct Trigger: Codable, Hashable, Identifiable, Sendable {
         case notify(text: String)
         case morningSummary
     }
+
+    /// What the agent that made a pull request is told, if this trigger goes to that one. Only what is found on GitHub
+    /// or by a script can be one, and an agent that carries on doesn't ask first.
+    public var tellsAuthor: AgentPlan? {
+        guard case .startAgent(let plan) = then, plan.goesToAuthor, !plan.asksFirst, when.canFindPullRequests else { return nil }
+        return plan
+    }
+}
+
+extension Trigger.Condition {
+    public var canFindPullRequests: Bool {
+        switch self {
+        case .github, .command: true
+        case .jira, .agent, .schedule: false
+        }
+    }
 }
 
 /// How to start an agent. Shared by triggers and the New Agent sheet.
@@ -93,11 +109,8 @@ public struct AgentPlan: Codable, Hashable, Sendable {
     /// Wait for a yes before starting.
     public var asksFirst: Bool
     /// For a trigger about pull requests: the agent that made one is told instead, in the conversation it has, and a
-    /// new one starts only if there is none. It doesn't ask, so with `asksFirst` this counts for nothing.
+    /// new one starts only if there is none. See `Trigger.tellsAuthor` for when it counts.
     public var goesToAuthor: Bool
-
-    /// Whether what a trigger found goes to the agent that made it.
-    public var tellsAuthor: Bool { goesToAuthor && !asksFirst }
 
     public init(prompt: String, projectPath: String, model: String? = nil, effort: Effort? = nil, permissionMode: PermissionMode = .acceptEdits, usesWorktree: Bool = true, asksFirst: Bool = false, goesToAuthor: Bool = false) {
         self.prompt = prompt

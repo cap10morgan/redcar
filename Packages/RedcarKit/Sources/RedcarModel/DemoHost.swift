@@ -140,7 +140,7 @@ public actor DemoHost: HostClient {
             } else if case .github = trigger.when {
                 matches[0].place = .folder(Self.shop)
                 matches[1].place = .repository("acme/label-printer")
-                if case .startAgent(let plan) = trigger.then, plan.tellsAuthor { matches[0].author = state.agents.first { $0.pullRequest != nil }?.title }
+                if trigger.tellsAuthor != nil { matches[0].author = state.agents.first { $0.pullRequest != nil }?.title }
             }
             return .preview(TriggerPreview(matches: matches))
         case .saveTrigger(let trigger):

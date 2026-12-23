@@ -97,19 +97,100 @@ import Testing
         }
     }
 
-    /// Nothing here is an answer to what it asked.
-    @Test func aQuestionInWordsStaysOpen() async throws {
+    /// Has an agent that made it, and that ends its turn with a question.
+    private func asking(_ host: TestHost) async throws -> Agent.ID {
+        let id = try await author(host)
+        try await host.say(id, "say All done. Should I also update the changelog?")
+        try await host.wait(id, .waiting)
+        return id
+    }
+
+    /// Nothing here is an answer to what it asked, so it asks again. Meanwhile it is seen to be at work.
+    @Test(arguments: ["say Fixed", "error Overloaded", "say Fixed it. Should I push?", "ask Which color?", "plan Do it"]) func aQuestionInWordsComesBack(work: String) async throws {
         try await withHost(TestHost()) { host in
-            let id = try await author(host), trigger = try await checks(host)
-            try await host.say(id, "say All done. Should I also update the changelog?")
-            try await host.wait(id, .waiting)
+            _ = try await host.client.perform(.saveSettings({ var settings = host.engine.state.settings; settings.maxWorkingAgents = 1; return settings }()))
+            let id = try await asking(host), trigger = try await checks(host, says: work)
             let question = try #require(host.agent(id).request)
+            let busy = try await host.start("slow")
             await host.watcher.fire(trigger, failing())
-            try await host.wait("the work") { host.said.last?.hasSuffix("say Fixed") == true }
-            try await host.wait("its end") { try! host.session(id).work.errands == nil && host.agent(id).state == .waiting }
-            #expect(isAlone(host) && host.agent(id).request?.id == question.id && host.agent(id).request?.kind == question.kind)
+            #expect(host.agent(id).state == .queued && host.agent(id).request == nil)
+            _ = try await host.client.perform(.stop(busy))
+            @MainActor func isBack() -> Bool { host.agent(id).state == .waiting && host.agent(id).request?.kind == question.kind }
+            if !work.hasPrefix("say Fixed") && !work.hasPrefix("error") || work.contains("push") {
+                try await host.wait("the other question") { host.agent(id).state == .waiting && host.agent(id).request?.kind != question.kind }
+                try await host.reply(id, work.hasPrefix("ask") ? .answers(["Which color?": ["Red"]]) : work.hasPrefix("plan") ? .allow : .text("say No need"))
+            }
+            try await host.wait("the first question", for: isBack)
+            #expect(isAlone(host) || host.engine.state.agents.count == 2)
+            #expect(host.agent(id).request?.id != question.id && host.agent(id).isUnread)
+            // What came of it is said, though it waits.
+            #expect(kinds(host).contains(work.hasPrefix("error") ? .failed : .finished))
+            if work == "say Fixed" { #expect(host.agent(id).outcome == "Fixed") }
             try await host.reply(id, .text("say Updated it"))
             try await host.wait("the answer") { host.agent(id).state == .finished && host.agent(id).outcome == "Updated it" }
+            #expect(try host.session(id).work.parkedQuestions == nil)
+        }
+    }
+
+    private func kinds(_ host: TestHost) -> [Activity.Kind] { host.engine.state.recent.map(\.kind) }
+
+    @Test func stoppingWhatItWasSentBackForLeavesItsQuestion() async throws {
+        try await withHost(TestHost()) { host in
+            let id = try await asking(host), trigger = try await checks(host, says: "slow")
+            await host.watcher.fire(trigger, failing())
+            try await host.wait("the work") { host.agent(id).activity.contains("tests") }
+            _ = try await host.client.perform(.stop(id))
+            try await host.wait(id, .waiting)
+            #expect(host.agent(id).request?.kind == .message("All done. Should I also update the changelog?"))
+            // It was stopped all the same.
+            await host.watcher.fire(trigger, failing())
+            #expect(host.agent(id).state == .waiting && host.engine.state.recent.first?.needsYou == true)
+        }
+    }
+
+    @Test func aQuestionSurvivesQuittingInTheMiddle() async throws {
+        var host = try TestHost()
+        let id = try await asking(host), trigger = try await checks(host, says: "slow")
+        await host.watcher.fire(trigger, failing())
+        try await host.wait("the work") { host.agent(id).activity.contains("tests") }
+        host = try await host.restarted()
+        try await withHost(host) { host in
+            // That it was cut off can be seen, and carrying on ends with the question.
+            #expect(host.agent(id).state == .stopped)
+            _ = try await host.client.perform(.resume(id))
+            try await host.wait(id, .waiting)
+            #expect(host.agent(id).request?.kind == .message("All done. Should I also update the changelog?"))
+        }
+    }
+
+    /// The process lives on after a turn, and Claude may take one by itself while the agent is in the queue.
+    @Test func aTurnOfItsOwnDoesNotCostIt() async throws {
+        try await withHost(TestHost()) { host in
+            _ = try await host.client.perform(.saveSettings({ var settings = host.engine.state.settings; settings.maxWorkingAgents = 1; return settings }()))
+            let id = try await author(host), trigger = try await checks(host)
+            try await host.say(id, "wakeup task")
+            try await host.wait("the end of its turn") { host.agent(id).outcome == "Back later" && host.agent(id).state == .finished }
+            let busy = try await host.start("slow")
+            #expect(host.agent(busy).state == .working)
+            await host.watcher.fire(trigger, failing())
+            #expect(host.agent(id).state == .queued)
+            try await host.wait("the work") { host.agent(id).outcome == "Fixed" && host.agent(id).state == .finished }
+            #expect(host.said.count { $0.hasSuffix("say Fixed") } == 1)
+            #expect(try host.session(id).work.outbox.isEmpty && host.session(id).work.errands == nil)
+        }
+    }
+
+    @Test func takingAnAnswerBackWhileItIsSentBackKeepsTheQuestion() async throws {
+        try await withHost(TestHost()) { host in
+            let id = try await author(host), trigger = try await checks(host, says: "slow")
+            // The question stays while Claude does something of its own, so an answer has to wait.
+            try await host.say(id, "aside works All done. Should I also update the changelog?")
+            try await host.wait("the work beside it") { host.said.count == 2 && host.agent(id).state == .waiting }
+            try await Task.sleep(for: .milliseconds(500))
+            try await host.reply(id, .text("Yes please"))
+            await host.watcher.fire(trigger, failing())
+            _ = try await host.client.perform(.unqueueMessage(id, "Yes please"))
+            #expect(try host.session(id).work.parkedQuestions?.count == 1)
         }
     }
 
@@ -156,8 +237,11 @@ import Testing
             try await host.wait(id, .stopped)
             await host.watcher.fire(trigger, failing())
             #expect(isAlone(host) && host.agent(id).state == .stopped && notices.count == 2)
-            #expect(notices.last?.text == "Pull request shop#12 from sam. “\(host.agent(id).title)” made it and was stopped, so this one is for you.")
-            #expect(notices.last?.agentID == id)
+            #expect(notices.last?.text == "Pull request shop#12 from sam is left to you. “\(host.agent(id).title)” made it, but was stopped by you.")
+            #expect(notices.last?.agentID == id && notices.last?.needsYou == true)
+            host.watcher.shown = TriggerPreview(matches: [.init(id: "a", title: "Fix the cart", url: URL(string: address))])
+            guard case .preview(let preview) = try await host.client.perform(.previewTrigger(trigger)) else { Issue.record("No preview"); return }
+            #expect(preview.matches[0].note == "Redcar would leave this one to you. “\(host.agent(id).title)” made it, but was stopped by you.")
             #expect(!host.said.contains { $0.hasSuffix("say Fixed") })
             // A word from the person, and it is back at work.
             try await host.say(id, "say Hello")
@@ -183,6 +267,39 @@ import Testing
         }
     }
 
+    /// Earlier builds said it only in words.
+    @Test(arguments: [("Stopped by you", true), ("Stopped by Sam’s iPhone", true), ("Redcar quit while it was working", false)]) func whoStoppedItIsKnownFromOldFilesToo(words: String, isHeld: Bool) async throws {
+        let first = try TestHost()
+        let id = try await author(first), trigger = try await checks(first)
+        try await edit(first, id) { $0.agent.state = .stopped; $0.agent.activity = words }
+        try await withHost(TestHost(reusing: first)) { host in
+            await host.watcher.fire(trigger, failing())
+            #expect((host.agent(id).state == .stopped) == isHeld)
+            if !isHeld { try await host.wait(id, .finished) }
+        }
+    }
+
+    @Test func aWordRightAfterStoppingCounts() async throws {
+        try await withHost(TestHost()) { host in
+            let id = try await author(host)
+            try await host.say(id, "slow")
+            try await host.wait("the work") { host.agent(id).activity.contains("tests") }
+            _ = try await host.client.perform(.stop(id))
+            try await host.say(id, "say Hello")
+            try await host.wait("hello") { host.agent(id).outcome == "Hello" }
+            #expect(try !host.session(id).isHeld)
+        }
+    }
+
+    /// Changes what is saved of an agent, as if an earlier build had left it.
+    private func edit(_ host: TestHost, _ id: Agent.ID, _ change: (inout SavedAgent) -> Void) async throws {
+        await host.engine.shutdown()
+        let file = host.root.appending(path: "store/" + SavedAgent.path(id))
+        var saved = try Storage.decoder.decode(SavedAgent.self, from: Data(contentsOf: file))
+        change(&saved)
+        try Storage.encoder.encode(saved).write(to: file)
+    }
+
     @Test func afterThreeTimesItIsThePersons() async throws {
         try await withHost(TestHost()) { host in
             var notices: [Activity] = []
@@ -195,7 +312,7 @@ import Testing
             }
             await host.watcher.fire(trigger, failing())
             #expect(host.agent(id).state == .finished && sent() == 3 && isAlone(host))
-            #expect(notices.map(\.text) == ["Pull request shop#12 from sam. “\(host.agent(id).title)” was sent back to it 3 times in a row, so this one is for you."])
+            #expect(notices.map(\.text) == ["Pull request shop#12 from sam is left to you. “\(host.agent(id).title)” made it, and has been sent back to it 3 times without a word from you."])
             // Another trigger has its own three.
             var other = trigger
             (other.id, other.name) = (UUID(), "Fix conflicts")
@@ -209,14 +326,12 @@ import Testing
         }
     }
 
-    @Test func aConversationThatIsGoneStartsANewAgent() async throws {
+    private static let gone = "00000000-0000-4000-8000-000000000000"
+
+    @Test(arguments: [false, true]) func aConversationThatIsGoneStartsANewAgent(asks: Bool) async throws {
         let first = try TestHost()
-        let id = try await author(first)
-        await first.engine.shutdown()
-        let file = first.root.appending(path: "store/" + SavedAgent.path(id))
-        var saved = try Storage.decoder.decode(SavedAgent.self, from: Data(contentsOf: file))
-        saved.agent.claudeSession = "00000000-0000-4000-8000-000000000000"
-        try Storage.encoder.encode(saved).write(to: file)
+        let id = try await asks ? asking(first) : author(first)
+        try await edit(first, id) { $0.agent.claudeSession = Self.gone }
         try await withHost(TestHost(reusing: first)) { host in
             let trigger = try await checks(host)
             await host.watcher.fire(trigger, failing())
@@ -224,7 +339,24 @@ import Testing
             let new = try #require(host.engine.state.agents.last)
             #expect(new.outcome == "Fixed" && new.projectPath == host.project)
             #expect(new.reason == .trigger(id: trigger.id, name: "Fix checks", event: "Pull request shop#12 from sam", url: URL(string: address)))
-            #expect(host.agent(id).state == .failed)
+            // Nobody is left who could be answered.
+            #expect(host.agent(id).state == .failed && host.agent(id).request == nil)
+            #expect(try host.session(id).work.errands == nil && host.session(id).work.parkedQuestions == nil)
+            await #expect(throws: HostError.self) { try await host.say(id, "Yes") }
+        }
+    }
+
+    /// Quitting may come between finding out and starting the new one.
+    @Test func whatNobodyTookOverIsDoneTheNextTime() async throws {
+        let first = try TestHost()
+        let id = try await author(first), trigger = try await checks(first)
+        let plan = AgentPlan(prompt: "say Fixed", projectPath: first.project, usesWorktree: false, goesToAuthor: true)
+        try await edit(first, id) {
+            $0.agent.claudeSession = nil
+            $0.work.errands = [.init(trigger: trigger.id, name: trigger.name, job: .init(plan: plan, template: plan.prompt, event: failing()), message: "gone")]
+        }
+        try await withHost(TestHost(reusing: first)) { host in
+            try await host.wait("the new agent") { host.engine.state.agents.count == 2 && host.engine.state.agents.last?.outcome == "Fixed" }
             #expect(try host.session(id).work.errands == nil)
         }
     }
@@ -258,12 +390,53 @@ import Testing
         for other in ["https://github.com/acme/shop/issues/12", "https://github.com/acme/shop/pulls", "https://github.com/acme/shop", "https://example.atlassian.net/browse/SHOP-1", "mailto:a@example.com"] {
             #expect(try parsed(other) == nil)
         }
-        #expect(PullRequestAddress.created(in: "Warning: 1 uncommitted change\n\(address)\n")?.absoluteString == address)
-        #expect(PullRequestAddress.created(in: "a pull request for branch \"x\" into branch \"main\" already exists:\n\(address)")?.absoluteString == address)
-        #expect(PullRequestAddress.created(in: "See \(address) for more") == nil)
     }
 
-    @Test(arguments: [("gh pr create --fill", true), ("git push && gh -R acme/shop pr create", true), ("gh pr view 12", false), ("gh pr list; echo pr create", false)])
-    func commandsThatMakeOne(command: String, isOne: Bool) { #expect(PullRequestAddress.isCreated(by: command) == isOne) }
+    /// Texts and other commands can name pull requests that aren't this agent's.
+    @Test func onlyWhatWasMadeCounts() throws {
+        let shop = PullRequestAddress(try #require(URL(string: address)))
+        func made(_ command: String, _ output: String) -> PullRequestAddress? { PullRequestAddress.created(by: command, printing: output) }
+        #expect(made("gh pr create --fill", "Warning: 1 uncommitted change\n\(address)\n") == shop)
+        #expect(made("gh pr create --fill", "a pull request for branch \"x\" into branch \"main\" already exists:\n\(address)") == shop)
+        #expect(made("gh pr create --fill", "See \(address) for more") == nil)
+        #expect(made("gh pr create --fill", "\(address)#issuecomment-9") == nil)
+        #expect(made("cat notes; gh pr create", "https://github.com/acme/shop/pull/3\n\(address)") == nil)
+        #expect(made("gh pr view 12", address) == nil)
+    }
+
+    @Test(arguments: [
+        ("gh pr create --fill", true), ("cd shop && git push -u origin x && gh -R acme/shop pr create", true), ("GH_TOKEN=x /opt/homebrew/bin/gh pr create \\\n  --draft", true),
+        ("gh pr create --title \"Don't stop\" --body \"$(cat <<'EOF'\nIt's \"done\".\ngh pr view 3\nEOF\n)\"", true),
+        ("gh pr view 12", false), ("gh pr list; echo pr create", false), ("gh pr create --fill && gh pr comment 45 --body x", false),
+        ("gh pr comment 45 --body \"Rebase, then run gh pr create again\"", false), ("grep -rn 'gh pr create' docs; gh pr view 45 --comments", false), ("grep -rn 'gh pr create' docs", false),
+    ]) func commandsThatMakeOne(command: String, isOne: Bool) { #expect(PullRequestAddress.isCreated(by: command) == isOne) }
+
+    // MARK: Branches
+
+    @Test func aBranchIsItsOwnOnlyIfItWasBegunThere() async throws {
+        let box = try await GitSandbox().makeShop(), before = Date.now.addingTimeInterval(-60), folder = box.root + "/work"
+        func own(since date: Date? = nil) async -> String? { await box.worker.ownBranch(at: folder, since: date ?? before) }
+        // Someone else's, that is on the remote.
+        try await box.git("push", "-q", "origin", "main:fix-the-cart")
+        try await box.git("fetch", "-q", "origin")
+        try await box.git("worktree", "add", "-q", "-b", "redcar/one", folder, "origin/main")
+        #expect(await own() == "redcar/one")
+        try await box.git("switch", "-q", "fix-the-cart", in: folder)
+        #expect(await own() == nil)
+        try await box.git("fetch", "-q", "origin", "fix-the-cart:looked-at", in: folder)
+        try await box.git("switch", "-q", "looked-at", in: folder)
+        #expect(await own() == nil)
+        try await box.git("switch", "-q", "--detach", in: folder)
+        #expect(await own() == nil)
+        // Its own, also under another name and after it was pushed.
+        try await box.git("switch", "-q", "redcar/one", in: folder)
+        try await box.git("switch", "-q", "-c", "faster-cart", in: folder)
+        #expect(await own() == "faster-cart")
+        try await box.git("push", "-q", "-u", "origin", "faster-cart", in: folder)
+        try await box.git("branch", "-q", "-m", "fast-cart", in: folder)
+        #expect(await own() == "fast-cart")
+        // There before the agent was.
+        #expect(await own(since: .now.addingTimeInterval(60)) == nil)
+    }
 }
 #endif

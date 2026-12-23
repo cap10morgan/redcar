@@ -245,13 +245,18 @@ public final class TriggerWatcher: TriggerWatching {
     private func checkAll(_ queries: [Trigger.ID: String], in source: any ItemSource, _ token: UUID) async {
         guard !queries.isEmpty else { return }
         let results = await source.matches(Array(queries.values))
-        for (id, query) in queries {
-            do {
-                guard let result = results[query] else { throw CheckFailure("Couldn’t check this. Redcar will try again.") }
-                try await finish(id, token, with: result.get(), from: source)
-            } catch {
-                fail(id, token, CheckFailure(error))
-            }
+        // At the same time, because one may take long to get ready to fire.
+        await withTaskGroup { group in
+            for (id, query) in queries { group.addTask { await self.finish(id, token, with: results[query], from: source) } }
+        }
+    }
+
+    private func finish(_ id: Trigger.ID, _ token: UUID, with result: Result<FoundList, CheckFailure>?, from source: any ItemSource) async {
+        do {
+            guard let result else { throw CheckFailure("Couldn’t check this. Redcar will try again.") }
+            try await finish(id, token, with: result.get(), from: source)
+        } catch {
+            fail(id, token, CheckFailure(error))
         }
     }
 

@@ -2,10 +2,10 @@
 import Foundation
 
 /// Which pull request an address is about, however it is written.
-struct PullRequestAddress: Hashable {
+struct PullRequestAddress: Codable, Hashable, Sendable {
     /// As `GitHubAddress.repository` has it, in lower case.
-    let repository: String
-    let number: Int
+    var repository: String
+    var number: Int
 
     init?(_ url: URL) {
         let parts = url.pathComponents
@@ -15,15 +15,28 @@ struct PullRequestAddress: Hashable {
         self.number = number
     }
 
-    /// The one that `gh pr create` says it made, or that was there already. It prints the address on a line of its own.
-    static func created(in output: String) -> URL? {
-        output.split(whereSeparator: \.isNewline).lazy.compactMap { line in
+    /// The pull request that a command made, or found to be there already, going by what was printed: `gh pr create`
+    /// gives the address on a line of its own. Nil unless that is beyond doubt, because what an agent reads and prints
+    /// can hold the addresses of others.
+    static func created(by command: String, printing output: String) -> PullRequestAddress? {
+        guard isCreated(by: command) else { return nil }
+        let found = output.split(whereSeparator: \.isNewline).compactMap { line -> PullRequestAddress? in
             let line = line.trimmingCharacters(in: .whitespaces)
-            return line.contains(" ") ? nil : URL(string: line).flatMap { PullRequestAddress($0) == nil ? nil : $0 }
-        }.last
+            return line.wholeMatch(of: /https?:\/\/[^\s\/]+\/[^\s\/]+\/[^\s\/]+\/pull\/\d+/) == nil ? nil : URL(string: line).flatMap(PullRequestAddress.init)
+        }
+        return Set(found).count == 1 ? found.first : nil
     }
 
-    /// Whether a command makes a pull request.
-    static func isCreated(by command: String) -> Bool { command.contains(/\bgh\b[^\n;|&]*\bpr\s+create\b/) }
+    /// Whether it runs `gh pr create`, and `gh` for nothing else.
+    static func isCreated(by command: String) -> Bool {
+        // Texts such as the description can say anything.
+        let bare = command
+            .replacing(/<<-?\s*(['"]?)(\w+)\1[\s\S]*?\n[ \t]*\2(?=\s|\)|$)/, with: " ")
+            .replacing(/\\[\s\S]/, with: " ")
+            .replacing(/'[^']*'/, with: "x")
+            .replacing(/"[^"]*"/, with: "x")
+        let uses = bare.split { ";&|\n()".contains($0) }.map { $0.trimmingCharacters(in: .whitespaces) }.filter { $0.contains(/^(\w+=\S*\s+)*(\S*\/)?gh\s/) }
+        return uses.count == 1 && uses[0].contains(/^(\w+=\S*\s+)*(\S*\/)?gh\s+((-R|--repo)[\s=]\S+\s+)?pr\s+create\b/)
+    }
 }
 #endif

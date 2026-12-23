@@ -41,10 +41,10 @@ struct PendingWork: Codable, Sendable {
     var repliers: [Trigger.ID]?
     /// The triggers that sent it back to its pull request since a person last spoke, once for each time.
     var sentBack: [Trigger.ID]?
-    /// What they sent, until Claude has taken it. If the conversation turns out to be gone, a new agent does it.
+    /// What they sent, until Claude has read it. If the conversation turns out to be gone, a new agent does it.
     var errands: [Errand]?
     /// Pull requests it made. `Agent.pullRequest` knows only those from the branch Redcar gave it.
-    var pullRequests: [URL]?
+    var pullRequests: [PullRequestAddress]?
     /// A person stopped it, so only a person has it carry on.
     var isHeld: Bool?
     /// The agent triggers that led to this agent, to stop them setting each other off for ever.
@@ -56,6 +56,9 @@ struct PendingWork: Codable, Sendable {
     var openQuestion: Agent.Request?
     /// That question while its answer is queued, in case the answer is taken back.
     var answeredQuestion: Agent.Request?
+    /// Questions that were open when it was sent back to its pull request. They come back once it is done there, the
+    /// latest first.
+    var parkedQuestions: [Agent.Request]?
     /// Set while it waits for a yes to the folder's own settings.
     var folderRequest: FolderRequest?
     /// Its place in the queue, while queued.
@@ -65,7 +68,7 @@ struct PendingWork: Codable, Sendable {
     /// What its trigger asked of it. Kept to find its project, and to do the same in another one.
     var job: Job?
 
-    struct Job: Codable, Sendable {
+    struct Job: Codable, Hashable, Sendable {
         /// With the prompt filled in.
         var plan: AgentPlan
         /// The prompt as the trigger has it. Unlike the one in `plan`, it holds nothing that other people wrote.
@@ -73,10 +76,12 @@ struct PendingWork: Codable, Sendable {
         var event: TriggerEvent
     }
 
-    struct Errand: Codable, Sendable {
+    struct Errand: Codable, Hashable, Sendable {
         var trigger: Trigger.ID
         var name: String
         var job: Job
+        /// The one in `outbox` that says so.
+        var message = ""
     }
 
     struct Start: Codable, Sendable {
