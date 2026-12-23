@@ -1,0 +1,20 @@
+[
+  {
+    "date" : "2026-12-23T03:30:00Z",
+    "insteadOf" : "/Users/sam/Code/tools",
+    "jiraProject" : "SHOP",
+    "key" : "SHOP-140",
+    "place" : "/Users/sam/Code/corner-shop",
+    "title" : "Sort the cart",
+    "trigger" : "5A3D0000-0000-4000-8000-000000000101"
+  },
+  {
+    "date" : "2026-12-23T03:00:00Z",
+    "place" : "acme/tools",
+    "title" : "Tidy the tools",
+    "trigger" : "5A3D0000-0000-4000-8000-000000000102"
+  },
+  {
+
+  }
+]

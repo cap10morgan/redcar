@@ -1,0 +1,16 @@
+[
+  {
+    "agentID" : "5A3D0000-0000-4000-8000-000000000003",
+    "date" : "2026-12-23T04:27:00Z",
+    "id" : "5A3D0000-0000-4000-8000-000000000301",
+    "kind" : "cloned",
+    "text" : "Cloned acme/tools into ~/Code/tools"
+  },
+  {
+    "agentID" : "5A3D0000-0000-4000-8000-000000000001",
+    "date" : "2026-12-23T04:26:00Z",
+    "id" : "5A3D0000-0000-4000-8000-000000000302",
+    "kind" : "asked",
+    "text" : "SHOP-148 Fix the cart needs to know which project to work in"
+  }
+]

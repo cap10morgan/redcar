@@ -1,0 +1,100 @@
+{
+  "activity" : "Which project should this be in?",
+  "createdAt" : "2026-12-23T04:11:00Z",
+  "effort" : "high",
+  "id" : "5A3D0000-0000-4000-8000-000000000001",
+  "isUnread" : false,
+  "model" : "opus",
+  "permissionMode" : "plan",
+  "projectPath" : "",
+  "queuedMessages" : [
+
+  ],
+  "reason" : {
+    "trigger" : {
+      "event" : "SHOP-148 is In Progress",
+      "id" : "5A3D0000-0000-4000-8000-000000000101",
+      "name" : "Implement tickets",
+      "url" : "https://acme.example.com/browse/SHOP-148"
+    }
+  },
+  "redcar" : {
+    "automaticAnswers" : 0,
+    "job" : {
+      "event" : {
+        "fields" : {
+          "author" : "Kim",
+          "details" : "It loses items.",
+          "key" : "SHOP-148"
+        },
+        "id" : "SHOP-148",
+        "summary" : "SHOP-148 is In Progress",
+        "title" : "Fix the cart",
+        "url" : "https://acme.example.com/browse/SHOP-148"
+      },
+      "plan" : {
+        "asksFirst" : false,
+        "effort" : "high",
+        "model" : "opus",
+        "permissionMode" : "plan",
+        "projectPath" : "",
+        "prompt" : "Implement SHOP-148: Fix the cart\n\nIt loses items.",
+        "usesWorktree" : true
+      },
+      "template" : "Implement {{key}}: {{title}}\n\n{{details}}"
+    },
+    "lineage" : [
+
+    ],
+    "outbox" : [
+
+    ],
+    "start" : {
+      "images" : [
+
+      ],
+      "isInTranscript" : false,
+      "needsWorktree" : true,
+      "prompt" : "Implement SHOP-148: Fix the cart\n\nIt loses items.",
+      "search" : {
+        "asksFirst" : false,
+        "isNamed" : false
+      },
+      "slug" : "shop-148"
+    }
+  },
+  "request" : {
+    "id" : "request-1",
+    "isBeingChecked" : false,
+    "kind" : {
+      "place" : {
+        "_0" : {
+          "prompt" : "Implement SHOP-148: Fix the cart\n\nIt loses items.",
+          "suggestions" : [
+            {
+              "detail" : "It is about the cart.",
+              "place" : {
+                "folder" : {
+                  "_0" : "/Users/sam/Code/corner-shop"
+                }
+              }
+            },
+            {
+              "detail" : "Would be cloned",
+              "place" : {
+                "repository" : {
+                  "_0" : "acme/website"
+                }
+              }
+            }
+          ],
+          "why" : "Redcar isn’t sure which project this belongs in."
+        }
+      }
+    }
+  },
+  "state" : "waiting",
+  "title" : "SHOP-148 Fix the cart",
+  "updatedAt" : "2026-12-23T04:21:00Z",
+  "workingPath" : ""
+}

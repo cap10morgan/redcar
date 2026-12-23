@@ -1,0 +1,60 @@
+{
+  "activity" : "Counted them",
+  "claudeSession" : "0b9f0000-0000-4000-8000-000000000005",
+  "createdAt" : "2026-12-23T04:15:00Z",
+  "effort" : "high",
+  "id" : "5A3D0000-0000-4000-8000-000000000005",
+  "isUnread" : false,
+  "model" : "opus",
+  "outcome" : "Counted them",
+  "permissionMode" : "plan",
+  "projectPath" : "/Users/sam/Code/tools",
+  "projectReason" : "The ticket is about the tools.",
+  "queuedMessages" : [
+
+  ],
+  "reason" : {
+    "trigger" : {
+      "event" : "SHOP-152 is In Progress",
+      "id" : "5A3D0000-0000-4000-8000-000000000101",
+      "name" : "Implement tickets",
+      "url" : "https://acme.example.com/browse/SHOP-152"
+    }
+  },
+  "redcar" : {
+    "automaticAnswers" : 0,
+    "job" : {
+      "event" : {
+        "fields" : {
+          "author" : "Kim",
+          "details" : "It loses items.",
+          "key" : "SHOP-152"
+        },
+        "id" : "SHOP-152",
+        "summary" : "SHOP-152 is In Progress",
+        "title" : "Count the tools",
+        "url" : "https://acme.example.com/browse/SHOP-152"
+      },
+      "plan" : {
+        "asksFirst" : false,
+        "effort" : "high",
+        "model" : "opus",
+        "permissionMode" : "plan",
+        "projectPath" : "",
+        "prompt" : "Implement SHOP-152: Count the tools\n\nIt loses items.",
+        "usesWorktree" : true
+      },
+      "template" : "Implement {{key}}: {{title}}\n\n{{details}}"
+    },
+    "lineage" : [
+
+    ],
+    "outbox" : [
+
+    ]
+  },
+  "state" : "finished",
+  "title" : "SHOP-152 Count the tools",
+  "updatedAt" : "2026-12-23T04:25:00Z",
+  "workingPath" : "/Users/sam/Code/tools"
+}

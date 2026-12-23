@@ -1,0 +1,80 @@
+{
+  "activity" : "Wants to start in acme/tools",
+  "createdAt" : "2026-12-23T04:14:00Z",
+  "effort" : "high",
+  "id" : "5A3D0000-0000-4000-8000-000000000004",
+  "isUnread" : false,
+  "model" : "opus",
+  "permissionMode" : "plan",
+  "projectPath" : "acme/tools",
+  "projectReason" : "The ticket is about the tools.",
+  "queuedMessages" : [
+
+  ],
+  "reason" : {
+    "trigger" : {
+      "event" : "SHOP-151 is In Progress",
+      "id" : "5A3D0000-0000-4000-8000-000000000101",
+      "name" : "Implement tickets",
+      "url" : "https://acme.example.com/browse/SHOP-151"
+    }
+  },
+  "redcar" : {
+    "automaticAnswers" : 0,
+    "job" : {
+      "event" : {
+        "fields" : {
+          "author" : "Kim",
+          "details" : "It loses items.",
+          "key" : "SHOP-151"
+        },
+        "id" : "SHOP-151",
+        "summary" : "SHOP-151 is In Progress",
+        "title" : "Oil the tools",
+        "url" : "https://acme.example.com/browse/SHOP-151"
+      },
+      "plan" : {
+        "asksFirst" : false,
+        "effort" : "high",
+        "model" : "opus",
+        "permissionMode" : "plan",
+        "projectPath" : "",
+        "prompt" : "Implement SHOP-151: Oil the tools\n\nIt loses items.",
+        "usesWorktree" : true
+      },
+      "template" : "Implement {{key}}: {{title}}\n\n{{details}}"
+    },
+    "lineage" : [
+
+    ],
+    "outbox" : [
+
+    ],
+    "start" : {
+      "images" : [
+
+      ],
+      "isInTranscript" : false,
+      "needsWorktree" : true,
+      "prompt" : "Implement SHOP-151: Oil the tools\n\nIt loses items.",
+      "search" : {
+        "asksFirst" : true,
+        "isNamed" : false
+      },
+      "slug" : "shop-151"
+    }
+  },
+  "request" : {
+    "id" : "request-4",
+    "isBeingChecked" : false,
+    "kind" : {
+      "start" : {
+        "prompt" : "Implement SHOP-151: Oil the tools\n\nIt loses items."
+      }
+    }
+  },
+  "state" : "waiting",
+  "title" : "SHOP-151 Oil the tools",
+  "updatedAt" : "2026-12-23T04:24:00Z",
+  "workingPath" : "acme/tools"
+}
