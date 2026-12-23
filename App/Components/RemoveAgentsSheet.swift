@@ -71,6 +71,20 @@ struct RemovalPlan {
 
     /// Why some are kept, a line for each reason.
     var reasons: [String] { Obstacle.allCases.compactMap { obstacle in kept[obstacle].map(obstacle.words) } }
+
+    /// What goes away, files included.
+    func summary(deletingWorktrees: Bool) -> String {
+        let count = going.count, unread = going.count(where: \.agent.isUnread), worktrees = deletingWorktrees ? going.count(where: \.agent.hasOwnWorktree) : 0
+        guard count > 0 else { return "There is nothing to remove." }
+        let what = count == 1 ? "1 agent goes away with its conversation." : "\(count) agents go away with their conversations."
+        let files = switch worktrees {
+        case 0: "Files they changed stay as they are."
+        case 1: "1 worktree folder is deleted, with files in it that git ignores."
+        default: "\(worktrees) worktree folders are deleted, with files in them that git ignores."
+        }
+        return what + (unread == 0 ? "" : unread == 1 ? " You haven’t looked at 1 yet." : " You haven’t looked at \(unread) yet.") + " " + files
+            + (worktrees > 0 && worktrees < count ? " Files of agents without a worktree stay as they are." : "")
+    }
 }
 
 /// Says what would go and what stays before it removes anything.
@@ -98,7 +112,7 @@ struct RemoveAgentsSheet: View {
                         }
                     }
                 } footer: {
-                    Text(summary(plan)).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(plan.summary(deletingWorktrees: deletesWorktrees)).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if !plan.reasons.isEmpty {
                     Section(plan.kept.values.reduce(0, +) == 1 ? "1 is kept" : "\(plan.kept.values.reduce(0, +)) are kept") {
@@ -125,13 +139,6 @@ struct RemoveAgentsSheet: View {
         .frame(width: 460, height: 360)
         #endif
         .interactiveDismissDisabled(isRemoving)
-    }
-
-    private func summary(_ plan: RemovalPlan) -> String {
-        let count = plan.going.count, unread = plan.going.count(where: \.agent.isUnread)
-        guard count > 0 else { return "There is nothing to remove." }
-        let what = count == 1 ? "1 agent goes away with its conversation." : "\(count) agents go away with their conversations."
-        return what + (unread == 0 ? "" : unread == 1 ? " You haven’t looked at 1 yet." : " You haven’t looked at \(unread) yet.") + " Files they changed stay as they are."
     }
 
     private func remove(_ agents: [AgentGroups.Item]) {

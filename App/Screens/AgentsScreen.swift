@@ -154,6 +154,7 @@ struct AgentsList: View {
         }
         // Something was opened from elsewhere.
         .onChange(of: model.selectedAgent) { shell.severalAgents = [] }
+        .onChange(of: model.timesOpened) { shell.severalAgents = [] }
         .onDisappear { shell.severalAgents = [] }
         #else
         List(selection: opensInPlace ? nil : Bindable(model).selectedAgent) { sections(groups) }
@@ -261,7 +262,7 @@ private struct AgentListRow: View {
         .contextMenu { if shell.severalAgents.contains(ref) { RemoveSeveralButton() } else { AgentActions(host: host, agent: agent) } }
         .swipeActions(edge: .leading) {
             if agent.isUnread {
-                Button("Read", systemImage: "envelope.open") { host.run(.markRead(agent.id)) }.tint(.blue)
+                Button("Read", systemImage: "envelope.open") { host.run(.markRead(agent.id)) }.tint(.gray)
             }
             if agent.canResume {
                 Button("Resume", systemImage: "play.fill") { host.run(.resume(agent.id)) }.tint(.gray)

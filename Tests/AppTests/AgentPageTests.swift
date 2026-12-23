@@ -267,6 +267,95 @@ import Testing
         window.close()
     }
 
+    /// The message box has the keyboard until someone clicks into the card.
+    @Test func theCardsFieldKeepsTheKeyboard() async throws {
+        let agent = testAgent(.waiting, .questions([.init(text: "Which one?", options: [.init(label: "Red")])])), client = ScriptedHost([agent])
+        let window = TestWindow(client) { AgentDetail(host: $0, agentID: agent.id) }
+        defer { window.close() }
+        let box = try #require(await window.waitFor(ComposerTextView.TextView.self)), field = try #require(await window.waitFor(NSTextField.self) { $0.isEditable })
+        #expect(await eventually { window.window.firstResponder === box })
+        await window.settle(0.3)
+        window.window.makeFirstResponder(field)
+        await window.settle(0.5)
+        let editor = try #require(field.currentEditor() as? NSTextView, "the message box took it back")
+        #expect(window.window.firstResponder === editor)
+        editor.insertText("Green", replacementRange: NSRange(location: NSNotFound, length: 0))
+        await window.settle(0.2)
+        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        await eventually(within: .seconds(2)) { await client.commands.contains { if case .reply = $0 { true } else { false } } }
+        #expect(await client.commands.contains(.reply(agent.id, .answers(["Which one?": ["Green"]]), requestID: agent.request?.id)))
+    }
+
+    /// An iPad's window that gets wider or narrower builds the page anew, and the old one goes away after that.
+    @Test func theMenusKeepAPageThatWasBuiltAnew() async throws {
+        let agent = testAgent(), window = TestWindow(ScriptedHost([agent])) { MovedHarness(host: $0, id: agent.id) }
+        defer { window.close() }
+        #expect(await eventually { window.shell.page != nil })
+        window.shell.isFinding = true
+        await window.settle(0.5)
+        try #require(window.shell.page).find()
+        #expect(await window.waitFor(NSTextField.self) { $0.placeholderString == "Find in conversation" } != nil)
+        window.shell.isAddingProject = true
+        #expect(await eventually { window.shell.page == nil })
+    }
+
+    @Test func openingTheOpenAgentShowsItInsteadOfSeveral() async throws {
+        let agents = [testAgent(.waiting, .permission(.init(tool: "Bash", detail: "ls"))), testAgent()]
+        let window = TestWindow(ScriptedHost(agents), size: .init(width: 1180, height: 800)) { _ in RootView() }
+        defer { window.close() }
+        await eventually { window.host.connection == .connected }
+        let refs = agents.map { AppModel.AgentRef(host: window.host.id, agent: $0.id) }
+        for open in [{ window.model.open(refs[0].agent, on: refs[0].host) }, { window.model.openNextWaiting() }] {
+            open()
+            await window.settle(0.3)
+            window.shell.severalAgents = Set(refs)
+            await window.settle(0.3)
+            #expect(window.shell.severalAgents.count == 2)
+            open()
+            #expect(await eventually(within: .seconds(2)) { window.shell.severalAgents.isEmpty })
+        }
+        #expect(await window.waitFor(ComposerTextView.TextView.self) != nil)
+    }
+
+    /// The page can go away while the sheet can't be closed. Git goes on, and a failure is still said.
+    @Test(arguments: [false, true]) func aCommitOutlivesItsSheet(fails: Bool) async throws {
+        let agent = testAgent(), gate = Gate(), ended = Ended()
+        let client = ScriptedHost([agent]) { command in
+            switch command {
+            case .loadShipPlan: return .shipPlan(ShipPlan(branch: "cart", base: "main", remote: "origin", uncommittedFiles: ["cart.swift"], suggestedMessage: "Fix the cart"))
+            case .commit:
+                await gate.wait()
+                await ended.end(wasCancelled: Task.isCancelled)
+                if Task.isCancelled { throw CancellationError() }
+                if fails { throw HostError("The hook said no.") }
+                return nil
+            default: return nil
+            }
+        }
+        let window = TestWindow(client) { ShipHarness(host: $0, id: agent.id) }
+        defer { window.close() }
+        let message = try #require(await window.waitFor(NSTextField.self) { $0.isEditable })
+        await window.settle(0.3)
+        // Commit is right below the message.
+        let commit = HostCommand.commit(agent.id, message: "Fix the cart"), field = message.convert(message.bounds, to: nil)
+        for y in stride(from: field.minY - 10, to: field.minY - 80, by: -10) where await !client.commands.contains(commit) {
+            window.click(.init(x: field.minX + 40, y: y))
+            await window.settle(0.1)
+        }
+        #expect(await client.commands.contains(commit))
+        window.shell.isFinding = true
+        await window.settle(0.5)
+        await gate.open()
+        #expect(await eventually { await ended.wasCancelled != nil })
+        #expect(await ended.wasCancelled == false)
+        if fails {
+            #expect(await eventually { window.host.problem == "“Commit” didn’t work for “Fix the cart”. The hook said no." })
+        } else {
+            await window.settle(0.3)
+            #expect(window.host.problem == nil)
+        }
+    }
+
     /// SwiftUI asks how high the text would be at widths that the box then doesn't get.
     @Test(arguments: [900.0, 1400.0]) func theMessageBoxUsesAllItsWidthAndGrows(width: Double) async throws {
         let agent = testAgent(.waiting, .permission(.init(tool: "Bash", detail: "ls"))), client = ScriptedHost([agent])
@@ -386,6 +475,33 @@ private struct ChangesHarness: View {
 
     var body: some View {
         if let agent = host.agent(id) { ChangesView(host: host, agent: agent, model: model, draft: Bindable(host.message(to: id)).draft) {} }
+    }
+}
+
+private actor Ended {
+    private(set) var wasCancelled: Bool?
+    func end(wasCancelled: Bool) { self.wasCancelled = wasCancelled }
+}
+
+/// Goes away when the window is told to show something else.
+private struct ShipHarness: View {
+    @Environment(ShellModel.self) private var shell
+    let host: HostModel
+    let id: Agent.ID
+
+    var body: some View {
+        if !shell.isFinding, let agent = host.agent(id) { ShipSheet(host: host, agent: agent) }
+    }
+}
+
+/// Changes what the page is in, as `RootView` does.
+private struct MovedHarness: View {
+    @Environment(ShellModel.self) private var shell
+    let host: HostModel
+    let id: Agent.ID
+
+    var body: some View {
+        if shell.isAddingProject { EmptyView() } else if shell.isFinding { VStack { AgentDetail(host: host, agentID: id) } } else { AgentDetail(host: host, agentID: id) }
     }
 }
 

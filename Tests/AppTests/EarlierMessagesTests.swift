@@ -8,6 +8,22 @@ private func entry(_ number: Int) -> TranscriptItem {
     .init(id: "\(number)", date: .distantPast, kind: .assistant(text: "Message \(number). " + String(repeating: "Some more words. ", count: number % 7 * 8)))
 }
 
+/// Notes a value whenever the run loop is done and goes to sleep, as that is what gets drawn. In between, SwiftUI
+/// may put a view in the wrong place and correct it at once.
+@MainActor private final class Drawn {
+    private(set) var values: [CGFloat] = []
+    private var observer: CFRunLoopObserver?
+
+    init(_ value: @escaping @MainActor () -> CGFloat) {
+        observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, .max) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.values.append(value()) }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    }
+
+    func stop() { CFRunLoopObserverInvalidate(observer) }
+}
+
 /// A conversation on another Mac arrives newest first.
 @MainActor @Suite(.serialized) struct EarlierMessagesTests {
     /// Answers once the test lets it, after the newest entries have come as an update.
@@ -77,13 +93,11 @@ private func entry(_ number: Int) -> TranscriptItem {
         let before = toEnd(), short = height()
         #expect(before > up - 100)
         await gate.open()
-        var seen: [CGFloat] = []
-        for _ in 0..<400 {
-            try await Task.sleep(for: .milliseconds(4))
-            seen.append(toEnd())
-        }
+        let seen = Drawn(toEnd)
+        try await Task.sleep(for: .seconds(1.6))
+        seen.stop()
         #expect(height() > short + 2000)
-        #expect(seen.allSatisfy { abs($0 - before) < 10 })
+        #expect(seen.values.count > 5 && seen.values.allSatisfy { abs($0 - before) < 10 })
         window.close()
     }
 

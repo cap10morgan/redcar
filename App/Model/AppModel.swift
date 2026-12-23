@@ -26,6 +26,8 @@ final class AppModel {
     private(set) var hosts: [HostModel] = []
     var screen: Screen = .overview
     var selectedAgent: AgentRef?
+    /// Counts how often an agent was opened, since that may be the one that is selected already.
+    private(set) var timesOpened = 0
     var isStartingAgent = false
     /// A trigger to show in the list, until the list has shown it.
     var shownTrigger: TriggerRef?
@@ -56,6 +58,7 @@ final class AppModel {
     func open(_ agent: Agent.ID, on host: UUID) {
         screen = .agents
         selectedAgent = AgentRef(host: host, agent: agent)
+        timesOpened += 1
     }
 
     func open(trigger: Trigger.ID, on host: UUID) {

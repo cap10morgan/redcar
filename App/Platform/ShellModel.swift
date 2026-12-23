@@ -77,7 +77,8 @@ final class ShellModel {
 
 /// What the menus can do with an agent's page.
 struct PageActions {
-    let agent: Agent.ID
+    /// The page's own. The same agent can have a new page before its old one is gone.
+    let id: UUID
     let find: () -> Void
     /// To the next match, or with -1 the one before.
     let step: (Int) -> Void

@@ -32,13 +32,15 @@ import Testing
 @Suite struct TimeAndPullRequestWordsTests {
     private let calendar = Calendar.current
     private func date(_ day: Int, _ hour: Int) throws -> Date { try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour))) }
+    /// "December 10" or "10 December", as the region has it.
+    private func inWords(_ day: Int) throws -> String { try date(day, 0).formatted(.dateTime.month(.wide).day()) }
 
     @Test func soon() throws {
         let now = try date(22, 9)
         func words(_ date: Date) -> String { TimeWords.soon(date, now: now) }
         let time = try date(22, 15).formatted(date: .omitted, time: .shortened)
         #expect(words(now) == "in under a minute" && words(now.addingTimeInterval(300)) == "in 5 minutes")
-        #expect(try [words(date(22, 15)), words(date(23, 15)), words(date(25, 15)), words(date(29, 15))] == ["today at \(time)", "tomorrow at \(time)", "on Friday at \(time)", "on December 29 at \(time)"])
+        #expect(try [words(date(22, 15)), words(date(23, 15)), words(date(25, 15)), words(date(29, 15))] == ["today at \(time)", "tomorrow at \(time)", "on Friday at \(time)", "on \(inWords(29)) at \(time)"])
     }
 
     /// Whatever was done until the summary was written is under it.
@@ -47,7 +49,7 @@ import Testing
         #expect(try title(since: 21, 22, now: 22) == "Since yesterday")
         #expect(try title(since: 21, 22, now: 24) == "Since Monday")
         #expect(try title(since: 18, 21, now: 21) == "Since Friday")
-        #expect(try title(since: 10, 21, now: 21) == "Since December 10")
+        #expect(try title(since: 10, 21, now: 21) == "Since \(inWords(10))")
         #expect(try title(since: 22, 22, now: 22) == "Earlier today")
     }
 

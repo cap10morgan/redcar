@@ -41,6 +41,21 @@ import Testing
         #expect(Removal.Age.allCases.map { RemovalPlan(.finished, age: $0, in: model).going.count } == [4, 3, 2, 1])
     }
 
+    @Test func whatHappensToFilesIsSaid() async {
+        let host = ScriptedHost([agent(), agent { $0.workingPath = $0.projectPath }]), model = await model(host)
+        let both = RemovalPlan(.finished, age: .week, in: model)
+        #expect(both.summary(deletingWorktrees: false) == "2 agents go away with their conversations. Files they changed stay as they are.")
+        #expect(both.summary(deletingWorktrees: true) == "2 agents go away with their conversations. 1 worktree folder is deleted, with files in it that git ignores. Files of agents without a worktree stay as they are.")
+        await host.send(.agentRemoved(model.hosts[0].state.agents[1].id))
+        await eventually { model.hosts[0].state.agents.count == 1 }
+        #expect(RemovalPlan(.finished, age: .week, in: model).summary(deletingWorktrees: true) == "1 agent goes away with its conversation. 1 worktree folder is deleted, with files in it that git ignores.")
+        // The switch is hidden then, but may still be on.
+        await host.send(.agent(agent { $0.workingPath = $0.projectPath }))
+        await host.send(.agentRemoved(model.hosts[0].state.agents[0].id))
+        await eventually { model.hosts[0].state.agents.count == 1 && !model.hosts[0].state.agents[0].hasOwnWorktree }
+        #expect(RemovalPlan(.finished, age: .week, in: model).summary(deletingWorktrees: true).hasSuffix("Files they changed stay as they are."))
+    }
+
     /// Something was committed after the sheet was opened, and git refuses to delete one worktree.
     @Test func eachIsLookedAtAgainRightBefore() async {
         let fine = agent(), changed = agent { $0.isScheduled = true }, refused = agent()
