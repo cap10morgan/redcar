@@ -21,6 +21,8 @@ enum ClaudeMessage: Hashable, Sendable {
     case sentMessage(uuid: String, SentState)
     case result(Result)
     case limit(Limit)
+    /// Claude can't be reached, and Claude Code is about to try once more.
+    case retrying(attempt: Int, most: Int)
     /// Everything still running in the background, replacing any earlier list.
     case backgroundTasks([BackgroundTask])
     case toolDenied(toolUseID: String)
@@ -166,6 +168,8 @@ extension ClaudeMessage {
             if let id = json["tool_use_id"]?.string { return .toolDenied(toolUseID: id) }
         case "task_notification":
             if let id = json["tool_use_id"]?.string, let summary = json["summary"]?.string { return .taskFinished(toolUseID: id, summary: summary) }
+        case "api_retry":
+            if let attempt = json["attempt"]?.integer, let most = json["max_retries"]?.integer { return .retrying(attempt: attempt, most: most) }
         case "compact_boundary":
             return .compacted
         default: break

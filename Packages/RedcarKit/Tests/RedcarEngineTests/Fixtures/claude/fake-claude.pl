@@ -78,6 +78,11 @@ sub act { my $c = shift;
     elsif ($c =~ /^aside (\w+) (.*)/s) { my $then = $1; result(text($2)); sleep 0.3; $busy = 1; sys('session_state_changed', state => 'running'); sys('init', session_id => $session, permissionMode => $mode, model => 'claude-fake');
         $then eq 'dies' ? exit 1 : act({ quietly => 'say The command is done', asks => 'say Never mind. Shall I go on?', permits => 'permit ls', works => 'slow', fails => 'error Overloaded' }->{$then}) }
     elsif ($c =~ /^schedule (\{.*\})/s) { my $input = $json->decode($1); my $name = delete $input->{tool}; my $says = delete $input->{says}; tool_done(tool($name, $input), $says); result(text('Scheduled')) }
+    # Arranges to come back and does. With "task" it is a command that is done instead.
+    elsif ($c =~ /^wakeup ?(task)?/) { my $task = $1; tool_done(tool('ScheduleWakeup', { delaySeconds => 60, reason => 'x' }), 'Next wakeup scheduled');
+        sys('background_tasks_changed', tasks => [{ task_id => 'b3', task_type => 'local_bash', description => 'Build' }]) if $task; result(text('Back later')); sleep 0.3;
+        sys('background_tasks_changed', tasks => []) if $task; begin({ message => { content => 'say All of it is done' } }) }
+    elsif ($c =~ /^offline (\d+)/) { sys('api_retry', attempt => $_, max_retries => 10, retry_delay_ms => 500) for 1 .. $1 }
     elsif ($c =~ /^detach/) { my $pid = fork; if (!$pid) { setpgrp(0, 0); $SIG{TERM} = 'IGNORE'; close STDIN; close STDOUT; close STDERR; sleep 60; exit } print $log $json->encode({ child => $pid }), "\n"; tool('Bash', { command => 'make test', description => 'Run the tests' }) }
     elsif ($c =~ /^delegate/) { sys('background_tasks_changed', tasks => [{ task_id => 'b2', task_type => 'local_agent', description => 'Take for ever' }]); result(text('Started one')) }
     elsif ($c =~ /^quiet/) { $busy = 0; sys('session_state_changed', state => 'idle') }
@@ -88,7 +93,8 @@ sub act { my $c = shift;
 
 if ($arg{'--resume'} && $arg{'--resume'} =~ /^0{8}/) {
     <STDIN>; print STDERR "No conversation found\n";
-    out({ type => 'result', subtype => 'error_during_execution', is_error => JSON::PP::true, errors => ["No conversation found with session ID: $arg{'--resume'}"], startup_failure_reason => 'resume_target_not_found' }); exit 1 }
+    out({ type => 'result', subtype => 'error_during_execution', is_error => JSON::PP::true, errors => ["No conversation found with session ID: $arg{'--resume'}"], startup_failure_reason => 'resume_target_not_found' });
+    sleep 1; exit 1 }
 
 while (my $line = <STDIN>) {
     print $log $line;

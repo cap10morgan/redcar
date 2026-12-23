@@ -103,6 +103,21 @@ import Testing
         }
     }
 
+    /// The message answers the question. The permission still needs its yes.
+    @Test func alsoWhenAQuestionIsOpenBesidesThePermission() async throws {
+        let before = try TestHost()
+        let id = try await before.start("aside permits Which database should I use?")
+        try await before.wait("the permission") { if case .permission? = before.agent(id).request?.kind { true } else { false } }
+        try await withHost(before.restarted()) { host in
+            let request = try #require(host.agent(id).request)
+            try await host.say(id, "say Postgres")
+            #expect(host.agent(id).state == .waiting && host.agent(id).request == request && host.agent(id).queuedMessages == ["say Postgres"])
+            try await host.reply(id, .allow)
+            try await host.wait(id, .finished)
+            #expect(host.agent(id).outcome == "Postgres")
+        }
+    }
+
     @Test func anAnswerTakenBackLeavesTheQuestionOpen() async throws {
         try await withHost(TestHost()) { host in
             let id = try await host.start("aside works Which database should I use?")
@@ -271,6 +286,33 @@ import Testing
         }
     }
 
+    @Test func aCheckBackThatCameIsOver() async throws {
+        try await withHost(TestHost()) { host in
+            let id = try await host.start("wakeup")
+            try await host.wait("the check-back") { host.agent(id).outcome == "All of it is done" && host.agent(id).state == .finished }
+            #expect(host.agent(id).isScheduled == nil)
+            // A command that is done wakes Claude too, and the check-back is still to come.
+            let other = try await host.start("wakeup task")
+            try await host.wait("the news") { host.agent(other).outcome == "All of it is done" && host.agent(other).state == .finished }
+            #expect(host.agent(other).isScheduled == true)
+        }
+    }
+
+    @Test func onlyWhatIsDueCanHaveCome() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        var checkBacks = CheckBacks()
+        checkBacks.began(.init(id: "a", name: "ScheduleWakeup", input: ["delaySeconds": .int(1200)]))
+        checkBacks.ended(.init(toolUseID: "a", text: "Next wakeup scheduled", isError: false, wasDenied: false), now: now)
+        checkBacks.claudeCameBack(now: now.addingTimeInterval(600))
+        #expect(checkBacks.last != nil)
+        checkBacks.claudeCameBack(now: now.addingTimeInterval(1200))
+        #expect(checkBacks.last == nil)
+        checkBacks.began(.init(id: "b", name: "CronCreate", input: ["cron": "*/5 * * * *"]))
+        checkBacks.ended(.init(toolUseID: "b", text: "Scheduled recurring job 7d9d51e6 (…).", isError: false, wasDenied: false), now: now)
+        checkBacks.claudeCameBack(now: now.addingTimeInterval(9000))
+        #expect(checkBacks.last == .distantFuture, "it comes again")
+    }
+
     @Test func checkBacksAreOverWhenTheirTimeHasPassed() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try #require(TimeZone(identifier: "UTC"))
@@ -290,6 +332,55 @@ import Testing
     }
 
     // MARK: Quitting
+
+    /// If Redcar crashes, a Claude in the middle of its turn goes on by itself. One that still has its Redcar is left alone.
+    @Test(arguments: [true, false]) func whatACrashLeftRunningIsEndedBeforeAnotherStarts(isOrphan: Bool) async throws {
+        let before = try TestHost()
+        let id = try await before.start("slow")
+        try await before.wait("the tool") { before.agent(id).activity == "Running the tests" }
+        before.engine.disk.flush()
+        let storage = before.engine.disk.storage, path = SavedAgent.path(id)
+        #expect(try #require(storage.load(SavedAgent.self, path)).work.process?.pid == before.processIDs.last)
+        await before.engine.shutdown()
+        var saved = try #require(storage.load(SavedAgent.self, path))
+        #expect(saved.work.process == nil)
+
+        // Takes its time to end, and has started something itself. The shell around it is gone at once.
+        let shell = Process(), output = Pipe()
+        shell.executableURL = URL(filePath: "/bin/sh")
+        let work = "trap 'sleep 0.5; exit 0' TERM; sleep 100 & echo $$ $!; while :; do sleep 0.05; done"
+        shell.arguments = ["-c", isOrphan ? "(exec /bin/sh -c \"$0\") &" : "exec /bin/sh -c \"$0\"", work]
+        shell.standardOutput = output
+        try shell.run()
+        let left = String(decoding: output.fileHandleForReading.availableData, as: UTF8.self).split(whereSeparator: \.isWhitespace).compactMap { pid_t($0) }.compactMap(KnownProcess.init)
+        try #require(left.count == 2)
+        defer { left.forEach { $0.kill() } }
+        try await before.wait("the shell") { left[0].isOrphan == isOrphan }
+        saved.work.process = left[0]
+        saved.agent.state = .working
+        try storage.save(saved, path)
+        try await withHost(TestHost(reusing: before)) { host in
+            #expect(host.agent(id).state == .stopped)
+            _ = try await host.client.perform(.resume(id))
+            try await host.wait("the new one") { host.launches.count == 2 }
+            #expect(left.map(\.isRunning) == (isOrphan ? [false, false] : [true, true]))
+            _ = try await host.client.perform(.stop(id))
+        }
+    }
+
+    @Test func aLaterProcessWithTheSameNumberIsLeftAlone() async throws {
+        let other = Process()
+        other.executableURL = URL(filePath: "/bin/sleep")
+        other.arguments = ["100"]
+        try other.run()
+        var known = try #require(KnownProcess(other.processIdentifier))
+        known.started -= 1
+        await known.end(insistAfter: .zero)
+        #expect(other.isRunning)
+        known.started += 1
+        await known.end(insistAfter: .zero)
+        #expect(!known.isRunning)
+    }
 
     @Test func quittingRemembersAWorktreeThatIsStillBeingMade() async throws {
         let before = try TestHost()
