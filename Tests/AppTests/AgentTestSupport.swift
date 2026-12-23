@@ -92,6 +92,20 @@ final class TestWindow {
         }
     }
 
+    /// Waits until `value` has stayed the same for a while, for at most `limit` seconds, and returns it. A slow machine
+    /// needs longer than any fixed time to lay everything out, and gets many looks at it, not just the time.
+    @discardableResult
+    func rest<Value: Equatable>(within limit: Double = 20, _ value: () -> Value) async -> Value {
+        let end = Date.now.addingTimeInterval(limit)
+        var last = value(), same = 0
+        while same < 20, Date.now < end {
+            await settle(0.02)
+            let now = value()
+            (last, same) = (now, now == last ? same + 1 : 0)
+        }
+        return last
+    }
+
     /// Those in the toolbar included.
     func views<V: NSView>(_ type: V.Type) -> [V] {
         func all(in view: NSView) -> [V] { ((view as? V).map { [$0] } ?? []) + view.subviews.flatMap(all) }

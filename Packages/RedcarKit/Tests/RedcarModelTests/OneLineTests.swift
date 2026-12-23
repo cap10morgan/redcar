@@ -15,15 +15,6 @@ import Testing
         #expect("abcdef".withoutMarkdown(limit: 3) == "abc…")
         #expect(Agent.Request(kind: .plan("# Do it")).oneLine == "Has a plan for you to approve")
     }
-
-    @Test func onlyAnAgentWithoutAFolderMissesARepository() {
-        func agent(_ path: String, _ kind: Agent.Request.Kind) -> Agent {
-            Agent(title: "Review", reason: .person(device: nil), state: .waiting, activity: "", request: .init(kind: kind), projectPath: path)
-        }
-        #expect(agent("acme/tools", .start(prompt: "Review it")).missingRepository == "acme/tools")
-        #expect(agent("/tmp/tools", .start(prompt: "Review it")).missingRepository == nil)
-        #expect(agent("acme/tools", .plan("Do it")).missingRepository == nil)
-    }
 }
 
 @Suite struct DemoTests {
@@ -51,5 +42,26 @@ import Testing
         #expect(await queued() == ["Also the empty cart"])
         guard case .message("Also the empty cart", _) = try await demo.perform(.unqueueMessage(DemoHost.ticketAgent, "Also the empty cart")) else { Issue.record("Words lost"); return }
         #expect(await queued() == [])
+    }
+    private func state(_ demo: DemoHost) async -> HostState? {
+        for await case .state(let state) in await demo.updates() { return state }
+        return nil
+    }
+
+    @Test func aTriggerFindsItsProjectAndAsksWhenUnsure() async throws {
+        let demo = DemoHost(), before = try #require(await state(demo))
+        #expect(before.triggers.allSatisfy { if case .startAgent(let plan) = $0.trigger.then { plan.projectPath.isEmpty } else { true } })
+        await #expect(throws: HostError.self) { try await demo.perform(.reply(DemoHost.placeAgent, .allow, requestID: nil)) }
+        _ = try await demo.perform(.reply(DemoHost.placeAgent, .start(in: .folder("/Users/sam/code/corner-shop")), requestID: nil))
+        let agent = try #require(await state(demo)?.agents.first { $0.id == DemoHost.placeAgent })
+        #expect(agent.state == .working && agent.place == .folder("/Users/sam/code/corner-shop") && agent.request == nil)
+    }
+
+    @Test func startingOverKeepsTheOldAgent() async throws {
+        let demo = DemoHost()
+        guard case .agent(let id) = try await demo.perform(.startOver(DemoHost.searchAgent, in: .repository("acme/warehouse"))) else { Issue.record("No agent"); return }
+        let agents = try #require(await state(demo)?.agents), old = try #require(agents.first { $0.id == DemoHost.searchAgent }), new = try #require(agents.first { $0.id == id })
+        #expect(old.state == .stopped && new.title == old.title && new.reason == old.reason)
+        #expect(new.state == .queued && new.activity == "Cloning acme/warehouse" && new.projectReason == nil)
     }
 }

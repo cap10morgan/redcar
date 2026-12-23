@@ -15,7 +15,6 @@ struct NewAgentSheet: View {
     @State private var photos: [PhotosPickerItem] = []
     @State private var isChoosingFiles = false
     @State private var isChoosingPhotos = false
-    @State private var isChoosingProject = false
     @State private var isDropping = false
     @State private var isStarting = false
     @State private var starting: Task<Void, Never>?
@@ -25,8 +24,12 @@ struct NewAgentSheet: View {
 
     private var host: HostModel? { hostID.flatMap(model.host) ?? model.hosts.first }
     private var project: Project? { host?.state.projects.first { $0.path == choices.projectPath } }
+    /// One of the Mac's projects, or a repository, which is cloned if need be.
+    private var place: Place? {
+        if case .repository(let name) = Place(choices.projectPath) { .repository(name) } else { project.map { .folder($0.path) } }
+    }
     private var prompt: String { shell.newAgentPrompt.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var canStart: Bool { !prompt.isEmpty && project != nil && host?.connection == .connected && !isStarting }
+    private var canStart: Bool { !prompt.isEmpty && place != nil && host?.connection == .connected && !isStarting }
 
     var body: some View {
         #if os(macOS)
@@ -48,8 +51,15 @@ struct NewAgentSheet: View {
             promptSection
             Section {
                 if model.hosts.count > 1 { hostPicker }
-                projectPicker
-                if let project { worktreeToggle(project) }
+                if let host {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ProjectPicker(host: host, path: $choices.projectPath)
+                        if case .repository = place {
+                            Text("Cloned first, if it isn’t on \(host.here).").font(.callout).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                if place != nil { worktreeToggle }
             } footer: {
                 if let host, host.connection != .connected {
                     Label("\(host.state.host.name) can’t be reached right now.", systemImage: "wifi.exclamationmark")
@@ -76,10 +86,7 @@ struct NewAgentSheet: View {
         .safeAreaInset(edge: .bottom) { if let problem { problemRow(problem) } }
         .onAppear(perform: restore)
         .onDisappear { starting?.cancel() }
-        .onChange(of: [host?.id.uuidString ?? ""] + (host?.state.projects.map(\.path) ?? [])) { old, new in
-            // On the same Mac, a folder that was just added is the one they want.
-            if old.first == new.first, let added = new.first(where: { !old.contains($0) }) { choices.projectPath = added } else { chooseProject() }
-        }
+        .onChange(of: [host?.id.uuidString ?? ""] + (host?.state.projects.map(\.path) ?? [])) { chooseProject() }
         // Another Mac has its own settings, and this one's may still be on their way.
         .onChange(of: host?.state.settings) { old, new in if let new { choices.follow(new, insteadOf: old) } }
         .fileImporter(isPresented: $isChoosingFiles, allowedContentTypes: [.image], allowsMultipleSelection: true) { result in
@@ -194,41 +201,15 @@ struct NewAgentSheet: View {
         }
     }
 
-    @ViewBuilder private var projectPicker: some View {
-        let projects = (host?.state.projects ?? []).sorted { ($0.lastUsed ?? .distantPast) > ($1.lastUsed ?? .distantPast) }
-        LabeledContent {
-            HStack {
-                if !projects.isEmpty {
-                    Picker("Project", selection: $choices.projectPath) {
-                        if project == nil { Text("Choose…").tag("") }
-                        ForEach(projects) { Text($0.name).tag($0.path) }
-                    }
-                    .labelsHidden()
-                }
-                #if os(macOS)
-                if host?.isLocal == true {
-                    Button(projects.isEmpty ? "Choose Folder…" : "Other…") { isChoosingProject = true }
-                        .fileImporter(isPresented: $isChoosingProject, allowedContentTypes: [.folder]) { result in
-                            if case .success(let folder) = result { addProject(folder) }
-                        }
-                        .fileDialogConfirmationLabel("Choose")
-                }
-                #endif
-            }
-        } label: {
-            Text("Project")
-            if projects.isEmpty, host?.isLocal != true, let host {
-                Text("Add one on \(host.state.host.name) first.")
-            }
-        }
-    }
+    /// What is cloned always is one.
+    private var isGitRepository: Bool { project?.isGitRepository ?? true }
 
-    private func worktreeToggle(_ project: Project) -> some View {
-        Toggle(isOn: Binding { choices.usesWorktree && project.isGitRepository } set: { choices.usesWorktree = $0 }) {
+    private var worktreeToggle: some View {
+        Toggle(isOn: Binding { choices.usesWorktree && isGitRepository } set: { choices.usesWorktree = $0 }) {
             Text("Own worktree")
-            Text(project.isGitRepository ? "Works on its own branch in a separate folder, so agents don’t get in each other’s way." : "\(project.name) isn’t a git repository.")
+            Text(isGitRepository ? "Works on its own branch in a separate folder, so agents don’t get in each other’s way." : "\(project?.name ?? "") isn’t a git repository.")
         }
-        .disabled(!project.isGitRepository)
+        .disabled(!isGitRepository)
     }
 
     private func problemRow(_ problem: String) -> some View {
@@ -248,22 +229,24 @@ struct NewAgentSheet: View {
         choices = (try? JSONDecoder().decode(NewAgentChoices.self, from: remembered)) ?? NewAgentChoices()
         hostID = choices.host.flatMap(model.host)?.id ?? model.hosts.first?.id
         if let host { choices.take(host.state.settings) }
+        // By now a repository is a project, and the one used last.
+        if project == nil { choices.projectPath = "" }
         chooseProject()
     }
 
     /// Keeps the chosen project if this Mac has it, otherwise takes the one used last.
     private func chooseProject() {
-        guard project == nil else { return }
+        guard place == nil else { return }
         choices.projectPath = host?.state.projects.max { ($0.lastUsed ?? .distantPast) < ($1.lastUsed ?? .distantPast) }?.path ?? ""
     }
 
     private func start() {
-        guard canStart, let host, let project else { return }
+        guard canStart, let host, let place else { return }
         isStarting = true
         problem = nil
         choices.host = host.id
         if let data = try? JSONEncoder().encode(choices) { remembered = data }
-        let plan = AgentPlan(prompt: prompt, projectPath: project.path, model: choices.model, effort: choices.effort, permissionMode: choices.permissionMode, usesWorktree: choices.usesWorktree && project.isGitRepository)
+        let plan = AgentPlan(prompt: prompt, projectPath: place.text, model: choices.model, effort: choices.effort, permissionMode: choices.permissionMode, usesWorktree: choices.usesWorktree && isGitRepository)
         starting = Task {
             defer { isStarting = false }
             do {
@@ -285,20 +268,6 @@ struct NewAgentSheet: View {
             }
         }
     }
-
-    #if os(macOS)
-    private func addProject(_ folder: URL) {
-        guard let host else { return }
-        let path = folder.path(percentEncoded: false)
-        if let known = host.state.projects.first(where: { $0.path == path || $0.path + "/" == path }) {
-            choices.projectPath = known.path
-            return
-        }
-        Task {
-            do { _ = try await host.perform(.addProject(path: path)) } catch { problem = error.localizedDescription }
-        }
-    }
-    #endif
 
     // MARK: Images
 

@@ -6,8 +6,6 @@ struct ActionEditor: View {
     let host: HostModel
     let condition: ConditionParts.Kind
     @Binding var parts: ActionParts
-    /// The project is asked for at the top of the sheet instead.
-    let hidesProject: Bool
 
     var body: some View {
         Section("Do") {
@@ -34,7 +32,12 @@ struct ActionEditor: View {
 
     @ViewBuilder private var agent: some View {
         WideField("What to tell the agent", text: $parts.plan.prompt, prompt: "Review {{url}}. Ask me what to do with the findings.") { details($parts.plan.prompt) }
-        if !hidesProject { ProjectPicker(host: host, path: $parts.plan.projectPath, findsItself: condition == .github) }
+        VStack(alignment: .leading, spacing: 4) {
+            ProjectPicker(host: host, path: $parts.plan.projectPath, canBeFound: true)
+            if let note = PlaceWords.note(on: parts.plan, condition, here: host.here) {
+                Text(note).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
         ModelField(model: $parts.plan.model)
         EffortField(effort: $parts.plan.effort)
         PermissionModeField(mode: $parts.plan.permissionMode)

@@ -9,6 +9,8 @@ doing and what they need from you.
 - **Triggers.** Say "when a pull request asks for my review, review it and ask me what to do" in
   your own words. Claude writes the trigger, you check it and turn it on. Triggers can watch Jira,
   GitHub, your agents, the clock, or a script of your own.
+- **The right project, found for you.** A trigger needs no project. Redcar works out which one a
+  ticket or pull request is about, clones it if your Mac doesn't have it, and asks you when unsure.
 - **One overview.** What Redcar is watching, what is being worked on, and what is waiting for you.
 - **Nothing forgotten on your Mac.** While an agent's folder has work that isn't pushed, its whole
   conversation turns blue and says what is missing. Edits and pushes you make elsewhere count too.
@@ -24,7 +26,8 @@ server and no account of its own.
 
 - A Mac with macOS 26 or later, and [Claude Code](https://code.claude.com/docs/en/setup), signed in
 - Xcode 27 to build it. There is no ready-made download
-- For GitHub, the [GitHub CLI](https://cli.github.com), signed in with `gh auth login`
+- For GitHub, and to clone from it, the [GitHub CLI](https://cli.github.com), signed in with
+  `gh auth login`
 - For Jira, your site's address, your email and an API token
 - For an iPhone or iPad, iOS or iPadOS 26 or later
 
@@ -54,10 +57,11 @@ With a free Apple account the app stops opening after a week. Run it from Xcode 
 ## First steps
 
 1. Open Redcar on the Mac. Overview says whether Claude Code was found.
-2. Add a project: a folder agents can work in, usually a git repository.
-3. Open Triggers and describe one, or turn on one that is already there. Everything but the morning
+2. Open Triggers and describe one, or turn on one that is already there. Everything but the morning
    summary starts off.
-4. Or press ⌘N and start an agent yourself.
+3. Or press ⌘N and start an agent yourself, in a folder of yours or a repository on GitHub.
+
+You don't have to add your projects first. It helps Redcar choose, though: Settings > Projects.
 
 To see it with made-up work first, run it with `--demo`:
 
@@ -69,11 +73,33 @@ To use it from another device, turn on "Let my other devices connect" under Devi
 [Devices](docs/devices.md) explains pairing, using it away from home, and what it does and doesn't
 protect you from.
 
+## Which project an agent works in
+
+A trigger finds the project each time it fires, unless you choose one for it in its editor: a folder,
+or a repository on GitHub.
+
+- For a pull request or an issue on GitHub, it is that repository. A script can name one too, by
+  printing `repo` as `owner/name`.
+- For something one of your agents does, it is that agent's project.
+- For anything else, such as a Jira ticket, Claude chooses from your projects and the repositories you
+  have access to. The agent's Info says why it chose that one.
+
+If the repository isn't on your Mac, Redcar clones it next to your other projects, or into the folder
+you choose in Settings > Projects.
+
+Redcar asks you when Claude isn't sure, when cloning doesn't work, and before it clones a repository
+that you weren't given access to and didn't name yourself. The agent waits until you say where, from
+any of your devices. It remembers what you answer and goes by it the next time.
+
+If it chose the wrong one, open the agent's Info and choose "Use Another Project…". A new agent starts
+there with the same task. The first one is stopped and kept, with everything it did.
+
 ## What Redcar won't do by itself
 
 - Turn on a trigger that Claude wrote
 - Answer a permission request, unless you chose "Always Allow" for exactly that rule
 - Push, or open a pull request
+- Clone a repository you weren't given access to, unless you named it
 - Delete a worktree with uncommitted or unpushed work
 
 ## What it leaves out on purpose

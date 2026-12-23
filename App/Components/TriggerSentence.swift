@@ -5,7 +5,7 @@ import RedcarModel
 extension Trigger {
     /// "When a Jira issue is assigned to you and In Progress, start an agent in corner-shop."
     func sentence(among triggers: [TriggerStatus] = []) -> String {
-        let sentence = "\(when.sentence(among: triggers)), \(then.sentence(findsProject: findsProject))"
+        let sentence = "\(when.sentence(among: triggers)), \(then.sentence(after: when))"
         // Quoted words may bring their own.
         return [".”", "!”", "?”", "…”"].contains(String(sentence.suffix(2))) ? sentence : sentence + "."
     }
@@ -29,6 +29,17 @@ extension Trigger.Condition {
         case 60: "minute"
         case 3600: "hour"
         default: Duration.seconds(seconds).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide))
+        }
+    }
+}
+
+private extension Trigger.Condition {
+    /// Where an agent works if the trigger finds its project. The clock isn't about any, so it says nothing.
+    var foundProject: String {
+        switch self {
+        case .jira, .github, .command: " in the project it’s about"
+        case .agent: " in the same project"
+        case .schedule: ""
         }
     }
 }
@@ -90,10 +101,10 @@ extension Trigger.Schedule {
 
 extension Trigger.Action {
     /// "start an agent in corner-shop", lower case and without a full stop.
-    func sentence(findsProject: Bool = false) -> String {
+    func sentence(after condition: Trigger.Condition) -> String {
         switch self {
         case .startAgent(let plan):
-            let place = plan.projectPath.isEmpty ? (findsProject ? " in its project" : "") : " in \((plan.projectPath as NSString).lastPathComponent)"
+            let place = Place(plan.projectPath).map { " in \($0.name)" } ?? condition.foundProject
             return plan.asksFirst ? "ask you, then start an agent\(place)" : "start an agent\(place)"
         case .reply(let text): return "answer “\(text.oneLine)”"
         case .notify(let text):

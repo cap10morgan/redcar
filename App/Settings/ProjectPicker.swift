@@ -1,37 +1,45 @@
 import RedcarModel
 import SwiftUI
 
-/// Chooses one of a host's projects, or adds a folder on the spot.
+/// Chooses one of a host's projects or a repository to clone, or adds a folder on the spot.
 struct ProjectPicker: View {
     let host: HostModel
+    /// A `Place` as text.
     @Binding var path: String
-    /// Leaving it open means the project that a pull request or issue belongs to.
-    var findsItself = false
+    /// Whether it can be left to Redcar, as in a trigger.
+    var canBeFound = false
     @State private var isAdding = false
+    @State private var isCloning = false
 
-    private static let add = " add"
+    private static let add = " add", clone = " clone"
 
     var body: some View {
         Picker("Project", selection: choice) {
-            if findsItself {
-                Text("The one it belongs to").tag("")
+            if canBeFound {
+                Text("Finds the project each time").tag("")
                 Divider()
             } else if path.isEmpty {
                 Text("Choose a project").tag("")
             }
-            ForEach(host.state.projects) { Text($0.name).tag($0.path) }
-            if !path.isEmpty, !host.state.projects.contains(where: { $0.path == path }) {
-                Text((path as NSString).lastPathComponent).tag(path)
-            }
+            ForEach(host.state.projects.sorted { ($0.lastUsed ?? .distantPast) > ($1.lastUsed ?? .distantPast) }) { Text($0.name).tag($0.path) }
+            if let place = Place(path), !host.state.projects.contains(where: { $0.path == path }) { Text(place.name).tag(path) }
             Divider()
             Text("Add a Folder…").tag(Self.add)
+            Text("Clone from GitHub…").tag(Self.clone)
         }
         .addsProject(to: host, isPresented: $isAdding) { path = $0 }
+        .sheet(isPresented: $isCloning) {
+            ProjectChooser(host: host, title: "Clone from GitHub", isOnlyGitHub: true) { place, _ in path = place.text }
+        }
     }
 
     private var choice: Binding<String> {
         Binding { path } set: { value in
-            if value == Self.add { isAdding = true } else { path = value }
+            switch value {
+            case Self.add: isAdding = true
+            case Self.clone: isCloning = true
+            default: path = value
+            }
         }
     }
 }
@@ -90,16 +98,6 @@ private struct AddProject: ViewModifier {
     }
 
     private func add(_ path: String) {
-        let path = path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
-        let before = Set(host.state.projects.map(\.path))
-        Task {
-            do {
-                _ = try await host.perform(.addProject(path: path))
-                // The host may settle on another folder, such as the top of the repository.
-                done(host.state.projects.first { !before.contains($0.path) }?.path ?? path)
-            } catch {
-                problem = error.localizedDescription
-            }
-        }
+        Task { do { done(try await host.addProject(path)) } catch { problem = error.localizedDescription } }
     }
 }

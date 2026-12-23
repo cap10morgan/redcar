@@ -24,6 +24,9 @@ Agents it started before are ordinary agents and keep going; stop them yourself 
 Triggers it added or changed stay too, so look through Triggers after removing a device you no longer
 trust.
 
+A device can have the Mac clone a repository from GitHub, by starting an agent there or by saying that
+one should work there. The Mac uses its own GitHub account for that.
+
 A device can't turn on a trigger that runs a script, change the script of one that is on, or change a
 project's setup script. Those run with nobody asked, so they take someone at the Mac.
 

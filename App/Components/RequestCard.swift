@@ -54,6 +54,7 @@ enum CardRoom {
 
 extension EnvironmentValues {
     @Entry var cardRoom = CardRoom.free
+    @Entry var isInMenuBar = false
 }
 
 /// One request being answered.
@@ -84,9 +85,9 @@ private struct RequestForm: View {
             Group {
                 switch request.kind {
                 case .start(let prompt):
-                    StartRequest(host: host, agent: agent, prompt: prompt, send: send)
+                    StartRequest(host: host, agent: agent, prompt: prompt, place: $answer.place, send: send)
                 case .place(let question):
-                    Text(question.why)
+                    PlaceRequest(host: host, agent: agent, question: question, place: $answer.place, send: send)
                 case .questions(let questions):
                     QuestionsRequest(questions: questions, answers: $answer.choices, writing: $writing, send: send) { standingAnswer = PendingAnswer(text: $0, reply: $1) }
                 case .permission(let permission):
@@ -146,7 +147,7 @@ private struct QuestionsRequest: View {
                     }
                     VStack(alignment: .leading, spacing: 2) {
                         ForEach(question.options) { option in
-                            OptionRow(option: option, isChosen: answers.isChosen(option, for: question), allowsSeveral: question.allowsSeveral) {
+                            OptionRow(title: option.label, detail: option.detail, isChosen: answers.isChosen(option, for: question), allowsSeveral: question.allowsSeveral) {
                                 answers.choose(option, for: question)
                             }
                         }
@@ -176,9 +177,10 @@ private struct QuestionsRequest: View {
 }
 
 private struct OptionRow: View {
-    let option: Agent.Question.Option
+    let title: String
+    let detail: String
     let isChosen: Bool
-    let allowsSeveral: Bool
+    var allowsSeveral = false
     let choose: () -> Void
 
     var body: some View {
@@ -187,9 +189,9 @@ private struct OptionRow: View {
                 Image(systemName: symbol)
                     .foregroundStyle(isChosen ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(option.label)
-                    if !option.detail.isEmpty {
-                        Text(option.detail).font(.callout).foregroundStyle(.secondary)
+                    Text(title)
+                    if !detail.isEmpty {
+                        Text(detail).font(.callout).foregroundStyle(.secondary)
                     }
                 }
                 .fixedSize(horizontal: false, vertical: true)
@@ -402,40 +404,121 @@ private struct StartRequest: View {
     let host: HostModel
     let agent: Agent
     let prompt: String
+    /// Somewhere else than it wants to start.
+    @Binding var place: Place?
     let send: (Reply) -> Void
-    @Environment(ShellModel.self) private var shell
+    @State private var isChoosing = false
 
     var body: some View {
+        let another = place == agent.place ? nil : place
         RequestParts {
             VStack(alignment: .leading, spacing: 2) {
-                if let missing = agent.missingRepository {
-                    RequestText("Can’t start yet: \(missing) isn’t one of your projects")
-                    Text(host.isLocal ? "Add its folder, then start the agent." : "Add its folder on \(host.state.host.name), then start the agent.")
-                        .font(.callout)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else {
-                    RequestText("Wants to start in \(agent.projectName)")
+                RequestText(agent.place.map { "Wants to start in \($0.name)" } ?? "Wants to start")
+                if let another {
+                    Text("You chose \(another.name) instead.").font(.callout)
+                } else if let reason = agent.projectReason {
+                    Text("Redcar chose the project. \(reason)").font(.callout).fixedSize(horizontal: false, vertical: true)
                 }
-                Text("\(AgentWords.model(agent.model)). \(AgentWords.permissionDetail(agent.permissionMode)).")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                if case .repository(let name) = another ?? agent.place {
+                    Text("\(name) isn’t on \(host.here) yet, so it’s cloned first.").font(.callout).fixedSize(horizontal: false, vertical: true)
+                }
+                HowItWorks(agent: agent)
             }
             ReadingBox(maxHeight: 160) { LongText(pieces: ChangeText.pieces(of: prompt)).font(.callout) }
         } actions: {
             RequestButtons {
-                #if os(macOS)
-                if agent.missingRepository != nil, host.isLocal {
-                    Button("Add Project…") {
-                        shell.showWindow()
-                        shell.isAddingProject = true
-                    }
-                }
-                #endif
-                Button("Start") { send(.allow) }
+                Button(PlaceWords.start(in: another ?? agent.place)) { send(another.map(Reply.start) ?? .allow) }
                     .primaryButton()
+                Button("Another Project…") { isChoosing = true }
                 Button("Don’t Start") { send(.deny(reason: nil)) }
             }
         }
+        .modifier(AnotherProject(host: host, agent: agent, isChoosing: $isChoosing, place: $place))
+    }
+}
+
+private struct PlaceRequest: View {
+    let host: HostModel
+    let agent: Agent
+    let question: Agent.PlaceQuestion
+    @Binding var place: Place?
+    let send: (Reply) -> Void
+    @State private var isChoosing = false
+
+    var body: some View {
+        // With only one it is a matter of yes or no.
+        let chosen = place ?? (question.suggestions.count == 1 ? question.suggestions[0].place : nil)
+        RequestParts {
+            VStack(alignment: .leading, spacing: 2) {
+                RequestText(PlaceWords.whichProject)
+                Text(question.why).font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(rows) { row in
+                    OptionRow(title: row.place.name, detail: PlaceWords.detail(row, here: host.here), isChosen: row.place == chosen) { place = row.place }
+                }
+                Button { isChoosing = true } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Image(systemName: "ellipsis.circle")
+                        Text("Another Project…")
+                    }
+                    .padding(.vertical, 4)
+                    .contentShape(.rect)
+                }
+                .quietButton()
+                .foregroundStyle(.tint)
+            }
+            HowItWorks(agent: agent)
+            ReadingBox(maxHeight: 160) { LongText(pieces: ChangeText.pieces(of: question.prompt)).font(.callout) }
+        } actions: {
+            RequestButtons {
+                Button(PlaceWords.start(in: chosen)) { if let chosen { send(.start(in: chosen)) } }
+                    .primaryButton()
+                    .disabled(chosen == nil)
+                Button("Don’t Start") { send(.deny(reason: nil)) }
+            }
+        }
+        .modifier(AnotherProject(host: host, agent: agent, isChoosing: $isChoosing, place: $place))
+    }
+
+    /// What Redcar suggests, and what was chosen beside that.
+    private var rows: [Agent.PlaceQuestion.Suggestion] {
+        guard let place, !question.suggestions.contains(where: { $0.place == place }) else { return question.suggestions }
+        return question.suggestions + [.init(place)]
+    }
+}
+
+/// The chooser for a card. The menu bar's window closes as soon as something else is in front, so from there it leads to the agent.
+private struct AnotherProject: ViewModifier {
+    @Environment(AppModel.self) private var app
+    @Environment(ShellModel.self) private var shell
+    @Environment(\.isInMenuBar) private var isInMenuBar
+    let host: HostModel
+    let agent: Agent
+    @Binding var isChoosing: Bool
+    @Binding var place: Place?
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(isPresented: Binding { isChoosing && !isInMenuBar } set: { isChoosing = $0 }) {
+                ProjectChooser(host: host) { chosen, _ in place = chosen }
+            }
+            .onChange(of: isChoosing) {
+                guard isChoosing, isInMenuBar else { return }
+                isChoosing = false
+                app.open(agent.id, on: host.id)
+                shell.showWindow()
+            }
+    }
+}
+
+private struct HowItWorks: View {
+    let agent: Agent
+
+    var body: some View {
+        Text("\(AgentWords.model(agent.model)). \(AgentWords.permissionDetail(agent.permissionMode)).")
+            .font(.callout)
+            .foregroundStyle(.secondary)
     }
 }
 

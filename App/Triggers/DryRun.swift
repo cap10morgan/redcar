@@ -14,6 +14,8 @@ struct DryRun: View {
 
     private struct Key: Hashable {
         var when: Trigger.Condition
+        /// Only then is it said where each would work.
+        var findsProject: Bool
         var runs: Int
     }
 
@@ -21,7 +23,7 @@ struct DryRun: View {
         Section(title) {
             content
         }
-        .task(id: Key(when: trigger.when, runs: runs)) { await check() }
+        .task(id: Key(when: trigger.when, findsProject: trigger.findsProject, runs: runs)) { await check() }
     }
 
     @ViewBuilder private var content: some View {
@@ -77,6 +79,9 @@ struct DryRun: View {
                     } else {
                         Text(match.title)
                     }
+                    if let place = PlaceWords.place(of: match, for: trigger) {
+                        Text(place).font(.callout).foregroundStyle(.secondary)
+                    }
                     if let note = match.note {
                         Label(note, systemImage: "exclamationmark.circle").font(.callout).foregroundStyle(.secondary)
                     }
@@ -112,6 +117,7 @@ struct DryRun: View {
         // Wait for a pause in typing.
         if !needsAsking { try? await Task.sleep(for: .milliseconds(600)) }
         guard !Task.isCancelled else { return }
+        approvedScript = nil
         isChecking = true
         do {
             let answer = try await host.perform(.previewTrigger(trigger))
@@ -134,6 +140,8 @@ extension HostState {
 }
 
 private extension Trigger {
+    var findsProject: Bool { if case .startAgent(let plan) = then { plan.projectPath.isEmpty } else { false } }
+
     /// There is nothing to try yet.
     var missingSearch: Bool {
         switch when {

@@ -6,6 +6,7 @@ struct AgentInfo: View {
     let host: HostModel
     let agent: Agent
     let openTrigger: (Trigger.ID) -> Void
+    let startOver: () -> Void
     @Environment(AppModel.self) private var app
 
     var body: some View {
@@ -26,10 +27,14 @@ struct AgentInfo: View {
                 LabeledContent("Started") { Text(agent.createdAt, format: .relative(presentation: .named)) }
             }
             Section("Where it works") {
-                LabeledContent("Project", value: agent.projectName)
+                if let place = agent.place { LabeledContent("Project", value: place.name) } else { Text("No project yet").foregroundStyle(.secondary) }
+                if let reason = agent.projectReason {
+                    Text("Redcar chose it. \(reason)").font(.callout).foregroundStyle(.secondary)
+                }
+                if agent.canStartOver { Button("Use Another Project…", action: startOver) }
                 if let branch = agent.branch { LabeledContent("Branch", value: branch) }
-                LabeledContent("Folder") {
-                    Text(agent.workingPath).truncationMode(.head).lineLimit(2).help(agent.workingPath)
+                if let folder = agent.folder {
+                    LabeledContent("Folder") { Text(folder).truncationMode(.head).lineLimit(2).help(folder) }
                 }
                 UnpushedLabel(agent: agent)
                 if !host.isLocal || app.hosts.count > 1 { LabeledContent("Mac", value: host.state.host.name) }

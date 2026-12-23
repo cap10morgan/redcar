@@ -24,8 +24,8 @@ struct LinkFolder: Equatable {
 
     @MainActor init?(_ agent: Agent, on host: HostModel) {
         #if os(macOS)
-        guard host.isLocal else { return nil }
-        path = agent.workingPath
+        guard host.isLocal, let folder = agent.folder else { return nil }
+        path = folder
         self.host = host
         #else
         return nil

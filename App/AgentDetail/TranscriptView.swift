@@ -63,7 +63,7 @@ struct TranscriptView: View {
                         TranscriptRowView(row: row, isFirst: row.id == rows.first?.id, model: model) { follower.hold() }
                     }
                     // A running tool says what is going on by itself.
-                    if agent.state == .working, rows.last?.isRunning != true { WorkingLine(activity: agent.activity) }
+                    if agent.state == .working && rows.last?.isRunning != true || agent.isGettingItsProject { WorkingLine(activity: agent.activity) }
                     ForEach(Array(agent.queuedMessages.enumerated()), id: \.offset) { _, text in
                         QueuedMessage(text: text) { takeBack(text) }.disabled(isTakingBack)
                     }
@@ -131,10 +131,16 @@ struct TranscriptView: View {
 
     @ViewBuilder private var empty: some View {
         switch agent.state {
+        case .queued where agent.isGettingItsProject:
+            ContentUnavailableView {
+                Label { Text(agent.activity) } icon: { ProgressView() }
+            } description: {
+                Text(agent.place == nil ? "The agent starts there as soon as it’s found." : "The agent starts there when that’s done.")
+            }
         case .queued:
             ContentUnavailableView("In the queue", systemImage: Agent.State.queued.symbol, description: Text("This agent starts when another one finishes."))
         case .waiting where agent.isAskingToStart:
-            ContentUnavailableView("Not started yet", systemImage: Agent.State.waiting.symbol, description: Text(agent.missingRepository.map { "It needs \($0) as a project first." } ?? "It starts when you say so."))
+            ContentUnavailableView("Not started yet", systemImage: Agent.State.waiting.symbol, description: Text(agent.place == nil ? "It starts when you say where." : "It starts when you say so."))
         case .working:
             ProgressView("Starting Claude Code…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

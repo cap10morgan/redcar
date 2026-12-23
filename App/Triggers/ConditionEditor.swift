@@ -94,7 +94,7 @@ struct ConditionEditor: View {
 
     @ViewBuilder private var script: some View {
         WideField("Shell script", text: $parts.script, prompt: "#!/bin/sh", isCode: true, isWhole: true) {
-            Text("Print one JSON object per line with an id and a title, and url or details if you have them. It fires once for each new id.")
+            Text("Print one JSON object per line with an id and a title, and if you have them url, details, or repo as owner/name for where to work. It fires once for each new id.")
         }
         Picker("Run it every", selection: $parts.everySeconds) {
             ForEach(intervals, id: \.self) { Text(Trigger.Condition.interval($0)).tag($0) }

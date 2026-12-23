@@ -67,6 +67,7 @@ struct MenuBarContent: View {
             .padding(10)
         }
         .frame(width: 380)
+        .environment(\.isInMenuBar, true)
     }
 
     private func open(_ host: HostModel, _ agent: Agent, showsActivity: Bool = true) -> some View {

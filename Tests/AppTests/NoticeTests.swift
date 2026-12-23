@@ -93,13 +93,12 @@ private let question = Agent.Question(text: "Which one?", options: [.init(label:
     }
 
     @Test func whatIsMissingAndMarkdownAreSaidInPlainWords() throws {
-        func words(_ request: Agent.Request.Kind, activity: String, path: String = "/tmp/p") throws -> (row: String, notice: String) {
+        func words(_ request: Agent.Request.Kind, activity: String) throws -> (row: String, notice: String) {
             var one = agent(.waiting, request: .init(id: "1", kind: request))
-            (one.activity, one.projectPath) = (activity, path)
+            one.activity = activity
             return (AgentRowWords.activity(one), try #require(NoticePlanner.notice(for: one, host: hostID, hostLabel: nil)).body)
         }
         #expect(try words(.start(prompt: "Review it"), activity: "Wants to start") == ("Wants to start", "Wants to start. Review it"))
-        #expect(try words(.start(prompt: "Review it"), activity: "Add acme/tools as a project first", path: "acme/tools") == ("Add acme/tools as a project first", "Add acme/tools as a project first. Review it"))
         #expect(try words(.message("**What next?** I could:\n- fix `a`\n- stop"), activity: "What next?** I could") == ("What next? I could: • fix a • stop", "What next? I could: • fix a • stop"))
     }
 
@@ -232,7 +231,7 @@ private actor FakeHost: HostClient {
 
 @Suite @MainActor struct WordsTests {
     @Test func headline() {
-        #expect(OverviewWords.headline([DemoHost.sampleState()]) == "2 agents working, 2 waiting for you, 1 finished since you last looked, watching 4 triggers")
+        #expect(OverviewWords.headline([DemoHost.sampleState()]) == "2 agents working, 3 waiting for you, 1 finished since you last looked, watching 4 triggers")
         #expect(OverviewWords.headline([state([agent(.waiting)])]) == "1 agent waiting for you, no triggers on")
         #expect(OverviewWords.headline([state()]) == "No agents working, no triggers on")
         let unseen = [agent(.failed, unread: true), agent(.finished, unread: true), agent(.finished, unread: true), agent(.failed)]
@@ -262,7 +261,7 @@ private actor FakeHost: HostClient {
     private func demo() async -> AppModel {
         let model = AppModel()
         model.add(HostModel(info: DemoHost.sampleState().host, isLocal: true, client: DemoHost()))
-        _ = await eventually { model.waitingCount == 2 }
+        _ = await eventually { model.waitingCount == 3 }
         return model
     }
 

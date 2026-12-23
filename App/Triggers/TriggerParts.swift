@@ -94,9 +94,6 @@ extension Trigger {
     static let asksYouFirst = "Permission requests and plans always come to you."
     static let answersOnce = "The trigger answers each agent once, then leaves its questions to you until you have answered one or written to it."
 
-    /// Whether an agent without a project works in the one that the pull request or issue belongs to.
-    var findsProject: Bool { if case .github = when { true } else { false } }
-
     /// Why this can't be turned on from here, though it is complete. A script runs with nobody asked, so
     /// the host only takes a yes to it on the Mac itself.
     @MainActor func needsItsMac(_ host: HostModel) -> String? {
@@ -114,7 +111,6 @@ extension Trigger {
         default: break
         }
         switch then {
-        case .startAgent(let plan) where plan.projectPath.isEmpty && !findsProject: return "Choose a project for the agent to work in."
         case .startAgent(let plan) where plan.prompt.withoutPadding.isEmpty: return "Say what the agent should do."
         case .reply(let text) where text.withoutPadding.isEmpty: return "Enter the answer to give."
         case .reply:

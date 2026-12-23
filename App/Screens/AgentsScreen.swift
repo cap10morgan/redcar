@@ -305,7 +305,7 @@ struct AgentGroups {
     }
 
     static func matches(_ agent: Agent, _ search: String) -> Bool {
-        let text = [agent.title, agent.activity, AgentWords.reason(agent.reason), agent.projectName, agent.branch ?? "", agent.pullRequest.map { "#\($0.number)" } ?? "", agent.state.title, agent.hasUnpushedWork ? UnpushedWords.title : ""].joined(separator: " ")
+        let text = [agent.title, agent.activity, AgentWords.reason(agent.reason), agent.place?.name ?? "", agent.branch ?? "", agent.pullRequest.map { "#\($0.number)" } ?? "", agent.state.title, agent.hasUnpushedWork ? UnpushedWords.title : ""].joined(separator: " ")
         return search.split(whereSeparator: \.isWhitespace).allSatisfy { text.localizedStandardContains($0) }
     }
 }

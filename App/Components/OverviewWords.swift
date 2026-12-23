@@ -68,6 +68,7 @@ enum OverviewWords {
         case .summary: "sun.horizon"
         case .device: "macbook.and.iphone"
         case .problem: "exclamationmark.circle"
+        case .cloned: "square.and.arrow.down"
         }
     }
 
@@ -84,6 +85,7 @@ enum OverviewWords {
         case .summary: "Morning summary"
         case .device: "Device"
         case .problem: "Problem"
+        case .cloned: "Cloned"
         }
     }
 }
