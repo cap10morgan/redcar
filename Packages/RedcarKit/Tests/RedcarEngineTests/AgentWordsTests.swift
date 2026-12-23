@@ -153,8 +153,10 @@ import Testing
     }
 
     @Test func limitsAreSaidInWords() throws {
-        let now = try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 3, day: 4, hour: 9)))
-        #expect(AgentWords.limited(until: now.addingTimeInterval(3600), now: now).hasPrefix("Limited until 10"))
+        // Not everyone's calendar or digits are these.
+        let now = try #require(Calendar(identifier: .gregorian).date(from: DateComponents(year: 2026, month: 3, day: 4, hour: 9)))
+        let ten = now.addingTimeInterval(3600)
+        #expect(AgentWords.limited(until: ten, now: now) == "Limited until \(ten.formatted(date: .omitted, time: .shortened))")
         #expect(AgentWords.limited(until: now.addingTimeInterval(26 * 3600), now: now).contains(" at "))
         #expect(AgentWords.limited(until: nil, now: now) == "Reached Claude’s usage limit")
     }
