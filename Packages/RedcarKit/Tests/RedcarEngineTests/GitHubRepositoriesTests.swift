@@ -229,6 +229,7 @@ import Testing
         ("error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com", 1, "Couldn’t reach GitHub. Try again in a moment."),
         ("Cloning into '$4'...\nfatal: unable to access 'https://x:secret@github.com/acme/shop.git/': Could not resolve host: github.com\nfailed to run git: exit status 128", 1, "Couldn’t reach GitHub. Try again in a moment."),
         ("Cloning into '$4'...\ngit@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.\nfailed to run git: exit status 128", 1, "The reason given: git@github.com: Permission denied (publickey)."),
+        ("Cloning into '$4'...\nWarning: Permanently added 'github.com' to the list of known hosts.\n/Users/sam/.ssh/config: line 3: Bad configuration option: usekeychain\n/Users/sam/.ssh/config: terminating, 1 bad configuration options\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.", 1, "The reason given: /Users/sam/.ssh/config: line 3: Bad configuration option: usekeychain"),
         ("Cloning into '$4'...\nfatal: cannot write to '$4/x' with ghp_abcdefghijklmnop1234 from https://x:secret@github.com/acme/shop\nfailed to run git: exit status 128", 1, "The reason given: cannot write to 'the new folder/x' with … from https://github.com/acme/shop"),
         ("", 7, "The reason given: gh ended with exit code 7."),
     ])

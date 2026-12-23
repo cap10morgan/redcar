@@ -176,4 +176,53 @@ struct ProjectFinderLiveTests {
         #expect(place(try await find("Shipping labels print the old address", text)) != .repository("acme/infra"))
     }
 }
+
+/// Everything but the agents is real: Claude chooses among made-up clones and what the GitHub account reaches, and one
+/// small public repository is cloned. `REDCAR_LIVE=1 swift test --filter FindingLiveTests`, with `REDCAR_LIVE_FOLDER`
+/// for where. Prints no names of real repositories.
+@MainActor
+@Suite(.enabled(if: ProcessInfo.processInfo.environment["REDCAR_LIVE"] != nil), .serialized)
+struct FindingLiveTests {
+    @Test func ticketsFindTheirProjectsAndAPublicRepositoryIsCloned() async throws {
+        let folder = ProcessInfo.processInfo.environment["REDCAR_LIVE_FOLDER"].map { URL(filePath: $0, directoryHint: .isDirectory) } ?? FileManager.default.temporaryDirectory
+        let box = try GitSandbox(), github = GitHubRepositories()
+        try await withHost(TestHost(realGit: box, realRepositories: github, realChooser: ClaudeOneShot(), in: folder)) { host in
+            let dev = host.root.path.realPath + "/home/dev", local = ["storefront", "billing-api", "parcel-labels", "help-pages"]
+            for name in local {
+                try await box.git("init", "-q", "\(dev)/\(name)", in: box.root)
+                try await box.git("remote", "add", "origin", "https://github.com/acme/\(name).git", in: "\(dev)/\(name)")
+            }
+            let real = try await github.reachable().map(\.name)
+            print("REACHABLE: \(real.count)")
+            func shown(_ text: String) -> String {
+                let names = real.flatMap { [$0, ($0 as NSString).lastPathComponent] }
+                return names.contains { text.localizedCaseInsensitiveContains($0) } ? "(names a real repository)" : text
+            }
+            @MainActor func fire(_ trigger: Trigger, _ title: String, _ details: String) async throws -> Agent {
+                let before = Set(host.engine.state.agents.map(\.id)), start = ContinuousClock.now
+                host.watcher.onFire?(trigger, TriggerEvent(id: title, title: title, fields: ["key": "QZX-148", "author": "Kim", "details": details], summary: "QZX-148 is In Progress"))
+                let id = try #require(host.engine.state.agents.first { !before.contains($0.id) }).id
+                try await host.wait("an answer", seconds: 300) { [.finished, .waiting].contains(host.agent(id).state) }
+                let agent = host.agent(id)
+                print("\n\(title), after \(ContinuousClock.now - start): \(agent.state) \(shown(agent.place?.name ?? "asks")). \(shown(agent.projectReason ?? ""))")
+                if case .place(let question)? = agent.request?.kind { print("  \(shown(question.why))", question.suggestions.map { if case .folder = $0.place { $0.place.name } else { "(a repository)" } }) }
+                return agent
+            }
+            func trigger(_ place: String) -> Trigger {
+                Trigger(name: "Implement tickets", isOn: true, when: .jira(query: "x"), then: .startAgent(AgentPlan(prompt: "say {{title}}", projectPath: place, usesWorktree: false)))
+            }
+            let open = try await host.add(trigger("")), pinned = try await host.add(trigger("octocat/Hello-World"))
+            #expect(try await fire(open, "Refunds are sent twice", "The billing API sends two refund requests if an invoice has two lines.").projectPath == dev + "/billing-api")
+            #expect(try await fire(open, "Parcel labels are cut off", "The last centimetre of the label is missing when a parcel label is printed.").projectPath == dev + "/parcel-labels")
+            let unclear = try await fire(open, "Follow up on Tuesday’s meeting", "See my mail.")
+            #expect(unclear.state == .waiting && unclear.projectPath == "")
+            if case .place(let question)? = unclear.request?.kind { #expect(question.suggestions == [], "nothing points anywhere") }
+
+            let cloned = try await fire(pinned, "Say hello", "")
+            #expect(cloned.projectPath == dev + "/Hello-World" && FileManager.default.fileExists(atPath: cloned.projectPath + "/README"))
+            #expect(try await box.git("status", "--porcelain", in: cloned.projectPath) == "")
+            print("  \(try await box.git("remote", "get-url", "origin", in: cloned.projectPath)), beside it: \(try FileManager.default.contentsOfDirectory(atPath: dev).sorted())")
+        }
+    }
+}
 #endif

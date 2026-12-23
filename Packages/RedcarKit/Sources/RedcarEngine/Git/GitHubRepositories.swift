@@ -238,8 +238,10 @@ struct GitHubRepositories: RepositoryKeeping {
         let isOffline = mentions("error connecting to", "dial tcp", "Could not resolve host", "Failed to connect", "Operation timed out")
         if isOffline || !GitHubClient.failure(text, status: output.status).isOffline { return failure(output) }
         let lines = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty && !$0.hasPrefix("Cloning into") && !$0.hasPrefix("failed to run git") }
-        let reason = lines.first { $0.contains(/(fatal|error|denied|failed|not found|unable|cannot)/.ignoresCase()) } ?? lines.last ?? "gh ended with exit code \(output.status)."
+            .filter { !$0.isEmpty && !$0.hasPrefix("Cloning into") && !$0.hasPrefix("failed to run git") && !$0.hasPrefix("Warning:") }
+        // Git only knows that ssh failed. Why is what ssh said before that.
+        let fromSSH = lines.firstIndex { $0.hasSuffix("Could not read from remote repository.") }.flatMap { $0 > 0 ? lines[0] : nil }
+        let reason = fromSSH ?? lines.first { $0.contains(/(fatal|error|denied|failed|not found|unable|cannot)/.ignoresCase()) } ?? lines.last ?? "gh ended with exit code \(output.status)."
         return HostError("The reason given: \(PromptTemplate.oneLine(reason.replacing(/^(fatal|error):\s/, with: ""), limit: 200))")
     }
 }

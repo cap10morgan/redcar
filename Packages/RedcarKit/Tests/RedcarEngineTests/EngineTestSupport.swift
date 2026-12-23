@@ -24,15 +24,16 @@ final class TestHost {
     init(
         starters: [Trigger] = [], idleLimit: Duration = .seconds(60), stopPatience: Duration = .seconds(5),
         claude: ClaudeLauncher? = nil, now: @escaping @Sendable () -> Date = { .now }, starting: Bool = true,
-        reusing old: TestHost? = nil, realGit box: GitSandbox? = nil, realRepositories: GitHubRepositories? = nil
+        reusing old: TestHost? = nil, realGit box: GitSandbox? = nil, realRepositories: GitHubRepositories? = nil,
+        realChooser: ClaudeOneShot? = nil, in folder: URL = FileManager.default.temporaryDirectory
     ) throws {
-        let root = old?.root ?? FileManager.default.temporaryDirectory.appending(path: "redcar-engine-tests-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let root = old?.root ?? folder.appending(path: "redcar-engine-tests-\(UUID().uuidString)", directoryHint: .isDirectory)
         self.root = root
         repositories = FakeRepositories(git: git)
         project = box?.shop ?? root.appending(path: "shop").path
         for folder in [root.path, project] { try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true) }
         let launcher = try claude ?? Self.fakeClaude(in: root)
-        let git: any GitWorking = box?.worker ?? git, watcher = watcher, writer = writer, summaries = summaries, services = services, repositories: any RepositoryKeeping = realRepositories ?? repositories, chooser = chooser
+        let git: any GitWorking = box?.worker ?? git, watcher = watcher, writer = writer, summaries = summaries, services = services, repositories: any RepositoryKeeping = realRepositories ?? repositories, chooser: any ClaudeAnswering = realChooser ?? chooser
         build = {
             Engine(
                 storage: Storage(root: root.appending(path: "store")), git: git, watcher: watcher, writer: writer, summaries: summaries, services: services,
