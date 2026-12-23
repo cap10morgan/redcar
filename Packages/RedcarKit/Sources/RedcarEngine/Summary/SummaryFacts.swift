@@ -184,9 +184,13 @@ extension SummaryFacts {
         }
         // Agents that have been removed since still did their work.
         let known = Set(agents.map(\.id))
-        let removed = recent.filter { $0.kind == .finished && !($0.agentID.map(known.contains) ?? false) }
+        var counted: Set<Agent.ID> = []
+        // One that went back and forth finished many times. The last one counts.
+        let removed = recent.filter { $0.kind == .finished && !($0.agentID.map(known.contains) ?? false) }.sorted { $0.date > $1.date }
+            .filter { $0.agentID.map { counted.insert($0).inserted } ?? true }
         facts += removed.enumerated().map { i, activity in
-            SummaryFact(id: "agent-\(agents.count + i + 1)", title: activity.text, status: "an agent finished this", at: activity.date)
+            let title = activity.text.hasSuffix(" finished") ? String(activity.text.dropLast(" finished".count)) : activity.text
+            return SummaryFact(id: "agent-\(agents.count + i + 1)", title: title, status: "an agent finished this", at: activity.date)
         }
         return facts
     }

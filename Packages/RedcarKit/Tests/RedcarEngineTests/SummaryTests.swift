@@ -70,6 +70,16 @@ import Testing
         #expect(facts.inProgress.map(\.title) == ["Export page", "Docs"])
     }
 
+    @Test func aRemovedAgentIsListedOnce() async throws {
+        let gone = UUID()
+        func finished(_ time: String, _ title: String, _ id: UUID?) throws -> Activity { Activity(date: try moment(time), kind: .finished, text: title + " finished", agentID: id) }
+        let recent = try [
+            finished("2026-12-19 11:00", "Add vouchers", gone), finished("2026-12-20 11:00", "Add vouchers to the cart", gone),
+            finished("2026-12-20 10:00", "Tidy the footer", UUID()),
+        ]
+        #expect(try await facts(recent: recent).done.compactMap { $0.id.hasPrefix("agent") ? $0.title : nil } == ["Add vouchers to the cart", "Tidy the footer"])
+    }
+
     @Test func goesBackFurtherAfterTimeOff() async throws {
         let facts = try await facts(since: "2026-12-29 00:00", now: "2026-12-30 08:30")
         #expect(facts.since == (try moment("2026-12-18 00:00")))
