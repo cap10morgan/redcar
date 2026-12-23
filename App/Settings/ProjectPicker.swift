@@ -1,7 +1,7 @@
 import RedcarModel
 import SwiftUI
 
-/// Chooses one of a host's projects or a repository to clone, or adds a folder on the spot.
+/// Chooses one of a host's projects or adds a folder on the spot. The chooser has everything else.
 struct ProjectPicker: View {
     let host: HostModel
     /// A `Place` as text.
@@ -9,9 +9,9 @@ struct ProjectPicker: View {
     /// Whether it can be left to Redcar, as in a trigger.
     var canBeFound = false
     @State private var isAdding = false
-    @State private var isCloning = false
+    @State private var isChoosing = false
 
-    private static let add = " add", clone = " clone"
+    private static let add = " add", other = " other"
 
     var body: some View {
         Picker("Project", selection: choice) {
@@ -25,11 +25,11 @@ struct ProjectPicker: View {
             if let place = Place(path), !host.state.projects.contains(where: { $0.path == path }) { Text(place.name).tag(path) }
             Divider()
             Text("Add a Folder…").tag(Self.add)
-            Text("Clone from GitHub…").tag(Self.clone)
+            Text("Another Project…").tag(Self.other)
         }
         .addsProject(to: host, isPresented: $isAdding) { path = $0 }
-        .sheet(isPresented: $isCloning) {
-            ProjectChooser(host: host, title: "Clone from GitHub", isOnlyGitHub: true) { place, _ in path = place.text }
+        .sheet(isPresented: $isChoosing) {
+            ProjectChooser(host: host) { place, _ in path = place.text }
         }
     }
 
@@ -37,7 +37,7 @@ struct ProjectPicker: View {
         Binding { path } set: { value in
             switch value {
             case Self.add: isAdding = true
-            case Self.clone: isCloning = true
+            case Self.other: isChoosing = true
             default: path = value
             }
         }

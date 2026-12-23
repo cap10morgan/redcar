@@ -169,6 +169,12 @@ import Testing
         .init(id: name + detail, kind: .tool(.init(name: name, detail: detail, status: status)))
     }
 
+    @Test func notesAboutItsProjectComeBeforeWhatStartedAnAgent() async {
+        func said(_ id: String) -> TranscriptItem { .init(id: id, kind: .user(text: "Do it", answeredBy: "Tickets", imageCount: 0)) }
+        #expect(TranscriptRow.opening(of: await rows([.init(kind: .note("Redcar chose shop")), said("1"), said("2")])) == "1")
+        #expect(TranscriptRow.opening(of: await rows([.init(kind: .note("Redcar chose shop"))])) == nil)
+    }
+
     @Test func aQuestionIsSaidInWordsAndApartFromTools() async {
         let rows = await rows([tool("Read", "a"), tool("Bash", "b"), tool("AskUserQuestion", "Percentage or amount?"), tool("ExitPlanMode")])
         #expect(rows.map(\.content) == [

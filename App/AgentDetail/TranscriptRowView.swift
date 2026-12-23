@@ -3,8 +3,8 @@ import SwiftUI
 
 struct TranscriptRowView: View {
     let row: TranscriptRow
-    /// The first message started the agent, so it wasn't an answer to anything.
-    let isFirst: Bool
+    /// This message started the agent, so it wasn't an answer to anything.
+    let startedAgent: Bool
     let model: TranscriptModel
     /// Called just before something opens in place.
     var willToggle: () -> Void
@@ -25,7 +25,7 @@ struct TranscriptRowView: View {
     @ViewBuilder private var content: some View {
         switch row.content {
         case .user(let text, let answeredBy, let imageCount):
-            UserMessage(text: text, answeredBy: answeredBy, imageCount: imageCount, startedAgent: isFirst, date: row.date, willToggle: willToggle)
+            UserMessage(text: text, answeredBy: answeredBy, imageCount: imageCount, startedAgent: startedAgent, date: row.date, willToggle: willToggle)
                 .contextMenu { copyButtons(text) }
         case .assistant(let block, let message, let place):
             MarkdownBlockView(block: block, isFirst: place.isFirst, joinsAbove: place.joinsAbove, joinsBelow: place.joinsBelow)

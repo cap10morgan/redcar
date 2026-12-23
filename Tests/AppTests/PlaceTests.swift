@@ -48,6 +48,8 @@ private func question(_ places: Place...) -> Agent.Request.Kind {
 
     @Test(arguments: ConditionParts.Kind.allCases) func onlyAFolderNeedsNoNote(kind: ConditionParts.Kind) {
         func note(_ path: String) -> String? { PlaceWords.note(on: AgentPlan(prompt: "", projectPath: path), kind, here: "Studio") }
+        // Such a trigger isn't about anything new each time.
+        #expect(note("")?.contains("stays with what you answer") == (kind == .schedule))
         #expect(note("") != nil && note("acme/tools")?.contains("Studio") == true && note("/tmp/shop") == nil)
     }
 }
@@ -68,11 +70,17 @@ private func question(_ places: Place...) -> Agent.Request.Kind {
         #expect(found.folder == "/tmp/shop" && !found.isGettingItsProject)
     }
 
-    @Test func onlyWhatRedcarChoseCanBeStartedOver() {
-        var agent = placeAgent(state: .working, path: "/tmp/shop")
-        #expect(!agent.canStartOver)
-        agent.projectReason = "It’s about the shop."
-        #expect(agent.canStartOver)
+    @Test(arguments: ["/tmp/shop", "acme/tools"]) func whatSomeoneHadToChooseCanBeStartedOver(path: String) {
+        for state in [Agent.State.working, .queued, .stopped] {
+            var agent = placeAgent(state: state, path: path)
+            #expect(!agent.canStartOver)
+            agent.projectReason = "It’s about the shop."
+            #expect(agent.canStartOver)
+        }
+        // The card has a button for it.
+        var asking = placeAgent(question(tools), path: path)
+        asking.projectReason = "It’s about the shop."
+        #expect(!asking.canStartOver)
     }
 
     @Test func theNoticeAsksAndOpensTheCard() throws {
@@ -90,6 +98,12 @@ private func question(_ places: Place...) -> Agent.Request.Kind {
     }
 
     @Test func theOneUsedLastIsFirst() { #expect(choices("") == ["/tmp/shop", "/tmp/site", "acme/tools", "acme/shop-app"]) }
+
+    @Test func clonesOnTheMacFollowTheProjects() {
+        let choices = ProjectChoices("", projects: projects, folders: ["/tmp/shop", "/tmp/recipes"], repositories: [])
+        #expect(choices.projects.map(\.place.text) == ["/tmp/shop", "/tmp/site", "/tmp/recipes"] && choices.repositories.isEmpty)
+        #expect(ProjectChoices("recipes", projects: projects, folders: ["/tmp/recipes"], repositories: []).all.map(\.place.text) == ["/tmp/recipes"])
+    }
 
     @Test func everyWordHasToFit() {
         #expect(choices("SHOP") == ["/tmp/shop", "acme/shop-app"])
@@ -193,6 +207,7 @@ private func question(_ places: Place...) -> Agent.Request.Kind {
     private func client(_ agents: [Agent] = [], fails: Bool = false, started: UUID = UUID()) -> ScriptedHost {
         ScriptedHost(agents) { command in
             switch command {
+            case .loadFolders: .folders(["/tmp/recipes"])
             case .loadRepositories: .repositories([Repository(name: "acme/tools"), Repository(name: "acme/toolbox")])
             case .startOver: if fails { throw HostError("No such repository.") } else { .agent(started) }
             default: nil
@@ -210,12 +225,12 @@ private func question(_ places: Place...) -> Agent.Request.Kind {
         return try #require(found.currentEditor() as? NSTextView)
     }
 
-    @Test(arguments: [("toolbox", "acme/toolbox"), ("sam/recipes", "sam/recipes")]) func returnTakesTheFirstThatFits(typed: String, chosen: String) async throws {
+    @Test(arguments: [("toolbox", "acme/toolbox"), ("sam/recipes", "sam/recipes"), ("recipes", "/tmp/recipes")]) func returnTakesTheFirstThatFits(typed: String, chosen: String) async throws {
         let client = client(), chosenPlaces = Chosen()
         let window = TestWindow(client, size: .init(width: 500, height: 540)) { ProjectChooser(host: $0) { place, _ in chosenPlaces.all.append(place) } }
         defer { window.close() }
         let editor = try await editor(in: window.window)
-        await eventually { await client.commands.contains(.loadRepositories) }
+        await eventually { await client.commands.count { [.loadRepositories, .loadFolders].contains($0) } == 2 }
         editor.insertText(typed, replacementRange: NSRange(location: NSNotFound, length: 0))
         await window.settle(0.4)
         editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))

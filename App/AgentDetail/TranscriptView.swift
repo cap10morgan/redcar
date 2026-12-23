@@ -55,12 +55,13 @@ struct TranscriptView: View {
     }
 
     private func conversation(_ rows: [TranscriptRow]) -> some View {
-        ScrollViewReader { proxy in
+        let opening = model.hasEarlier ? nil : TranscriptRow.opening(of: rows)
+        return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if model.hasEarlier { earlier }
                     ForEach(rows) { row in
-                        TranscriptRowView(row: row, isFirst: row.id == rows.first?.id, model: model) { follower.hold() }
+                        TranscriptRowView(row: row, startedAgent: row.id == opening, model: model) { follower.hold() }
                     }
                     // A running tool says what is going on by itself.
                     if agent.state == .working && rows.last?.isRunning != true || agent.isGettingItsProject { WorkingLine(activity: agent.activity) }

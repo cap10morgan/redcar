@@ -85,13 +85,16 @@ or a repository on GitHub.
   have access to. The agent's Info says why it chose that one.
 
 If the repository isn't on your Mac, Redcar clones it next to your other projects, or into the folder
-you choose in Settings > Projects.
+you choose in Settings > Projects. It looks beside your projects and in folders such as `~/dev` and
+`~/Developer` first. While you have no projects, clones go where your others are, such as `~/dev`, or
+else into `~/Developer`.
 
 Redcar asks you when Claude isn't sure, when cloning doesn't work, and before it clones a repository
 that you weren't given access to and didn't name yourself. The agent waits until you say where, from
-any of your devices. It remembers what you answer and goes by it the next time.
+any of your devices. It remembers what you answer and goes by it the next time. A trigger that runs at
+a set time stays with your answer until you change what its agent is told.
 
-If it chose the wrong one, open the agent's Info and choose "Use Another Project…". A new agent starts
+If it's the wrong one, whether Redcar chose it or you did, open the agent's Info and choose "Use Another Project…". A new agent starts
 there with the same task. The first one is stopped and kept, with everything it did.
 
 ## What Redcar won't do by itself

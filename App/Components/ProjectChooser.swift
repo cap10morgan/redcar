@@ -11,16 +11,17 @@ struct ProjectChoices {
 
     /// Typed in full, and not in the lists.
     var typed: Choice?
-    /// The one used last comes first.
+    /// The one used last comes first, and other folders the host has after them.
     var projects: [Choice]
     var repositories: [Choice]
     var all: [Choice] { [typed].compactMap(\.self) + projects + repositories }
 
-    init(_ query: String, projects: [Project], repositories: [Repository]) {
+    init(_ query: String, projects: [Project], folders: [String] = [], repositories: [Repository]) {
         let words = query.split(whereSeparator: \.isWhitespace)
         func fits(_ choice: Choice) -> Bool { words.allSatisfy { "\(choice.place.text) \(choice.detail)".localizedStandardContains($0) } }
-        self.projects = projects.sorted { ($0.lastUsed ?? .distantPast) > ($1.lastUsed ?? .distantPast) }
-            .map { Choice(place: .folder($0.path), detail: ($0.path as NSString).abbreviatingWithTildeInPath) }.filter(fits)
+        let paths = projects.sorted { ($0.lastUsed ?? .distantPast) > ($1.lastUsed ?? .distantPast) }.map(\.path)
+        self.projects = (paths + folders.filter { !paths.contains($0) })
+            .map { Choice(place: .folder($0), detail: ($0 as NSString).abbreviatingWithTildeInPath) }.filter(fits)
         self.repositories = repositories.map { Choice(place: .repository($0.name), detail: $0.about) }.filter(fits)
         if let place = Self.place(in: query), !all.contains(where: { $0.place.text.lowercased() == place.text.lowercased() }) {
             typed = Choice(place: place, detail: "")
@@ -45,12 +46,10 @@ struct ProjectChoices {
     }
 }
 
-/// Asks where an agent should work: in one of the host's projects, a repository on GitHub, or a folder.
+/// Asks where an agent should work: in a project or another clone on the host, a repository on GitHub, or a folder.
 struct ProjectChooser: View {
     let host: HostModel
     var title = "Choose a Project"
-    /// Leaves out what is on the host already.
-    var isOnlyGitHub = false
     var confirm = "Choose"
     /// What choosing it leads to, said before it is chosen.
     var consequence: ((Place?) -> String)?
@@ -63,6 +62,7 @@ struct ProjectChooser: View {
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var picked: Place?
+    @State private var folders: [String] = []
     @State private var repositories: [Repository] = []
     @State private var loading = Loading.running
     @State private var loads = 0
@@ -73,7 +73,7 @@ struct ProjectChooser: View {
     @FocusState private var isTyping: Bool
 
     var body: some View {
-        let choices = ProjectChoices(query, projects: isOnlyGitHub ? [] : host.state.projects, repositories: repositories)
+        let choices = ProjectChoices(query, projects: host.state.projects, folders: folders, repositories: repositories)
         let selected = selected(in: choices)
         NavigationStack {
             ScrollViewReader { proxy in
@@ -116,6 +116,7 @@ struct ProjectChooser: View {
             query = ""
             picked = .folder(path)
         }
+        .task { if case .folders(let found) = try? await host.perform(.loadFolders) { folders = found } }
         .task(id: loads) { await load() }
         .onAppear { isTyping = true }
         .onChange(of: query) { picked = nil }
@@ -124,14 +125,12 @@ struct ProjectChooser: View {
     private func list(_ choices: ProjectChoices, selected: Place?) -> some View {
         List {
             if let typed = choices.typed { Section { row(typed, isSelected: typed.place == selected) } }
-            if !isOnlyGitHub {
-                Section("On \(host.here)") {
-                    ForEach(choices.projects) { row($0, isSelected: $0.place == selected) }
-                    if query.isEmpty {
-                        Button { isAddingFolder = true } label: { ChoiceLabel(title: "Add a Folder…", symbol: "folder.badge.plus") }.buttonStyle(.plain)
-                    } else if choices.projects.isEmpty {
-                        Text("No project fits.").foregroundStyle(.secondary)
-                    }
+            Section("On \(host.here)") {
+                ForEach(choices.projects) { row($0, isSelected: $0.place == selected) }
+                if query.isEmpty {
+                    Button { isAddingFolder = true } label: { ChoiceLabel(title: "Add a Folder…", symbol: "folder.badge.plus") }.buttonStyle(.plain)
+                } else if choices.projects.isEmpty {
+                    Text("No project fits.").foregroundStyle(.secondary)
                 }
             }
             Section {

@@ -29,7 +29,7 @@ struct AgentInfo: View {
             Section("Where it works") {
                 if let place = agent.place { LabeledContent("Project", value: place.name) } else { Text("No project yet").foregroundStyle(.secondary) }
                 if let reason = agent.projectReason {
-                    Text("Redcar chose it. \(reason)").font(.callout).foregroundStyle(.secondary)
+                    Text("Why this one: \(reason)").font(.callout).foregroundStyle(.secondary)
                 }
                 if agent.canStartOver { Button("Use Another Project…", action: startOver) }
                 if let branch = agent.branch { LabeledContent("Branch", value: branch) }

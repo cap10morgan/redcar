@@ -34,6 +34,11 @@ struct TranscriptRow: Hashable, Identifiable, Sendable {
     var content: Content
     var isExpanded = false
 
+    /// The message that started the agent. Notes about finding its project come before that.
+    static func opening(of rows: [TranscriptRow]) -> String? {
+        rows.first { if case .user = $0.content { true } else { false } }?.id
+    }
+
     /// Shows a tool that is still going.
     var isRunning: Bool {
         switch content {

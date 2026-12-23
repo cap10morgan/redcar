@@ -28,7 +28,7 @@ struct ProjectsForm: View {
                     }
                 } label: {
                     Text("New clones go")
-                    Text(host.state.settings.cloneFolder.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? "Next to your other projects").textSelection(.enabled)
+                    Text(host.state.settings.cloneFolder.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? PlaceWords.usualCloneFolder(hasProjects: !host.state.projects.isEmpty)).textSelection(.enabled)
                 }
                 .fileImporter(isPresented: $isChoosingCloneFolder, allowedContentTypes: [.folder]) { result in
                     if case .success(let url) = result { host.setting(\.cloneFolder).wrappedValue = url.path(percentEncoded: false).withoutLastSlash }

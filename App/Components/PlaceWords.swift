@@ -37,7 +37,8 @@ enum PlaceWords {
     private static func finding(_ condition: ConditionParts.Kind, here: String) -> String {
         let rest = "Clones it if it isn’t on \(here), and asks you when unsure."
         return switch condition {
-        case .jira, .schedule: "Claude chooses it from your projects and repositories. \(rest)"
+        case .jira: "Claude chooses it from your projects and repositories. \(rest)"
+        case .schedule: "Claude chooses it from your projects and repositories. \(rest) It then stays with what you answer until you change what the agent is told."
         case .github: "The repository that the issue or pull request is in. \(rest)"
         case .agent: "The one that the agent it’s about works in."
         case .command: "The repository that the script names, or else Claude chooses. \(rest)"
@@ -52,6 +53,11 @@ enum PlaceWords {
         case .repository(let name): "Would clone \(name)"
         case nil: "Claude chooses the project when it fires"
         }
+    }
+
+    /// Where the host puts new clones, if nobody has chosen that.
+    static func usualCloneFolder(hasProjects: Bool) -> String {
+        hasProjects ? "Next to your other projects" : "Where you keep your clones, such as ~/dev, or else in ~/Developer"
     }
 
     /// What starting an agent over does, before anyone chooses that.
@@ -92,8 +98,8 @@ extension Agent {
         default: false
         }
     }
-    /// Redcar chose where it works, so it can have been wrong.
-    var canStartOver: Bool { projectReason != nil && folder != nil }
+    /// Someone had to choose where it works, so that can have been wrong. Until it starts, its card asks for that anyway.
+    var canStartOver: Bool { projectReason != nil && !isAskingToStart }
 }
 
 private extension Place {
