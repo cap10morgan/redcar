@@ -147,16 +147,18 @@ import Testing
         }
     }
 
-    /// It is told not to, but may ask by itself again.
-    @Test func whatClaudeAsksAgainItselfIsAskedOnce() async throws {
+    /// It is told not to ask again, but may. Only the very same is that; questions often end in the same few words.
+    @Test(arguments: [("All done. Should I go ahead?", true), ("This needs a new package. Should I go ahead?", false)]) func onlyTheSameQuestionIsAskedOnce(again: String, isSame: Bool) async throws {
         try await withHost(TestHost()) { host in
-            let id = try await asking(host), trigger = try await checks(host, says: "say Fixed. Should I also update the changelog?")
+            let id = try await author(host), trigger = try await checks(host, says: "say " + again)
+            try await host.say(id, "say All done. Should I go ahead?")
+            try await host.wait(id, .waiting)
             await host.watcher.fire(trigger, failing())
-            #expect(host.engine.state.agents[0].queuedMessages.isEmpty)
-            try await host.wait("the question") { host.agent(id).outcome?.hasPrefix("Fixed") == true && host.agent(id).state == .waiting }
+            try await host.wait("the errand's question") { host.said.last?.hasSuffix(again) == true && host.agent(id).state == .waiting && host.agent(id).outcome == again }
             #expect(host.said.last?.contains("What you asked me before is still open.") == true)
-            try await host.reply(id, .text("say Updated it"))
-            try await host.wait("the end") { host.agent(id).state == .finished && host.agent(id).outcome == "Updated it" }
+            try await host.reply(id, .text("say Did it"))
+            try await host.wait("what follows") { host.agent(id).outcome == "Did it" && [.waiting, .finished].contains(host.agent(id).state) }
+            #expect(host.agent(id).request?.kind == (isSame ? nil : .message("All done. Should I go ahead?")))
         }
     }
 
@@ -521,6 +523,20 @@ import Testing
         try await box.git("push", "-q", "-u", "origin", "faster-cart", in: folder)
         try await box.git("branch", "-q", "-m", "fast-cart", in: folder)
         #expect(await own() == "fast-cart")
+        // Begun when something was committed already, from another branch than the default one, or brought up to date first.
+        try await box.git("commit", "-q", "--allow-empty", "-m", "Mine", in: folder)
+        try await box.git("switch", "-q", "-c", "named-later", in: folder)
+        #expect(await own() == "named-later")
+        try await box.git("push", "-q", "origin", "origin/theirs:refs/heads/develop")
+        try await box.git("fetch", "-q", "origin")
+        try await box.git("switch", "-q", "-c", "from-develop", "origin/develop", in: folder)
+        #expect(await own() == "from-develop")
+        try await box.git("switch", "-q", "-c", "up-to-date", "origin/main", in: folder)
+        try box.write("more", to: "more.txt")
+        try await box.commitAll("More")
+        try await box.git("push", "-q", "origin", "main")
+        try await box.git("pull", "-q", in: folder)
+        #expect(await own() == "up-to-date")
         // There before the agent was.
         #expect(await own(since: .now.addingTimeInterval(60)) == nil)
     }

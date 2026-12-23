@@ -92,18 +92,25 @@ extension GitWorker {
             }
         }
         // Git counts whole seconds.
-        guard let branch = await git.currentBranch(), case let entries = await log("refs/heads/" + branch), let first = entries.first,
-              first.time + 1 >= date.timeIntervalSince1970,
-              // All checkouts share the logs of the branches, but each has one of its own of what was checked out there.
-              await log("HEAD").contains(where: { abs($0.time - first.time) <= 1 }),
+        guard let branch = await git.currentBranch(), case let entries = await log("refs/heads/" + branch), let first = entries.first, first.time + 1 >= date.timeIntervalSince1970 else { return nil }
+        // All checkouts share the logs of the branches, but each has one of its own of what was checked out there.
+        let here = await log("HEAD")
+        guard here.contains(where: { abs($0.time - first.time) <= 1 }),
               // "gh pr checkout" and "git switch" make a branch from the one of that name on the remote, or fetch into it.
-              let source = first.deed.wholeMatch(of: /branch: Created from (.+)/)?.output.1, !source.hasSuffix("/" + branch),
-              // Others go by the commit. New work begins at something that is on the default branch.
-              let base = await git.base(), (try? await git.run(["merge-base", "--is-ancestor", first.commit, base.ref]))?.succeeded == true
-        else { return nil }
-        // Nor was it moved to what somebody had pushed, before anything was committed.
-        let before = entries.dropFirst().prefix { !$0.deed.hasPrefix("commit") }
-        guard !before.contains(where: { $0.deed.hasPrefix("pull:") || $0.deed.contains(/^(reset|pull|merge)\b/) && $0.deed.contains(branch) }) else { return nil }
+              let source = first.deed.wholeMatch(of: /branch: Created from (.+)/).map({ String($0.output.1) }), !source.hasSuffix("/" + branch) else { return nil }
+        let isNamed = source != "HEAD" && source != "FETCH_HEAD" && !source.contains(/^[0-9a-f]{7,64}$/)
+        let starts = [await git.base()?.ref, isNamed ? source : nil].compactMap(\.self)
+        /// Something that isn't anyone else's unfinished work: from where branches begin, or committed here.
+        func isFine(_ commit: String) async -> Bool {
+            if here.contains(where: { $0.commit == commit && $0.deed.hasPrefix("commit") }) { return true }
+            for start in starts where (try? await git.run(["merge-base", "--is-ancestor", commit, start]))?.succeeded == true { return true }
+            return false
+        }
+        guard await isFine(first.commit) else { return nil }
+        // Nor may it have been moved to what somebody had pushed, before anything was committed.
+        for entry in entries.dropFirst().prefix(while: { !$0.deed.hasPrefix("commit") }) where entry.deed.contains(/^(reset|pull|merge|fetch)\b/) {
+            guard await isFine(entry.commit) else { return nil }
+        }
         return branch
     }
 

@@ -820,9 +820,9 @@ final class AgentSession {
             request.isBeingChecked = owner?.agentAsked(self, requestID: request.id, text: text) ?? false
         }
         switch request.kind {
-        case .message(let text):
-            // Asked by Claude itself after all, so once is enough.
-            work.parkedQuestions?.removeAll { if case .message(let before) = $0.request.kind { ClosingQuestion.isSame(before, text) } else { false } }
+        case .message:
+            // Claude asks the very same by itself. Anything less than that may be another question, and twice is better than never.
+            work.parkedQuestions?.removeAll { $0.request.kind == request.kind }
             if work.parkedQuestions?.isEmpty == true { work.parkedQuestions = nil }
             work.openQuestion = request
             work.answeredQuestion = nil

@@ -15,15 +15,6 @@ import Foundation
 /// Code, quotations, headings and tables never ask anything. When unsure it says no: the agent then shows as
 /// finished and unread, so nothing is lost.
 enum ClosingQuestion {
-    /// Whether two of them end in the same words, whatever was said before.
-    static func isSame(_ one: String, _ other: String) -> Bool {
-        func last(_ text: String) -> String {
-            let words = text.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
-            return words.split(separator: /[.!?:]\s+/).last.map(String.init) ?? words
-        }
-        return last(one) == last(other)
-    }
-
     /// The question as the user should see it, with the choices or the code it is about after it. Nil if there is none.
     static func find(in markdown: String) -> String? {
         // Only the end matters, and a very long message must not hold up the app.
