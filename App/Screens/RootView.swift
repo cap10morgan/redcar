@@ -120,6 +120,8 @@ private struct SidebarFrame: View {
         NavigationLink(value: screen) { Label(screen.title, systemImage: screen.symbol) }
             .badge(screen == .agents ? model.waitingCount : 0)
             .accessibilityHint(screen == .agents && model.waitingCount > 0 ? "\(model.waitingCount) waiting for you" : "")
+            // Last: a badge hides the link's value from the list, and only the rows of a `ForEach` get it another way.
+            .tag(screen)
     }
 }
 
