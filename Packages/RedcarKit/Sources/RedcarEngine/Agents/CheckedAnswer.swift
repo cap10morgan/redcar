@@ -27,7 +27,7 @@ enum CheckedAnswer: Hashable, Sendable {
              (.permission, .text(let text, let images)), (.plan, .text(let text, let images)):
             guard !text.trimmed.isEmpty || !images.isEmpty else { throw HostError("Write an answer first.") }
             self = .words(text, images)
-        case (.start, _), (.questions, .allow), (.questions, .allowAlways), (.permission, .answers), (.plan, .answers):
+        case (.start, _), (.place, _), (_, .start), (.questions, .allow), (.questions, .allowAlways), (.permission, .answers), (.plan, .answers):
             throw HostError("That isn’t an answer to what this agent asked.")
         }
     }
@@ -86,7 +86,7 @@ enum CheckedAnswer: Hashable, Sendable {
             } else {
                 "You asked me to approve this plan:\n\n\(plan)\n\nNot yet. My answer: \(words)"
             }
-        case .message, .start:
+        case .message, .start, .place:
             return words
         }
     }

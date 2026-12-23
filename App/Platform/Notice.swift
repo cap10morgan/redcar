@@ -120,6 +120,7 @@ struct NoticePlanner {
             // These start or allow something, so they are answered where all of it can be read.
             case .permission(let permission): notice.body = "\(permission.summary): \(permission.detail)".showingHiddenCharacters
             case .start(let prompt): notice.body = "\(agent.activity). \(prompt)"
+            case .place(let question): notice.body = question.why
             case .plan: break
             }
         }

@@ -110,6 +110,7 @@ extension Engine {
             projects[i] = project
             setProjects(projects)
             note(client, "changed the settings of \(project.name)")
+        case .startOver, .loadRepositories: throw HostError("Not built yet.")
         case .removeProject(let path):
             setProjects(state.projects.filter { $0.path != path })
             note(client, "removed the project \((path as NSString).lastPathComponent)")
@@ -205,7 +206,7 @@ extension Engine {
                 record(.started, "\(client.requester.name) let \(title) start", agent: id)
                 startQueued()
             case .deny: session.declineStart(by: client.requester)
-            case .text, .answers: throw HostError("This agent hasn’t started yet. Choose whether to start it first.")
+            case .text, .answers, .start: throw HostError("This agent hasn’t started yet. Choose whether to start it first.")
             }
             return
         }

@@ -242,7 +242,7 @@ private extension Reply {
         case .text(let text, _): [text]
         case .answers(let answers): answers.values.flatMap(\.self)
         case .deny(let reason): reason.map { [$0] } ?? []
-        case .allow, .allowAlways: []
+        case .allow, .allowAlways, .start: []
         }
     }
 }

@@ -17,7 +17,7 @@ enum AgentRowWords {
         }
         return switch agent.request?.kind {
         // The host names the file or the command, and what an agent needs before it can start.
-        case .permission, .start, nil: agent.activity
+        case .permission, .start, .place, nil: agent.activity
         case .questions, .plan, .message: agent.request?.oneLine ?? agent.activity
         }
     }

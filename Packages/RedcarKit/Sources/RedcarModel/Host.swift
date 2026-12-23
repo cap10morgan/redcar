@@ -78,7 +78,7 @@ public struct Project: Codable, Hashable, Identifiable, Sendable {
 /// Something Redcar noticed or did, for the Recent list.
 public struct Activity: Codable, Hashable, Identifiable, Sendable {
     public enum Kind: String, Codable, Hashable, Sendable {
-        case fired, started, asked, answered, answeredAutomatically, finished, failed, stopped, summary, device, problem
+        case fired, started, asked, answered, answeredAutomatically, finished, failed, stopped, summary, device, problem, cloned
     }
 
     public var id: UUID
@@ -152,8 +152,10 @@ public struct HostSettings: Codable, Hashable, Sendable {
     /// The GitHub search for pull requests waiting for the user's review, for the morning summary.
     /// Empty means those that ask for it.
     public var reviewSearch: String
+    /// The folder that repositories are cloned into. Nil means next to the other projects.
+    public var cloneFolder: String?
 
-    public init(maxWorkingAgents: Int = 4, claudePath: String = "", defaultModel: String? = nil, defaultEffort: Effort? = nil, defaultPermissionMode: PermissionMode = .acceptEdits, defaultUsesWorktree: Bool = true, checkEverySeconds: Int = 60, allowsDevices: Bool = false, resumesAfterLimit: Bool = false, reviewSearch: String = "") {
+    public init(maxWorkingAgents: Int = 4, claudePath: String = "", defaultModel: String? = nil, defaultEffort: Effort? = nil, defaultPermissionMode: PermissionMode = .acceptEdits, defaultUsesWorktree: Bool = true, checkEverySeconds: Int = 60, allowsDevices: Bool = false, resumesAfterLimit: Bool = false, reviewSearch: String = "", cloneFolder: String? = nil) {
         self.maxWorkingAgents = maxWorkingAgents
         self.claudePath = claudePath
         self.defaultModel = defaultModel
@@ -164,6 +166,7 @@ public struct HostSettings: Codable, Hashable, Sendable {
         self.allowsDevices = allowsDevices
         self.resumesAfterLimit = resumesAfterLimit
         self.reviewSearch = reviewSearch
+        self.cloneFolder = cloneFolder
     }
 }
 

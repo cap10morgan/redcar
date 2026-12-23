@@ -25,7 +25,11 @@ public enum HostUpdate: Codable, Hashable, Sendable {
 
 public enum HostCommand: Codable, Hashable, Sendable {
     // Agents
+    /// If the plan's place is a repository the host doesn't have yet, it is cloned first.
     case startAgent(title: String?, AgentPlan, images: [Data] = [])
+    /// Starts a new agent on the same job somewhere else, for one with a `projectReason`, and stops that one.
+    /// Nothing it did is thrown away. Returns `.agent` with the new one.
+    case startOver(Agent.ID, in: Place)
     /// `requestID` is the request being answered; the host refuses it if that request is no longer open.
     case reply(Agent.ID, Reply, requestID: String?)
     /// Ends the current turn and keeps the conversation.
@@ -73,6 +77,8 @@ public enum HostCommand: Codable, Hashable, Sendable {
     // Everything else
     case writeSummaryNow
     case addProject(path: String)
+    /// Returns `.repositories` that aren't projects yet, the most recently changed first.
+    case loadRepositories
     /// Changes a project's settings.
     case saveProject(Project)
     case removeProject(path: String)
@@ -104,6 +110,7 @@ public enum HostResult: Codable, Hashable, Sendable {
     case message(String, images: [Data])
     case draft(TriggerDraft)
     case preview(TriggerPreview)
+    case repositories([Repository])
 }
 
 /// The connection went after a command was sent and before its answer came. It may have been carried out, so

@@ -675,7 +675,7 @@ final class AgentSession {
         case .questions, .plan:
             work.openQuestion = nil
             work.answeredQuestion = nil
-        case .permission, .start: break
+        case .permission, .start, .place: break
         }
         show(request)
         if !request.isBeingChecked { recordAsked() }
@@ -1330,7 +1330,7 @@ extension Agent.Request {
                 ([question.text] + question.options.map { "- \($0.label)" + ($0.detail.isEmpty ? "" : ": \($0.detail)") }).joined(separator: "\n")
             }.joined(separator: "\n\n")
         case .message(let text): (message ?? text).count > 6000 ? "…" + (message ?? text).suffix(6000) : message ?? text
-        case .start, .permission, .plan: nil
+        case .start, .place, .permission, .plan: nil
         }
     }
 }
@@ -1345,7 +1345,7 @@ private extension Agent.Request {
     var isAnsweredByChoice: Bool {
         switch kind {
         case .questions, .permission, .plan: true
-        case .start, .message: false
+        case .start, .place, .message: false
         }
     }
 }

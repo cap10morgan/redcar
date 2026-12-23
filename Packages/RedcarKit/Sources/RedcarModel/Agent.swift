@@ -24,7 +24,11 @@ public struct Agent: Codable, Hashable, Identifiable, Sendable {
     public var request: Request?
     /// The final answer of the last turn, or why it failed.
     public var outcome: String?
+    /// A `Place` as text. Empty while Redcar is finding it, or asking for it.
     public var projectPath: String
+    /// Why it works there, in a sentence, when Redcar chose the project by itself. An agent that has this can be
+    /// started over somewhere else.
+    public var projectReason: String?
     /// Where it really works: the project, or its own worktree.
     public var workingPath: String
     public var branch: String?
@@ -53,7 +57,7 @@ public struct Agent: Codable, Hashable, Identifiable, Sendable {
     /// also when the agent has finished.
     public var isScheduled: Bool?
 
-    public init(id: UUID = UUID(), title: String, reason: Reason, state: State, activity: String, request: Request? = nil, outcome: String? = nil, projectPath: String, workingPath: String? = nil, branch: String? = nil, model: String? = nil, effort: Effort? = nil, permissionMode: PermissionMode = .acceptEdits, createdAt: Date = .now, updatedAt: Date = .now, isUnread: Bool = false, costUSD: Double? = nil, changes: ChangeCount? = nil, unpushed: Unpushed? = nil, pullRequest: PullRequest? = nil, contextUsed: Double? = nil, limitedUntil: Date? = nil, queuedMessages: [String] = [], claudeSession: String? = nil, isScheduled: Bool? = nil) {
+    public init(id: UUID = UUID(), title: String, reason: Reason, state: State, activity: String, request: Request? = nil, outcome: String? = nil, projectPath: String, projectReason: String? = nil, workingPath: String? = nil, branch: String? = nil, model: String? = nil, effort: Effort? = nil, permissionMode: PermissionMode = .acceptEdits, createdAt: Date = .now, updatedAt: Date = .now, isUnread: Bool = false, costUSD: Double? = nil, changes: ChangeCount? = nil, unpushed: Unpushed? = nil, pullRequest: PullRequest? = nil, contextUsed: Double? = nil, limitedUntil: Date? = nil, queuedMessages: [String] = [], claudeSession: String? = nil, isScheduled: Bool? = nil) {
         self.id = id
         self.title = title
         self.reason = reason
@@ -62,6 +66,7 @@ public struct Agent: Codable, Hashable, Identifiable, Sendable {
         self.request = request
         self.outcome = outcome
         self.projectPath = projectPath
+        self.projectReason = projectReason
         self.workingPath = workingPath ?? projectPath
         self.branch = branch
         self.model = model
@@ -88,6 +93,8 @@ public struct Agent: Codable, Hashable, Identifiable, Sendable {
         public enum Kind: Codable, Hashable, Sendable {
             /// A trigger wants to start this agent and was told to ask first.
             case start(prompt: String)
+            /// It can't start before someone says where. Answered with `Reply.start(in:)`.
+            case place(PlaceQuestion)
             /// Claude asked one or more questions with choices.
             case questions([Question])
             case permission(Permission)
@@ -113,6 +120,7 @@ public struct Agent: Codable, Hashable, Identifiable, Sendable {
         public var summary: String {
             switch kind {
             case .start: "Wants to start"
+            case .place: "Which project should this be in?"
             case .questions(let questions): questions.first?.text ?? "Has a question"
             case .permission(let permission): permission.summary
             case .plan: "Has a plan for you to approve"
@@ -267,6 +275,8 @@ public enum Reply: Codable, Hashable, Sendable {
     /// Yes, and add the rule Claude Code suggested.
     case allowAlways
     case deny(reason: String?)
+    /// Yes to a start request, or the answer to a question about the project: start, and work here.
+    case start(in: Place)
 }
 
 /// One entry in an agent's conversation. Entries are updated in place by `id`.

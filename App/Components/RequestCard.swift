@@ -85,6 +85,8 @@ private struct RequestForm: View {
                 switch request.kind {
                 case .start(let prompt):
                     StartRequest(host: host, agent: agent, prompt: prompt, send: send)
+                case .place(let question):
+                    Text(question.why)
                 case .questions(let questions):
                     QuestionsRequest(questions: questions, answers: $answer.choices, writing: $writing, send: send) { standingAnswer = PendingAnswer(text: $0, reply: $1) }
                 case .permission(let permission):

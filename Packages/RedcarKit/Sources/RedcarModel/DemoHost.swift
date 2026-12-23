@@ -124,6 +124,8 @@ public actor DemoHost: HostClient {
             return .done
         case .addProject(let path): send(.projects(state.projects + [Project(path: path, isGitRepository: true)])); return .done
         case .saveProject(let project): send(.projects(state.projects.map { $0.path == project.path ? project : $0 })); return .done
+        case .loadRepositories: return .repositories([])
+        case .startOver(let id, _): return .agent(id)
         case .removeProject(let path): send(.projects(state.projects.filter { $0.path != path })); return .done
         case .saveSettings(let settings): send(.settings(settings)); return .done
         case .refreshServices, .signInToJira, .signOutOfJira: return .done
@@ -171,6 +173,7 @@ public actor DemoHost: HostClient {
         case .text(let text, _): text
         case .answers(let answers): answers.values.map { $0.joined(separator: ", ") }.joined(separator: "\n")
         case .allow: "Yes"
+        case .start(let place): "Work in \(place.name)"
         case .allowAlways: "Yes, always"
         case .deny(let reason): reason ?? "No"
         }
@@ -302,7 +305,7 @@ private extension Agent {
     /// In the middle of something, or waiting for a yes or no that a message isn't.
     var isBusy: Bool {
         switch request?.kind {
-        case .permission, .plan, .start: true
+        case .permission, .plan, .start, .place: true
         case .questions, .message: false
         case nil: state == .working
         }

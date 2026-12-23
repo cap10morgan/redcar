@@ -27,7 +27,7 @@ public struct Trigger: Codable, Hashable, Identifiable, Sendable {
         /// Something happens to one of Redcar's own agents.
         case agent(AgentCondition)
         case schedule(Schedule)
-        /// A shell script prints one JSON object per line: `{id, title, url?, details?}`.
+        /// A shell script prints one JSON object per line: `{id, title, url?, repo?, details?}`.
         case command(script: String, everySeconds: Int)
     }
 
@@ -81,8 +81,8 @@ public struct Trigger: Codable, Hashable, Identifiable, Sendable {
 public struct AgentPlan: Codable, Hashable, Sendable {
     /// May contain `{{title}}`, `{{url}}`, `{{key}}`, `{{repo}}`, `{{number}}`, `{{author}}`, `{{details}}`.
     public var prompt: String
-    /// Folder on the host. Empty in a `github` trigger means the project whose repository the pull
-    /// request or issue is in. Elsewhere it means "not chosen yet", and the trigger can't be turned on.
+    /// A `Place` as text. Empty in a trigger means that Redcar finds the project each time it fires, and clones
+    /// it if need be. An agent that a person starts always has one.
     public var projectPath: String
     /// A Claude Code model alias or full name. Nil uses Claude Code's own default.
     public var model: String?
@@ -162,12 +162,16 @@ public struct TriggerPreview: Codable, Hashable, Sendable {
         public var id: String
         public var title: String
         public var url: URL?
-        /// What would keep this one from starting, such as a repository that isn't one of the projects.
+        /// Where an agent would work on this one, if that can be told without asking Claude. A repository is one
+        /// that would be cloned.
+        public var place: Place?
+        /// Something else to know, such as that Redcar would ask before cloning.
         public var note: String?
-        public init(id: String, title: String, url: URL? = nil, note: String? = nil) {
+        public init(id: String, title: String, url: URL? = nil, place: Place? = nil, note: String? = nil) {
             self.id = id
             self.title = title
             self.url = url
+            self.place = place
             self.note = note
         }
     }
