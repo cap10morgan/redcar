@@ -3,10 +3,14 @@ import Foundation
 import RedcarModel
 
 /// GitHub's repositories, and which of them are on this Mac. Names are `owner/name` on github.com.
+///
+/// What goes wrong is a `HostError` for the person, or a `CheckFailure` with `isOffline` if nobody answered and it is
+/// worth trying again in a moment.
 protocol RepositoryKeeping: Sendable {
     /// The clones directly inside these folders. Worktrees of a clone don't count, and neither do submodules.
     func clones(in folders: [String]) async -> [LocalClone]
-    /// What the user's GitHub account owns or was given access to, the most recently changed first.
+    /// What the user's GitHub account owns or was given access to, the most recently changed first. Kept for a few
+    /// minutes, so it may be asked for often.
     func reachable() async throws -> [Repository]
     /// Throws a `HostError` if there is no such repository or the account can't see it.
     func facts(_ name: String) async throws -> RepositoryFacts

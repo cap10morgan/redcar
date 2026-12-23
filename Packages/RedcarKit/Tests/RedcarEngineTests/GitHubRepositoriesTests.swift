@@ -138,6 +138,21 @@ import Testing
         #expect(await message { _ = try await repositories(box).facts("acme/lesson") } == words)
     }
 
+    /// Only that is worth trying again in a moment.
+    @Test(arguments: [("dial tcp: lookup api.github.com: no such host", true), ("gh: Not Found (HTTP 404)", false), ("gh: API rate limit exceeded (HTTP 403)", false)])
+    func tellsWhenNobodyAnswered(printed: String, isOffline: Bool) async throws {
+        let box = try GitSandbox(), github = repositories(box)
+        try stub(box, "echo '\(printed)' >&2; exit 1")
+        for ask in [{ _ = try await github.reachable() }, { _ = try await github.facts("acme/shop") }] as [() async throws -> Void] {
+            do {
+                try await ask()
+                Issue.record("Nothing went wrong")
+            } catch {
+                #expect((error as? CheckFailure)?.isOffline ?? false == isOffline && (isOffline || error is HostError))
+            }
+        }
+    }
+
     @Test func findsWhereATicketIsMentioned() async throws {
         let box = try GitSandbox()
         let nodes = ["acme/tools", "acme/shop", nil, "acme/shop", "sam/notes"].map { $0.map { #"{"repository":{"nameWithOwner":"\#($0)"}}"# } ?? "{}" }.joined(separator: ",")
@@ -198,7 +213,7 @@ import Testing
         _ = try await repositories(box).clone("acme/shop", into: box.root + "/code")
         let environment = Set((box.read("env", in: box.root) ?? "").split(separator: "\n").map(String.init))
         #expect(environment.isSuperset(of: ["GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=/usr/bin/false", "SSH_ASKPASS=/usr/bin/false", "SSH_ASKPASS_REQUIRE=force", "GH_PROMPT_DISABLED=1", "GH_HOST=github.com"]))
-        #expect(environment.contains("GIT_SSH_COMMAND=ssh -o BatchMode=yes -o ServerAliveInterval=15"))
+        #expect(environment.contains("GIT_SSH_COMMAND=ssh -o ServerAliveInterval=15"))
     }
 
     @Test(arguments: ["[core]\n sshCommand = ssh -i ~/.ssh/work", "[includeIf \"gitdir:~/work/\"]\n path = work.gitconfig"])
@@ -213,9 +228,9 @@ import Testing
         ("To get started with GitHub CLI, please run:  gh auth login", 4, GitHubClient.signedOut),
         ("error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com", 1, "Couldn’t reach GitHub. Try again in a moment."),
         ("Cloning into '$4'...\nfatal: unable to access 'https://x:secret@github.com/acme/shop.git/': Could not resolve host: github.com\nfailed to run git: exit status 128", 1, "Couldn’t reach GitHub. Try again in a moment."),
-        ("Cloning into '$4'...\ngit@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.\nfailed to run git: exit status 128", 1, "Couldn’t clone acme/shop: git@github.com: Permission denied (publickey)."),
-        ("Cloning into '$4'...\nfatal: cannot write to '$4/x' with ghp_abcdefghijklmnop1234 from https://x:secret@github.com/acme/shop\nfailed to run git: exit status 128", 1, "Couldn’t clone acme/shop: cannot write to 'the new folder/x' with … from https://github.com/acme/shop"),
-        ("", 7, "Couldn’t clone acme/shop: gh ended with exit code 7."),
+        ("Cloning into '$4'...\ngit@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.\nfailed to run git: exit status 128", 1, "The reason given: git@github.com: Permission denied (publickey)."),
+        ("Cloning into '$4'...\nfatal: cannot write to '$4/x' with ghp_abcdefghijklmnop1234 from https://x:secret@github.com/acme/shop\nfailed to run git: exit status 128", 1, "The reason given: cannot write to 'the new folder/x' with … from https://github.com/acme/shop"),
+        ("", 7, "The reason given: gh ended with exit code 7."),
     ])
     func saysWhyACloneFailedAndLeavesNothing(printed: String, status: Int, words: String) async throws {
         let box = try await cloning("mkdir \"$4\"; echo x > \"$4/part\"\ncat >&2 <<END\n\(printed)\nEND\nexit \(status)")

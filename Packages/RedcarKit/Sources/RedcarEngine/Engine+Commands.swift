@@ -321,7 +321,7 @@ extension Engine {
         let hasMore = projects.count > state.projects.count
         publish(.projects(projects))
         disk.saveList(projects, "projects.json")
-        if hasMore { Task { await helpWithNewProjects() } }
+        if hasMore { Task { await helpThoseThatAsk() } }
     }
 
     /// Completion is for projects and agents' folders, not for looking around the whole disk.

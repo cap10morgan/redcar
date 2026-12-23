@@ -28,7 +28,6 @@ struct PlaceSearches {
     /// By lowercase name.
     var clones: [String: Clone] = [:]
     let folders = Lately<[String], [LocalClone]>(keeps: .seconds(10))
-    let reachable = Lately<String, [Repository]>(keeps: .seconds(300))
     let facts = Lately<String, RepositoryFacts>(keeps: .seconds(300))
 }
 
@@ -67,7 +66,7 @@ extension Engine {
         if let id = event.agentID, case .folder(let path)? = sessions[id]?.agent.place { return Destination(place: .folder(path)) }
         // Nothing happened that could make it another project this time.
         if case .schedule = trigger.when, let place = choices.first(where: { $0.trigger == trigger.id })?.place.flatMap(Place.init) {
-            let reason = "You chose it for this trigger before."
+            let reason = "It’s the one you picked for this trigger before."
             switch place {
             case .folder(let path): if Self.isFolder(path) { return Destination(place: place, reason: reason) }
             case .repository: return Destination(place: place, isNamed: true, reason: reason)
@@ -203,10 +202,9 @@ extension Engine {
             return .ask(.init(prompt: prompt(of: session), why: "Redcar can’t tell which project this belongs in."))
         }
         async let onThisMac = checkouts()
-        async let mentioning = repositoriesMentioning(job.event)
         var gap: String?, reachable: [Repository] = []
         do {
-            reachable = try await patiently { [repositories] in try await self.searches.reachable.ask("") { try await repositories.reachable() } }
+            reachable = try await patiently { try await repositories.reachable() }
         } catch {
             gap = "GitHub couldn’t say which repositories you have. \(Self.words(error))"
         }
@@ -219,7 +217,8 @@ extension Engine {
                 + reachable.filter { !known.contains($0.name.lowercased()) && Place.isRepository($0.name) }.map { .init(place: .repository($0.name), repositories: [$0.name], about: $0.about) },
             choices: choices, trigger: trigger, gap: gap
         )
-        question.mentioning = await mentioning
+        // Not before GitHub could be reached at all.
+        if gap == nil { question.mentioning = await repositoriesMentioning(job.event) }
         do {
             return try await patiently(evenIfToldWhy: true) { [finder, question] in try await finder.find(question) }
         } catch {
@@ -424,12 +423,12 @@ extension Engine {
         return new
     }
 
-    /// A new project may be the one that an agent asks about.
-    func helpWithNewProjects() async {
+    /// What an agent asks about may be here by now: added as a project, or cloned by hand while Redcar wasn't running.
+    func helpThoseThatAsk() async {
         for session in Array(sessions.values) {
             let id = session.agent.id
             guard session.needsPlace, session.agent.state == .waiting, let request = session.agent.request, case .repository(let name)? = session.agent.place,
-                  let path = await project(for: name), !isShuttingDown,
+                  let path = await checkout(of: name), !isShuttingDown,
                   // Asking takes a moment. Someone may have answered, stopped or removed it.
                   sessions[id] === session, !removing.contains(id), session.agent.request?.id == request.id else { continue }
             let asksFirst = session.work.start?.search?.asksFirst == true

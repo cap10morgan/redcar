@@ -121,7 +121,7 @@ func message(_ work: () async throws -> Void) async -> String? {
         try await work()
         return nil
     } catch {
-        return error.localizedDescription
+        return (error as? CheckFailure)?.message ?? error.localizedDescription
     }
 }
 #endif

@@ -102,7 +102,7 @@ import Testing
             let asked = host.chooser.behaviour.prompts.count
             let second = try fire(host, trigger, event)
             try await host.wait(second, .finished)
-            #expect(host.agent(second).projectPath == host.project && host.agent(second).projectReason == "You chose it for this trigger before.")
+            #expect(host.agent(second).projectPath == host.project && host.agent(second).projectReason == "It’s the one you picked for this trigger before.")
             #expect(host.chooser.behaviour.prompts.count == asked)
             // Gone, so it has to be found again.
             try FileManager.default.removeItem(atPath: host.project)
@@ -256,6 +256,60 @@ import Testing
             try await host.wait(id, .finished)
             // Without any project or folder of clones there is only one place for it.
             #expect(host.agent(id).projectPath == host.root.path + "/home/Developer/tools" && host.agent(id).permissionMode == .plan)
+        }
+    }
+
+    /// The engine and what really asks GitHub and clones, with only `gh` made up.
+    @Test func whatAsksGitHubDoesAllThatTheEngineNeeds() async throws {
+        let box = try await GitSandbox().makeShop()
+        try box.stub("gh", """
+        ROOT='\(box.root)'; echo "$1 $2" >> "$ROOT/calls"
+        case "$*" in
+        # Not online yet.
+        *user/repos*) if [ ! -e "$ROOT/awake" ]; then touch "$ROOT/awake"; echo 'dial tcp: no such host' >&2; exit 1; fi
+            echo '[{"full_name":"acme/tools","description":"Odds and ends","private":true}]';;
+        *graphql*) echo '{"data":{"search":{"nodes":[{"repository":{"nameWithOwner":"acme/tools"}}]}}}';;
+        *repos/acme/tools*) echo '{"full_name":"acme/tools","private":true}';;
+        *"clone acme/tools"*) if [ ! -e "$ROOT/allowed" ]; then echo 'git@github.com: Permission denied (publickey).' >&2; exit 1; fi
+            git clone -q "$ROOT/origin.git" "$4" && git -C "$4" remote set-url origin https://github.com/acme/tools.git;;
+        *) echo 'gh: Not Found (HTTP 404)' >&2; exit 1;;
+        esac
+        """)
+        try await withHost(TestHost(realGit: box, realRepositories: GitHubRepositories(environment: box.environment, home: box.root))) { host in
+            host.chooser.set { $0.place = "acme/tools" }
+            let trigger = try await host.add(trigger())
+            let first = try fire(host, trigger, ticket())
+            try await host.wait(first, .waiting)
+            #expect(question(host, first)?.why == "Redcar couldn’t clone acme/tools. The reason given: git@github.com: Permission denied (publickey).")
+            #expect(host.chooser.behaviour.prompts.first?.contains("1: acme/tools – Odds and ends [has pull requests that mention SHOP-148]") == true)
+            try box.write("", to: "allowed", in: box.root)
+            try await host.reply(first, .start(in: .repository("acme/tools")))
+            try await host.wait(first, .finished)
+            let tools = host.root.path.realPath + "/home/Developer/tools"
+            #expect(host.agent(first).projectPath == tools && box.read("list.txt", in: tools) == "one\ntwo\nthree\n")
+
+            // Now it is there, by whatever name it is asked for.
+            let second = try fire(host, trigger, ticket(149, repo: "acme/Tools"))
+            try await host.wait(second, .finished)
+            let missing = try fire(host, trigger, ticket(150, repo: "acme/gone"))
+            try await host.wait(missing, .waiting)
+            #expect(host.agent(second).projectPath == tools && host.engine.state.projects.map(\.path) == [tools])
+            #expect(question(host, missing)?.why == "Redcar can’t clone acme/gone. There is no repository acme/gone on GitHub, or your account can’t see it.")
+            #expect(box.read("calls", in: box.root)?.split(separator: "\n").count { $0 == "repo clone" } == 2)
+        }
+    }
+
+    @Test func whatWasClonedByHandMeanwhileIsUsed() async throws {
+        let before = try TestHost()
+        try before.checkout("home/dev/website", "acme/website")
+        let id = try fire(before, try await before.add(trigger()), ticket(repo: "acme/gone"))
+        try await before.wait(id, .waiting)
+        await before.engine.shutdown()
+        try await withHost(TestHost(starting: false, reusing: before)) { host in
+            let gone = try host.checkout("home/dev/gone", "acme/gone")
+            host.engine.start()
+            try await host.wait(id, .finished)
+            #expect(host.agent(id).projectPath == gone && host.repositories.behaviour.cloned.isEmpty)
         }
     }
 

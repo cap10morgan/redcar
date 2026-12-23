@@ -15,11 +15,11 @@ struct GitHubRepositories: RepositoryKeeping {
         self.home = home
     }
 
-    private func gh(_ arguments: [String], in folder: String? = nil, input: Data? = nil, adding extra: [String: String] = [:], timeout: Duration = .seconds(20), late: String = "GitHub took too long to answer. Try again in a moment.") async throws -> Shell.Output {
+    private func gh(_ arguments: [String], in folder: String? = nil, input: Data? = nil, adding extra: [String: String] = [:], timeout: Duration = .seconds(20), late: any Error = CheckFailure("GitHub took too long to answer. Try again in a moment.", isOffline: true)) async throws -> Shell.Output {
         do {
             return try await Git.gh(arguments, in: folder, environment: environment.merging(extra) { _, new in new }, input: input, timeout: timeout)
         } catch let error as HostError {
-            throw HostError(error == Shell.missing("gh") ? GitHubClient.notInstalled : late)
+            throw error == Shell.missing("gh") ? HostError(GitHubClient.notInstalled) : late
         }
     }
 
@@ -161,8 +161,8 @@ struct GitHubRepositories: RepositoryKeeping {
         }
         // A connection that stands still ends the clone long before the time is up.
         var extra = ["GIT_HTTP_LOW_SPEED_LIMIT": "1", "GIT_HTTP_LOW_SPEED_TIME": "120"]
-        if await !hasOwnSSH(in: folder) { extra["GIT_SSH_COMMAND"] = "ssh -o BatchMode=yes -o ServerAliveInterval=15" }
-        let output = try await gh(["repo", "clone", name, temporary, "--", "--no-recurse-submodules"], in: folder, adding: extra, timeout: .seconds(1800), late: "Cloning \(name) took longer than half an hour and was stopped.")
+        if await !hasOwnSSH(in: folder) { extra["GIT_SSH_COMMAND"] = "ssh -o ServerAliveInterval=15" }
+        let output = try await gh(["repo", "clone", name, temporary, "--", "--no-recurse-submodules"], in: folder, adding: extra, timeout: .seconds(1800), late: HostError("It took longer than half an hour and was stopped."))
         guard output.succeeded else { throw Self.cloneFailure(output, name: name, temporary: temporary) }
         try Task.checkCancellation()
         return try Self.settle(temporary, name: name, in: folder)
@@ -191,7 +191,7 @@ struct GitHubRepositories: RepositoryKeeping {
                 if rename(temporary, path) == 0 { return path }
                 problem = errno
             }
-            guard [EEXIST, ENOTEMPTY, ENOTDIR].contains(problem) else { throw HostError("Couldn’t put the clone of \(name) in “\(folder)”: \(String(cString: strerror(problem)))") }
+            guard [EEXIST, ENOTEMPTY, ENOTDIR].contains(problem) else { throw HostError("Couldn’t put it in “\(folder)”: \(String(cString: strerror(problem)))") }
         }
         throw HostError("“\(folder)” has too many folders called \(own) already.")
     }
@@ -221,16 +221,17 @@ struct GitHubRepositories: RepositoryKeeping {
 
     private static func unknown(_ name: String) -> HostError { HostError("There is no repository \(name) on GitHub, or your account can’t see it.") }
 
-    private static func failure(_ output: Shell.Output) -> HostError {
+    private static func failure(_ output: Shell.Output) -> any Error {
         let failure = GitHubClient.failure(output.errorText, status: output.status)
         // Whatever GitHub answered, it was reached.
         if failure.isOffline, output.errorText.contains("HTTP 4") {
             return HostError("GitHub said no: \(PromptTemplate.oneLine(output.errorText.tidiedOutput.replacing(/^gh:\s/, with: ""), limit: 200))")
         }
-        return HostError(failure.message.replacing("Redcar will keep trying.", with: "Try again in a moment.").replacing("Redcar will try again soon.", with: "Try again later."))
+        let words = failure.message.replacing("Redcar will keep trying.", with: "Try again in a moment.").replacing("Redcar will try again soon.", with: "Try again later.")
+        return failure.isOffline ? CheckFailure(words, isOffline: true) : HostError(words)
     }
 
-    private static func cloneFailure(_ output: Shell.Output, name: String, temporary: String) -> HostError {
+    private static func cloneFailure(_ output: Shell.Output, name: String, temporary: String) -> any Error {
         let text = output.errorText.tidiedOutput.replacing(temporary, with: "the new folder")
         func mentions(_ words: String...) -> Bool { words.contains { text.localizedCaseInsensitiveContains($0) } }
         if mentions("Could not resolve to a Repository", "Repository not found") { return unknown(name) }
@@ -239,7 +240,7 @@ struct GitHubRepositories: RepositoryKeeping {
         let lines = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty && !$0.hasPrefix("Cloning into") && !$0.hasPrefix("failed to run git") }
         let reason = lines.first { $0.contains(/(fatal|error|denied|failed|not found|unable|cannot)/.ignoresCase()) } ?? lines.last ?? "gh ended with exit code \(output.status)."
-        return HostError("Couldn’t clone \(name): \(PromptTemplate.oneLine(reason.replacing(/^(fatal|error):\s/, with: ""), limit: 200))")
+        return HostError("The reason given: \(PromptTemplate.oneLine(reason.replacing(/^(fatal|error):\s/, with: ""), limit: 200))")
     }
 }
 

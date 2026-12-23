@@ -68,8 +68,7 @@ struct ProjectFinder: Sendable {
     }
 
     private static func suggestion(_ candidate: Candidate, detail: String = "") -> Agent.PlaceQuestion.Suggestion {
-        guard detail.isEmpty, case .repository = candidate.place else { return .init(candidate.place, detail: detail) }
-        return .init(candidate.place, detail: "Would be cloned")
+        .init(candidate.place, detail: detail.nonEmpty ?? PromptTemplate.oneLine(candidate.about, limit: 120))
     }
 
     private struct Verdict: Decodable {

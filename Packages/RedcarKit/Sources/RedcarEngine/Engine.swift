@@ -136,6 +136,7 @@ public final class Engine {
         watchTriggers()
         checkServices()
         startQueued()
+        background.append(Task { [weak self] in await self?.helpThoseThatAsk() })
         background.append(Task { [weak self, refreshEvery] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: refreshEvery)
