@@ -154,6 +154,8 @@ final class AnswerModel {
     var choices = QuestionAnswers()
     /// A plain answer, the reason for a no, or what to change in a plan.
     var words = ""
+    /// Where it should start, if someone chose that.
+    var place: Place?
     private(set) var isSending = false
     /// The connection went, and nobody knows yet whether the answer arrived. It still counts as being sent.
     private(set) var isUnsure = false
@@ -178,6 +180,7 @@ final class AnswerModel {
     func clear() {
         choices = QuestionAnswers()
         words = ""
+        place = nil
     }
 
     @discardableResult

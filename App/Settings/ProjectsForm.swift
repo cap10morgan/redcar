@@ -5,23 +5,47 @@ import SwiftUI
 struct ProjectsForm: View {
     let host: HostModel
     @State private var isAdding = false
+    @State private var isChoosingCloneFolder = false
 
     var body: some View {
         Form {
             Section {
                 if host.state.projects.isEmpty {
-                    Text("Add the folders you want agents to work in.").foregroundStyle(.secondary)
+                    Text("None yet, and none are needed. Redcar adds the ones it uses.").foregroundStyle(.secondary)
                 }
                 ForEach(host.state.projects) { ProjectRow(host: host, project: $0) }
                 Button("Add a Folder…") { isAdding = true }
             } footer: {
-                Text("Agents work in these folders on \(host.state.host.name). Removing one here leaves the folder and its files alone.")
+                Text("Triggers find the project they need by themselves. Listing yours helps Redcar choose the right one.")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Section {
+                LabeledContent {
+                    // Like all settings, it is up to the Mac itself.
+                    if host.isLocal {
+                        if host.state.settings.cloneFolder != nil { Button("Next to the Others") { host.setting(\.cloneFolder).wrappedValue = nil } }
+                        Button("Choose…") { isChoosingCloneFolder = true }
+                    }
+                } label: {
+                    Text("New clones go")
+                    Text(host.state.settings.cloneFolder.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? "Next to your other projects").textSelection(.enabled)
+                }
+                .fileImporter(isPresented: $isChoosingCloneFolder, allowedContentTypes: [.folder]) { result in
+                    if case .success(let url) = result { host.setting(\.cloneFolder).wrappedValue = url.path(percentEncoded: false).withoutLastSlash }
+                }
+            } footer: {
+                Text("Redcar clones a repository from GitHub when an agent needs it and it isn’t on \(host.here). It asks first if the repository isn’t one of yours.\(host.isLocal ? "" : " You can change this at \(host.state.host.name) itself.")")
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .formStyle(.grouped)
         .addsProject(to: host, isPresented: $isAdding)
     }
+}
+
+extension String {
+    /// A folder's path as Redcar keeps it. The system's dialogs end it with a slash.
+    var withoutLastSlash: String { count > 1 && hasSuffix("/") ? String(dropLast()) : self }
 }
 
 private struct ProjectRow: View {
@@ -68,7 +92,7 @@ private struct ProjectRow: View {
         .confirmationDialog("Remove \(project.name) from Redcar?", isPresented: $isRemoving, titleVisibility: .visible) {
             Button("Remove", role: .destructive) { host.run(.removeProject(path: project.path)) }
         } message: {
-            Text("The folder stays where it is. Triggers that use it will need another project.")
+            Text("The folder stays where it is. It’s listed again when an agent works there.")
         }
     }
 

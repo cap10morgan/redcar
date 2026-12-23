@@ -16,8 +16,6 @@ struct TriggerEditor: View {
 
     @Environment(\.dismiss) private var dismiss
     private let original: Trigger
-    /// Asked for at the top, because nothing can happen without it.
-    private let needsProject: Bool
 
     @State private var name: String
     @State private var when: ConditionParts
@@ -40,7 +38,6 @@ struct TriggerEditor: View {
         _when = State(initialValue: ConditionParts(trigger.when))
         _then = State(initialValue: ActionParts(trigger.then, settings: editing.host.state.settings))
         _notes = State(initialValue: editing.draft.notes)
-        needsProject = if case .startAgent(let plan) = trigger.then { plan.projectPath.isEmpty && !trigger.findsProject } else { false }
     }
 
     var body: some View {
@@ -49,7 +46,7 @@ struct TriggerEditor: View {
                 overview
                 DryRun(host: host, trigger: trigger, title: isOnAlready ? "Once you save" : "If you turn it on now")
                 ConditionEditor(host: host, triggerID: original.id, parts: $when)
-                ActionEditor(host: host, condition: when.kind, parts: $then, hidesProject: needsProject)
+                ActionEditor(host: host, condition: when.kind, parts: $then)
                 Section {
                     LabeledContent("Name") {
                         TextField("Name", text: $name, prompt: Text("Optional"))
@@ -115,16 +112,7 @@ struct TriggerEditor: View {
             ForEach(notes, id: \.self) { note in
                 Label(note, systemImage: "text.bubble").foregroundStyle(.secondary)
             }
-            if needsProject, then.kind == .startAgent {
-                VStack(alignment: .leading, spacing: 4) {
-                    ProjectPicker(host: host, path: $then.plan.projectPath)
-                    if then.plan.projectPath.isEmpty {
-                        Text("The agent needs a project to work in before this can be turned on.")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            } else if let obstacle {
+            if let obstacle {
                 Label(obstacle, systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
             }
             if isUnsure {

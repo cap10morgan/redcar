@@ -42,7 +42,7 @@ enum UnpushedWords {
     /// The same for an agent's page. An agent without a folder of its own shares one, and what is in it may not be its work.
     static func onPage(_ agent: Agent) -> String? {
         guard let what = what(agent.unpushed) else { return nil }
-        let place = agent.hasOwnWorktree || agent.unpushed?.isUnsure == true ? "" : " in \(agent.projectName)"
+        let place = agent.hasOwnWorktree || agent.unpushed?.isUnsure == true ? "" : " in \(agent.place?.name ?? "its folder")"
         return what + place + (agent.unpushed?.hasRemote == false ? ". This project has no remote to push to." : "")
     }
 }

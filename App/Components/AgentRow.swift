@@ -59,7 +59,7 @@ struct AgentRow: View {
     private var quiet: AnyShapeStyle { prominence == .increased ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.secondary) }
 
     private var whyAndWhere: String {
-        "\(AgentWords.reason(agent.reason)) · \(AgentRowWords.place(agent, hostLabel: model.hostLabel(host)))"
+        [AgentWords.reason(agent.reason), AgentRowWords.place(agent, hostLabel: model.hostLabel(host))].compactMap(\.self).joined(separator: " · ")
     }
 
     private var spoken: String {
@@ -140,8 +140,7 @@ extension Agent {
     /// Claude has arranged to carry on later. Not worth saying while it is working anyway.
     var comesBack: Bool { isScheduled == true && state != .working }
     var canResume: Bool { state == .stopped || state == .failed }
-    var hasOwnWorktree: Bool { workingPath != projectPath }
-    var isAskingToStart: Bool { if case .start = request?.kind { true } else { false } }
+    var hasOwnWorktree: Bool { folder != nil && workingPath != projectPath }
     /// Its last turn is over and nothing is waiting for an answer that only Redcar could give.
     var canContinueElsewhere: Bool { claudeSession != nil && (state == .finished || canResume) }
 }

@@ -1,0 +1,97 @@
+import Foundation
+import RedcarModel
+
+/// Where agents work, in words. `here` is the host, as `HostModel.here` calls it.
+enum PlaceWords {
+    static let whichProject = "Which project should this be in?"
+
+    /// What the button that starts an agent does.
+    static func start(in place: Place?) -> String {
+        switch place {
+        case .folder: "Start in \(place?.name ?? "")"
+        case .repository: "Clone and Start"
+        case nil: "Start"
+        }
+    }
+
+    /// Below something to choose: what is known about it, and always that it would be cloned.
+    static func detail(_ suggestion: Agent.PlaceQuestion.Suggestion, here: String) -> String {
+        guard case .repository = suggestion.place, !suggestion.detail.localizedCaseInsensitiveContains("clone") else { return suggestion.detail }
+        let clones = "Not on \(here) yet, so it’s cloned first"
+        return suggestion.detail.isEmpty ? clones : "\(suggestion.detail). \(clones)"
+    }
+
+    /// What a trigger's choice of project means. Nil for a folder, which says it all.
+    static func note(on plan: AgentPlan, _ condition: ConditionParts.Kind, here: String) -> String? {
+        switch Place(plan.projectPath) {
+        case nil: finding(condition, here: here)
+        case .repository: "Cloned the first time, if it isn’t on \(here)."
+        case .folder: nil
+        }
+    }
+
+    private static func finding(_ condition: ConditionParts.Kind, here: String) -> String {
+        let rest = "Clones it if it isn’t on \(here), and asks you when unsure."
+        return switch condition {
+        case .jira, .schedule: "Claude chooses it from your projects and repositories. \(rest)"
+        case .github: "The repository that the issue or pull request is in. \(rest)"
+        case .agent: "The one that the agent it’s about works in."
+        case .command: "The repository that the script names, or else Claude chooses. \(rest)"
+        }
+    }
+
+    /// Where an agent would work on something that matches now. Nil if nothing would start, or if the trigger says it already.
+    static func place(of match: TriggerPreview.Match, for trigger: Trigger) -> String? {
+        guard case .startAgent(let plan) = trigger.then, plan.projectPath.isEmpty else { return nil }
+        return switch match.place {
+        case .folder: "In \(match.place?.name ?? "")"
+        case .repository(let name): "Would clone \(name)"
+        case nil: "Claude chooses the project when it fires"
+        }
+    }
+
+    /// What starting an agent over does, before anyone chooses that.
+    static func startingOver(in place: Place?) -> String {
+        let start = switch place {
+        case nil: "A new agent starts there with the same task."
+        case .folder: "A new agent starts in \(place?.name ?? "") with the same task."
+        case .repository(let name): "Redcar clones \(name), and a new agent starts there with the same task."
+        }
+        return start + " This one is stopped and kept, with everything it did."
+    }
+}
+
+extension HostModel {
+    /// "this Mac", or the name of another one.
+    var here: String { isLocal ? "this Mac" : state.host.name }
+
+    /// Adds a folder as a project and returns the path that it is listed under. That may be another one, such as the
+    /// top of the repository it is in.
+    func addProject(_ path: String) async throws -> String {
+        let path = path.withoutLastSlash
+        let before = Set(state.projects.map(\.path))
+        _ = try await perform(.addProject(path: path))
+        let around = state.projects.map(\.path).filter { path == $0 || path.hasPrefix($0 + "/") }.max { $0.count < $1.count }
+        return around ?? state.projects.first { !before.contains($0.path) }?.path ?? path
+    }
+}
+
+extension Agent {
+    /// Where its files are, once it has any. Until Redcar knows its project there is nothing to read, open or push.
+    var folder: String? { place?.isFolder == true && workingPath.hasPrefix("/") ? workingPath : nil }
+    /// Redcar is finding or cloning it. The agent isn't waiting for others to finish.
+    var isGettingItsProject: Bool { state == .queued && folder == nil }
+    /// It waits for a yes, or for someone to say where, before it does anything.
+    var isAskingToStart: Bool {
+        switch request?.kind {
+        case .start, .place: true
+        default: false
+        }
+    }
+    /// Redcar chose where it works, so it can have been wrong.
+    var canStartOver: Bool { projectReason != nil && folder != nil }
+}
+
+private extension Place {
+    var isFolder: Bool { if case .folder = self { true } else { false } }
+}

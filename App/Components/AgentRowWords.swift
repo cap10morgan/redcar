@@ -3,9 +3,10 @@ import SwiftUI
 
 /// How the lists put an agent's facts into words.
 enum AgentRowWords {
-    /// Where it works, such as "corner-shop on Mac Studio".
-    static func place(_ agent: Agent, hostLabel: String?) -> String {
-        hostLabel.map { "\(agent.projectName) on \($0)" } ?? agent.projectName
+    /// Where it works, such as "corner-shop on Mac Studio". Without a project it is just on a Mac, if there are several.
+    static func place(_ agent: Agent, hostLabel: String?) -> String? {
+        guard let name = agent.place?.name else { return hostLabel.map { "On \($0)" } }
+        return hostLabel.map { "\(name) on \($0)" } ?? name
     }
 
     static let comesBack = "Claude may come back to this by itself"

@@ -47,7 +47,11 @@ private struct AgentPage: View {
     @State private var showsInfo = false
     /// To be opened once Info, a sheet on an iPhone, no longer covers everything.
     @State private var wantedTrigger: Trigger.ID?
+    @State private var wantsToStartOver = false
     @State private var isShipping = false
+    @State private var isStartingOver = false
+    /// To be opened once the chooser is closed.
+    @State private var startedOver: Agent.ID?
     @State private var height: CGFloat = 600
     @State private var headerHeight: CGFloat = 60
     @State private var composerHeight: CGFloat = 90
@@ -67,7 +71,8 @@ private struct AgentPage: View {
 
     var body: some View {
         Group {
-            switch tab {
+            // Without a folder there are no changes.
+            switch agent.folder == nil ? .conversation : tab {
             case .conversation:
                 TranscriptView(host: host, agent: agent, model: transcript) { isComposing = true }
             case .changes:
@@ -105,10 +110,14 @@ private struct AgentPage: View {
         .inspector(isPresented: $showsInfo) {
             AgentInfo(host: host, agent: agent) { trigger in
                 if isCompact { wantedTrigger = trigger; showsInfo = false } else { app.open(trigger: trigger, on: host.id) }
+            } startOver: {
+                if isCompact { wantsToStartOver = true; showsInfo = false } else { isStartingOver = true }
             }
             .onDisappear {
                 if let wantedTrigger { app.open(trigger: wantedTrigger, on: host.id) }
                 wantedTrigger = nil
+                if wantsToStartOver { isStartingOver = true }
+                wantsToStartOver = false
             }
                 .inspectorColumnWidth(min: 250, ideal: 290, max: 380)
                 .presentationDetents([.medium, .large])
@@ -116,6 +125,14 @@ private struct AgentPage: View {
         // After the inspector: an iPad leaves out the toolbar of what is inside one.
         .toolbar { toolbar }
         .sheet(isPresented: $isShipping) { ShipSheet(host: host, agent: agent) }
+        .sheet(isPresented: $isStartingOver) {
+            if let startedOver { app.open(startedOver, on: host.id) }
+            startedOver = nil
+        } content: {
+            ProjectChooser(host: host, title: "Use Another Project", confirm: "Start Over", consequence: PlaceWords.startingOver) { place, isUnsure in
+                if case .agent(let id) = try await host.perform(.startOver(agent.id, in: place), whenUnsure: isUnsure) { startedOver = id }
+            }
+        }
         .alert("Rename Agent", isPresented: $isRenaming) {
             TextField("Title", text: $newTitle)
             Button("Rename") {
@@ -158,7 +175,7 @@ private struct AgentPage: View {
                     .font(.headline)
                     .help(agent.title)
                     .accessibilityAddTraits(.isHeader)
-                Text(agent.projectName).foregroundStyle(.secondary).layoutPriority(1)
+                if let place = agent.place { Text(place.name).foregroundStyle(.secondary).layoutPriority(1) }
             }
             .lineLimit(1)
             #endif
@@ -172,7 +189,7 @@ private struct AgentPage: View {
                 if !isWriting { shortFacts }
             } else {
                 facts
-                if isCompact { tabs.frame(maxWidth: .infinity) }
+                if isCompact, agent.folder != nil { tabs.frame(maxWidth: .infinity) }
             }
             if transcript.isFinding { FindBar(model: transcript) }
         }
@@ -214,7 +231,7 @@ private struct AgentPage: View {
             why
             Spacer(minLength: 0)
             if let pull = agent.pullRequest { pullRequest(pull) }
-            if isCompact { tabs.fixedSize() }
+            if isCompact, agent.folder != nil { tabs.fixedSize() }
         }
         .lineLimit(1)
     }
@@ -298,7 +315,7 @@ private struct AgentPage: View {
                 // Checked again every minute, for when the limit passes.
                 TimelineView(.everyMinute) { context in notice(at: context.date) }
             }
-            if showsCard, !(isTight && isComposing) {
+            if showsCard, !(isTight && isComposing && showsComposer) {
                 AtMost(height: cardLimit) {
                     RequestCard(host: host, agent: agent, showsLeftover: false).padding(14)
                 }
@@ -374,7 +391,8 @@ private struct AgentPage: View {
 
     /// Beside the keyboard there is room for one thing to write in, and where it is tight for this or the card.
     private var showsComposer: Bool {
-        if agent.isAskingToStart { return false }
+        // Nobody would read it.
+        if agent.isAskingToStart || agent.folder == nil { return false }
         #if os(iOS)
         if isAnswering || isCommenting || (isTight && showsCard && !isComposing) { return false }
         #endif
@@ -392,7 +410,7 @@ private struct AgentPage: View {
     // MARK: Toolbar
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        if !isCompact {
+        if !isCompact, agent.folder != nil {
             ToolbarItem(placement: .principal) { tabs.fixedSize() }
         }
         ToolbarItemGroup(placement: .primaryAction) {
@@ -411,7 +429,8 @@ private struct AgentPage: View {
             default: EmptyView()
             }
             if agent.canResume { Button("Resume", systemImage: "play.fill") { host.run(.resume(agent.id)) } }
-            Button("Commit and Push…", systemImage: "arrow.up.doc") { isShipping = true }
+            if agent.folder != nil { Button("Commit and Push…", systemImage: "arrow.up.doc") { isShipping = true } }
+            if agent.canStartOver { Button("Use Another Project…", systemImage: "folder.badge.questionmark") { isStartingOver = true } }
         }
         Section {
             Button("Find in Conversation", systemImage: "magnifyingglass", action: find).keyboardShortcut("f")
@@ -421,7 +440,7 @@ private struct AgentPage: View {
             }
         }
         #if os(macOS)
-        if host.isLocal { localActions }
+        if host.isLocal, let folder = agent.folder { localActions(folder) }
         #endif
         Section {
             if let branch = agent.branch {
@@ -432,10 +451,10 @@ private struct AgentPage: View {
     }
 
     #if os(macOS)
-    private var localActions: some View {
+    private func localActions(_ folder: String) -> some View {
         Section {
-            appMenu("Open in Editor", symbol: "curlybraces", apps: LocalActions.editors)
-            appMenu("Open in Terminal", symbol: "terminal", apps: LocalActions.terminals)
+            appMenu("Open in Editor", symbol: "curlybraces", apps: LocalActions.editors, folder: folder)
+            appMenu("Open in Terminal", symbol: "terminal", apps: LocalActions.terminals, folder: folder)
             Button("Continue in Claude Code", systemImage: "arrow.turn.down.right") {
                 attempt {
                     // Two Claude Codes in one conversation would write over each other, and the one that
@@ -445,16 +464,16 @@ private struct AgentPage: View {
                 }
             }
             .disabled(!agent.canContinueElsewhere)
-            Button("Reveal in Finder", systemImage: "folder") { attempt { try LocalActions.reveal(agent.workingPath) } }
+            Button("Reveal in Finder", systemImage: "folder") { attempt { try LocalActions.reveal(folder) } }
         }
     }
 
-    @ViewBuilder private func appMenu(_ title: String, symbol: String, apps: [LocalActions.FolderApp]) -> some View {
+    @ViewBuilder private func appMenu(_ title: String, symbol: String, apps: [LocalActions.FolderApp], folder: String) -> some View {
         if apps.count == 1, let app = apps.first {
-            Button(title, systemImage: symbol) { attempt { try await LocalActions.open(agent.workingPath, with: app) } }
+            Button(title, systemImage: symbol) { attempt { try await LocalActions.open(folder, with: app) } }
         } else if !apps.isEmpty {
             Menu(title, systemImage: symbol) {
-                ForEach(apps) { app in Button(app.name) { attempt { try await LocalActions.open(agent.workingPath, with: app) } } }
+                ForEach(apps) { app in Button(app.name) { attempt { try await LocalActions.open(folder, with: app) } } }
             }
         }
     }

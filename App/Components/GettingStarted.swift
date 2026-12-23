@@ -2,11 +2,11 @@ import RedcarModel
 import SwiftUI
 
 extension HostModel {
-    /// Until there is a project and something for Redcar to do, Overview shows how to begin.
+    /// Until there is something for Redcar to do, Overview shows how to begin.
     /// Never in place of an agent: it may be waiting for an answer.
     var needsGettingStarted: Bool {
         guard connection == .connected, state.agents.isEmpty else { return false }
-        return state.projects.isEmpty || !state.hasOwnTrigger
+        return !state.hasOwnTrigger
     }
 
     fileprivate var claudeStatus: ServiceStatus? { state.services.first { $0.service == .claude } }
@@ -18,7 +18,7 @@ extension HostState {
     var hasOwnTrigger: Bool { triggers.contains { $0.trigger.isOn && $0.trigger.then != .morningSummary } }
 }
 
-/// First launch: the three things to do before Redcar is useful, and which are done.
+/// First launch: the two things to do before Redcar is useful, and which are done.
 struct GettingStarted: View {
     @Environment(AppModel.self) private var model
     @Environment(ShellModel.self) private var shell
@@ -27,7 +27,6 @@ struct GettingStarted: View {
 
     var body: some View {
         let hasClaude = if case .ready = host.claude { true } else { false }
-        let hasProject = !host.state.projects.isEmpty
 
         Section {
             Step(number: 1, title: "Claude Code", detail: claudeDetail, isDone: hasClaude) {
@@ -43,15 +42,8 @@ struct GettingStarted: View {
                     Button("Check Again") { host.run(.refreshServices) }
                 }
             }
-            Step(number: 2, title: "Add a project", detail: projectDetail, isDone: hasProject) {
-                #if os(macOS)
-                if host.isLocal, !hasProject {
-                    Button("Choose Folder…") { shell.isAddingProject = true }.primaryButton()
-                }
-                #endif
-            }
-            Step(number: 3, title: "Describe your first trigger", detail: "In plain words, such as “When a pull request asks for my review, review it and ask me what to do.”", isDone: host.state.hasOwnTrigger) {
-                if hasProject {
+            Step(number: 2, title: "Describe your first trigger", detail: "In plain words, such as “When a pull request asks for my review, review it and ask me what to do.”", isDone: host.state.hasOwnTrigger) {
+                if hasClaude {
                     Button("New Agent…") { model.isStartingAgent = true }
                     Button("Describe a Trigger") { model.screen = .triggers }.primaryButton()
                 }
@@ -71,22 +63,27 @@ struct GettingStarted: View {
             .padding(.bottom, 8)
         }
 
-        let others = host.state.services.filter { $0.service != .claude }
-        if !others.isEmpty {
-            Section {
-                ForEach(others) { status in
-                    LabeledContent {
-                        serviceButton(status)
-                    } label: {
-                        Text(OverviewWords.name(status.service))
-                        Text(detail(status))
-                    }
+        Section {
+            ForEach(host.state.services.filter { $0.service != .claude }) { status in
+                LabeledContent {
+                    serviceButton(status)
+                } label: {
+                    Text(OverviewWords.name(status.service))
+                    Text(detail(status))
                 }
-            } header: {
-                Text("If you use them")
-            } footer: {
-                Text("Triggers can watch these for new work.")
             }
+            LabeledContent {
+                #if os(macOS)
+                if host.isLocal { Button("Add a Folder…") { shell.isAddingProject = true } }
+                #endif
+            } label: {
+                Text("Projects")
+                Text(host.state.projects.isEmpty ? "None added" : host.state.projects.map(\.name).formatted(.list(type: .and)))
+            }
+        } header: {
+            Text("If you use them")
+        } footer: {
+            Text("Triggers can watch GitHub and Jira for new work. Redcar finds the project for it and clones it if need be. Adding yours helps it choose.")
         }
     }
 
@@ -96,13 +93,6 @@ struct GettingStarted: View {
         case .ready(let version): "Found version \(version) on \(host.state.host.name)."
         case .needsSetup(let what), .problem(let what): what
         }
-    }
-
-    private var projectDetail: String {
-        if !host.state.projects.isEmpty {
-            return host.state.projects.map(\.name).formatted(.list(type: .and))
-        }
-        return host.isLocal ? "A folder agents can work in, usually a git repository." : "Do this on \(host.state.host.name): choose a folder agents can work in."
     }
 
     private func detail(_ status: ServiceStatus) -> String {

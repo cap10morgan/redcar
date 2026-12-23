@@ -1,13 +1,5 @@
 import Foundation
 
-extension Agent {
-    /// The repository to add as a project before this agent can start. Until then it has no folder, and its path is the repository's name.
-    public var missingRepository: String? {
-        guard case .start = request?.kind, !projectPath.isEmpty, !projectPath.hasPrefix("/") else { return nil }
-        return projectPath
-    }
-}
-
 extension Agent.Request {
     /// `summary` for a row or a notification, without the marks of a message's Markdown.
     public var oneLine: String {

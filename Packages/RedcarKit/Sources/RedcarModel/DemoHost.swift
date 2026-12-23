@@ -48,13 +48,31 @@ public actor DemoHost: HostClient {
     public func perform(_ command: HostCommand) async throws -> HostResult {
         switch command {
         case .startAgent(let title, let plan, _):
-            let agent = Agent(title: title ?? String(plan.prompt.prefix(60)), reason: .person(device: nil), state: .working, activity: "Reading the project", projectPath: plan.projectPath, model: plan.model, permissionMode: plan.permissionMode)
+            guard let place = Place(plan.projectPath) else { throw HostError("Choose a project first.") }
+            let agent = Agent(title: title ?? String(plan.prompt.prefix(60)), reason: .person(device: nil), state: .queued, activity: "Starting", projectPath: plan.projectPath, model: plan.model, permissionMode: plan.permissionMode)
             transcripts[agent.id] = [TranscriptItem(kind: .user(text: plan.prompt, answeredBy: nil, imageCount: 0))]
             send(.agent(agent))
+            try work(agent.id, in: place)
             return .agent(agent.id)
+        case .startOver(let id, let place):
+            let old = try agent(id)
+            let new = Agent(title: old.title, reason: old.reason, state: .queued, activity: "Starting", projectPath: place.text, model: old.model, effort: old.effort, permissionMode: old.permissionMode)
+            transcripts[new.id] = (transcripts[id] ?? []).filter { if case .user = $0.kind { true } else { false } }.prefix(1).map { TranscriptItem(kind: $0.kind) }
+            try change(id) { $0.request = nil; $0.state = .stopped; $0.activity = "Started over in \(place.name)" }
+            send(.agent(new))
+            try work(new.id, in: place)
+            return .agent(new.id)
         case .reply(let id, .text(let text, _), nil) where try agent(id).isBusy:
             // Nobody reads it in the demo, so it can be taken back for as long as one likes.
             try change(id) { $0.queuedMessages.append(text) }
+            return .done
+        case .reply(let id, .start(let place), _):
+            if case .place(let question)? = try agent(id).request?.kind { append(id, .user(text: question.prompt, answeredBy: nil, imageCount: 0)) }
+            try work(id, in: place)
+            return .done
+        case .reply(let id, .allow, _) where try agent(id).isAskingWhere: throw HostError("Choose a project first.")
+        case .reply(let id, .deny, _) where try agent(id).isAskingWhere:
+            try change(id) { $0.request = nil; $0.state = .stopped; $0.activity = "Not started" }
             return .done
         case .reply(let id, let reply, _):
             try change(id) { $0.request = nil; $0.state = .working; $0.activity = "Thinking" }
@@ -62,6 +80,9 @@ public actor DemoHost: HostClient {
             return .done
         case .interrupt(let id), .stop(let id):
             try change(id) { $0.request = nil; $0.state = .stopped; $0.activity = "Stopped by you" }
+            return .done
+        case .resume(let id) where try agent(id).place == nil:
+            try change(id) { $0.request = .init(kind: .place(Self.placeQuestion)); $0.state = .waiting; $0.activity = "Which project should this be in?" }
             return .done
         case .resume(let id):
             try change(id) { $0.state = .working; $0.activity = "Picking up where it left off" }
@@ -106,10 +127,17 @@ public actor DemoHost: HostClient {
             return .draft(TriggerDraft(trigger: Trigger(name: "After a review, post the top findings", isOn: true, when: .agent(.init(moment: .asks, about: "what to do next after reviewing a pull request", example: agent.request?.summary, fromTrigger: from)), then: .reply(text: answer))))
         case .previewTrigger(let trigger):
             if case .schedule(let schedule) = trigger.when { return .preview(TriggerPreview(nextRun: schedule.next(after: .now))) }
-            return .preview(TriggerPreview(matches: [
+            var matches: [TriggerPreview.Match] = [
                 .init(id: "1", title: "Cart total ignores gift cards", url: URL(string: "https://example.com/1")),
-                .init(id: "2", title: "Speed up the product search", url: URL(string: "https://example.com/2")),
-            ]))
+                .init(id: "2", title: "Print prices with two decimals", url: URL(string: "https://example.com/2")),
+            ]
+            if case .startAgent(let plan) = trigger.then, let place = Place(plan.projectPath) {
+                for i in matches.indices { matches[i].place = place }
+            } else if case .github = trigger.when {
+                matches[0].place = .folder(Self.shop)
+                matches[1].place = .repository("acme/label-printer")
+            }
+            return .preview(TriggerPreview(matches: matches))
         case .saveTrigger(let trigger):
             var status = state.triggers.first { $0.id == trigger.id } ?? TriggerStatus(trigger: trigger)
             status.trigger = trigger
@@ -124,8 +152,9 @@ public actor DemoHost: HostClient {
             return .done
         case .addProject(let path): send(.projects(state.projects + [Project(path: path, isGitRepository: true)])); return .done
         case .saveProject(let project): send(.projects(state.projects.map { $0.path == project.path ? project : $0 })); return .done
-        case .loadRepositories: return .repositories([])
-        case .startOver(let id, _): return .agent(id)
+        case .loadRepositories:
+            try await Task.sleep(for: .milliseconds(400))
+            return .repositories(Self.sampleRepositories.filter { repository in !state.projects.contains { $0.path == Self.clone(of: repository.name) } })
         case .removeProject(let path): send(.projects(state.projects.filter { $0.path != path })); return .done
         case .saveSettings(let settings): send(.settings(settings)); return .done
         case .refreshServices, .signInToJira, .signOutOfJira: return .done
@@ -144,6 +173,36 @@ public actor DemoHost: HostClient {
         send(.agent(agent))
     }
 
+    /// At once in a folder, and after a moment in a repository, as if it had to be cloned.
+    private func work(_ id: Agent.ID, in place: Place) throws {
+        var folder = place.text
+        if case .repository(let name) = place {
+            folder = Self.clone(of: name)
+            if !state.projects.contains(where: { $0.path == folder }) {
+                try change(id) { $0.request = nil; $0.state = .queued; $0.activity = "Cloning \(name)"; $0.projectPath = name; $0.workingPath = name }
+                Task {
+                    try? await Task.sleep(for: .seconds(2))
+                    try? finishCloning(name, for: id)
+                }
+                return
+            }
+        }
+        try change(id) { $0.request = nil; $0.state = .working; $0.activity = "Reading the project"; $0.projectPath = folder; $0.workingPath = folder }
+    }
+
+    private func finishCloning(_ name: String, for id: Agent.ID) throws {
+        // Stopped or removed meanwhile.
+        guard try agent(id).state == .queued else { return }
+        let folder = Self.clone(of: name)
+        if !state.projects.contains(where: { $0.path == folder }) {
+            send(.projects(state.projects + [Project(path: folder, isGitRepository: true)]))
+            send(.activity(Activity(kind: .cloned, text: "Cloned \(name) into ~/code/\((folder as NSString).lastPathComponent)", agentID: id)))
+        }
+        try work(id, in: .folder(folder))
+    }
+
+    private static func clone(of repository: String) -> String { "/Users/sam/code/" + (repository as NSString).lastPathComponent }
+
     private func append(_ id: Agent.ID, _ kind: TranscriptItem.Kind) {
         let item = TranscriptItem(kind: kind)
         transcripts[id, default: []].append(item)
@@ -157,15 +216,15 @@ public actor DemoHost: HostClient {
             return Trigger(name: "After a review, post the top findings", when: .agent(.init(moment: .asks, about: "what to do next after reviewing a pull request")), then: .reply(text: "Post the six most important findings as concise questions."))
         }
         if has("jira", "ticket", "issue") {
-            return Trigger(name: "Implement tickets assigned to me", when: .jira(query: "assignee = currentUser() AND status = \"In Progress\""), then: .startAgent(AgentPlan(prompt: "Implement {{key}}: {{title}}\n{{url}}\n\n{{details}}", projectPath: shop)))
+            return Trigger(name: "Implement tickets assigned to me", when: .jira(query: "assignee = currentUser() AND status = \"In Progress\""), then: .startAgent(AgentPlan(prompt: "Implement {{key}}: {{title}}\n{{url}}\n\n{{details}}", projectPath: "")))
         }
         if has("every", "morning", "o’clock", "o'clock") {
-            return Trigger(name: "Tidy up every morning", when: .schedule(.init(hour: 9, minute: 0)), then: .startAgent(AgentPlan(prompt: "Look for files nothing uses any more and list them.", projectPath: shop)))
+            return Trigger(name: "Tidy up every morning", when: .schedule(.init(hour: 9, minute: 0)), then: .startAgent(AgentPlan(prompt: "Look for files nothing uses any more and list them.", projectPath: "")))
         }
         if has("review") {
-            return Trigger(name: "Review pull requests that ask for me", when: .github(query: "is:pr is:open review-requested:@me"), then: .startAgent(AgentPlan(prompt: "Review {{url}}. Don’t post anything. Ask me what to do with the findings.", projectPath: shop, permissionMode: .plan)))
+            return Trigger(name: "Review pull requests that ask for me", when: .github(query: "is:pr is:open review-requested:@me"), then: .startAgent(AgentPlan(prompt: "Review {{url}}. Don’t post anything. Ask me what to do with the findings.", projectPath: "", permissionMode: .plan)))
         }
-        return Trigger(name: "Look into failed checks", when: .github(query: "is:pr is:open author:@me status:failure"), then: .startAgent(AgentPlan(prompt: "Checks failed on {{title}} ({{url}}). Find out why and suggest a fix.", projectPath: shop)))
+        return Trigger(name: "Look into failed checks", when: .github(query: "is:pr is:open author:@me status:failure"), then: .startAgent(AgentPlan(prompt: "Checks failed on {{title}} ({{url}}). Find out why and suggest a fix.", projectPath: "")))
     }
 
     private static func words(_ reply: Reply) -> String {
@@ -196,6 +255,8 @@ extension DemoHost {
     public static let permissionAgent = UUID(uuidString: "00000000-0000-0000-0000-0000000000A2")!
     public static let ticketAgent = UUID(uuidString: "00000000-0000-0000-0000-0000000000A3")!
     public static let finishedAgent = UUID(uuidString: "00000000-0000-0000-0000-0000000000A4")!
+    public static let searchAgent = UUID(uuidString: "00000000-0000-0000-0000-0000000000A6")!
+    public static let placeAgent = UUID(uuidString: "00000000-0000-0000-0000-0000000000A7")!
     static let failedAgent = UUID(uuidString: "00000000-0000-0000-0000-0000000000A5")!
     static let ticketTrigger = UUID(uuidString: "00000000-0000-0000-0000-0000000000B1")!
     static let reviewTrigger = UUID(uuidString: "00000000-0000-0000-0000-0000000000B2")!
@@ -220,14 +281,16 @@ extension DemoHost {
                       projectPath: site, workingPath: site + "-update-payments", branch: "redcar/update-payments", createdAt: ago(9), updatedAt: ago(1), costUSD: 0.21, changes: .init(files: 2, added: 14, removed: 9), unpushed: .init(files: 2, commits: 0)),
                 Agent(id: ticketAgent, title: "SHOP-148 Cart total ignores gift cards", reason: .trigger(id: ticketTrigger, name: ticket, event: "SHOP-148 moved to In Progress", url: issue), state: .working, activity: "Running the checkout tests",
                       projectPath: shop, workingPath: shop + "-shop-148", branch: "redcar/shop-148", createdAt: ago(31), updatedAt: ago(0.2), costUSD: 1.37, changes: .init(files: 5, added: 122, removed: 38), unpushed: .init(files: 2, commits: 1)),
-                Agent(title: "SHOP-151 Speed up product search", reason: .trigger(id: ticketTrigger, name: ticket, event: "SHOP-151 moved to In Progress", url: issue), state: .working, activity: "Reading Search/ProductIndex.swift",
-                      projectPath: shop, workingPath: shop + "-shop-151", branch: "redcar/shop-151", createdAt: ago(6), updatedAt: ago(0.1), costUSD: 0.12, unpushed: .init(files: 0, commits: 0)),
+                Agent(id: placeAgent, title: "SHOP-153 Print gift receipts", reason: .trigger(id: ticketTrigger, name: ticket, event: "SHOP-153 moved to In Progress", url: issue), state: .waiting, activity: "Which project should this be in?",
+                      request: .init(id: "demo-place", kind: .place(placeQuestion)), projectPath: "", createdAt: ago(13), updatedAt: ago(12)),
+                Agent(id: searchAgent, title: "SHOP-151 Speed up product search", reason: .trigger(id: ticketTrigger, name: ticket, event: "SHOP-151 moved to In Progress", url: issue), state: .working, activity: "Reading Search/ProductIndex.swift",
+                      projectPath: shop, projectReason: "The ticket is about the product search, which is part of the shop.", workingPath: shop + "-shop-151", branch: "redcar/shop-151", createdAt: ago(6), updatedAt: ago(0.1), costUSD: 0.12, unpushed: .init(files: 0, commits: 0)),
                 Agent(id: finishedAgent, title: "Explain the nightly import", reason: .person(device: nil), state: .finished, activity: "Wrote a one-page explanation", outcome: "The import runs at 2:00 and retries three times.", projectPath: shop, createdAt: ago(140), updatedAt: ago(122), isUnread: true, costUSD: 0.33),
                 Agent(id: failedAgent, title: "Review: Bump the linter", reason: .trigger(id: reviewTrigger, name: review, event: "Alex asked for your review on #209", url: pull), state: .failed, activity: "Claude Code lost its connection", outcome: "Claude Code lost its connection.", projectPath: site, createdAt: ago(300), updatedAt: ago(290), costUSD: 0.05),
             ],
             triggers: [
-                TriggerStatus(trigger: Trigger(id: ticketTrigger, name: ticket, isOn: true, when: .jira(query: "assignee = currentUser() AND status = \"In Progress\""), then: .startAgent(AgentPlan(prompt: "Implement {{key}}: {{title}}\n{{url}}\n\n{{details}}", projectPath: shop))), lastChecked: ago(0.5), nextCheck: now.addingTimeInterval(30), lastFired: ago(6), matchCount: 2),
-                TriggerStatus(trigger: Trigger(id: reviewTrigger, name: review, isOn: true, when: .github(query: "is:pr is:open review-requested:@me"), then: .startAgent(AgentPlan(prompt: "Review {{url}}. Don’t post anything. Ask me what to do with the findings.", projectPath: shop, permissionMode: .plan, usesWorktree: false))), lastChecked: ago(0.7), nextCheck: now.addingTimeInterval(20), lastFired: ago(18), matchCount: 1),
+                TriggerStatus(trigger: Trigger(id: ticketTrigger, name: ticket, isOn: true, when: .jira(query: "assignee = currentUser() AND status = \"In Progress\""), then: .startAgent(AgentPlan(prompt: "Implement {{key}}: {{title}}\n{{url}}\n\n{{details}}", projectPath: ""))), lastChecked: ago(0.5), nextCheck: now.addingTimeInterval(30), lastFired: ago(6), matchCount: 2),
+                TriggerStatus(trigger: Trigger(id: reviewTrigger, name: review, isOn: true, when: .github(query: "is:pr is:open review-requested:@me"), then: .startAgent(AgentPlan(prompt: "Review {{url}}. Don’t post anything. Ask me what to do with the findings.", projectPath: "", permissionMode: .plan, usesWorktree: false))), lastChecked: ago(0.7), nextCheck: now.addingTimeInterval(20), lastFired: ago(18), matchCount: 1),
                 TriggerStatus(trigger: Trigger(id: answerTrigger, name: "Run the tests after a fix", isOn: true, when: .agent(.init(moment: .asks, about: "whether to run the tests again after a fix", fromTrigger: ticketTrigger)), then: .reply(text: "Yes, always run the tests after a fix.")), lastFired: ago(25)),
                 TriggerStatus(trigger: Trigger(id: checksTrigger, name: "Tell me when my checks fail", isOn: false, when: .github(query: "is:pr is:open author:@me status:failure"), then: .notify(text: "Checks failed on {{title}}"))),
                 TriggerStatus(trigger: Trigger(id: summaryTrigger, name: "Morning summary", isOn: true, when: .schedule(.init(hour: 8, minute: 30)), then: .morningSummary), nextCheck: Trigger.Schedule(hour: 8, minute: 30).next(after: now), lastFired: ago(200)),
@@ -238,6 +301,7 @@ extension DemoHost {
                 Activity(date: ago(25), kind: .answeredAutomatically, text: "Answered SHOP-148 for you: run the tests after a fix", agentID: ticketAgent, triggerID: answerTrigger),
                 Activity(date: ago(122), kind: .finished, text: "Explain the nightly import finished", agentID: finishedAgent),
                 Activity(date: ago(200), kind: .summary, text: "Morning summary is ready"),
+                Activity(date: ago(301), kind: .cloned, text: "Cloned acme/shop-website into ~/code/shop-website", agentID: failedAgent),
             ],
             services: [
                 ServiceStatus(service: .claude, condition: .ready(account: "2.1"), location: "/opt/homebrew/bin/claude"),
@@ -257,6 +321,20 @@ extension DemoHost {
         )
     }
 
+    private static let placeQuestion = Agent.PlaceQuestion(
+        prompt: "Implement SHOP-153: Print gift receipts\nhttps://example.com/browse/SHOP-153\n\nA gift receipt shows what was bought, but no prices.",
+        why: "The ticket doesn’t say whether the receipt is made by the shop or by the label printer.",
+        suggestions: [.init(.folder(shop), detail: "You chose it for SHOP-148"), .init(.repository("acme/label-printer"), detail: "Prints receipts and price tags")]
+    )
+
+    public static let sampleRepositories = [
+        Repository(name: "acme/label-printer", about: "Prints receipts and price tags"),
+        Repository(name: "acme/shop-app", about: "The shop on iPhone"),
+        Repository(name: "acme/warehouse", about: "Stock, deliveries and returns"),
+        Repository(name: "acme/brand", about: "Logos, colors and photos"),
+        Repository(name: "sam/recipes"),
+    ]
+
     public static let sampleTranscripts: [Agent.ID: [TranscriptItem]] = [
         reviewAgent: [
             .init(id: "1", kind: .user(text: "Review https://example.com/corner-shop/pull/212. Don’t post anything. Ask me what to do with the findings.", answeredBy: "Review pull requests that ask for me", imageCount: 0)),
@@ -274,6 +352,11 @@ extension DemoHost {
             .init(id: "3", kind: .tool(.init(name: "Edit", detail: "Cart/CartTotal.swift", status: .done, output: "Updated 2 places"))),
             .init(id: "4", kind: .user(text: "Yes, always run the tests after a fix.", answeredBy: "Run the tests after a fix", imageCount: 0)),
             .init(id: "5", kind: .tool(.init(name: "Bash", detail: "swift test --filter Checkout", status: .running))),
+        ],
+        searchAgent: [
+            .init(id: "1", kind: .note("Redcar chose corner-shop: The ticket is about the product search, which is part of the shop.")),
+            .init(id: "2", kind: .user(text: "Implement SHOP-151: Speed up product search", answeredBy: "Implement tickets assigned to me", imageCount: 0)),
+            .init(id: "3", kind: .tool(.init(name: "Read", detail: "Search/ProductIndex.swift", status: .running))),
         ],
     ]
 
@@ -302,6 +385,8 @@ extension DemoHost {
 }
 
 private extension Agent {
+    var isAskingWhere: Bool { if case .place = request?.kind { true } else { false } }
+
     /// In the middle of something, or waiting for a yes or no that a message isn't.
     var isBusy: Bool {
         switch request?.kind {

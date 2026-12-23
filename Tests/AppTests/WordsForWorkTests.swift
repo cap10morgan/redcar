@@ -84,16 +84,24 @@ import Testing
 }
 
 @Suite struct OwnProjectTests {
-    private func trigger(_ when: Trigger.Condition) -> Trigger {
-        Trigger(name: "Review", when: when, then: .startAgent(AgentPlan(prompt: "Review {{url}}", projectPath: "")))
+    private func trigger(_ when: Trigger.Condition, in path: String = "") -> Trigger {
+        Trigger(name: "Review", when: when, then: .startAgent(AgentPlan(prompt: "Review {{url}}", projectPath: path)))
     }
+    private static let all: [Trigger.Condition] = [.jira(query: "assignee = currentUser()"), .github(query: "is:pr is:open review-requested:@me"), .agent(.init(moment: .finishes)), .schedule(.init(hour: 9, minute: 0)), .command(script: "echo", everySeconds: 300)]
 
-    @Test func onlyGitHubFindsTheProject() {
-        #expect(trigger(.github(query: "is:pr is:open review-requested:@me")).missing == nil)
-        #expect(trigger(.jira(query: "assignee = currentUser()")).missing != nil)
+    @Test(arguments: all) func noTriggerNeedsAProject(when: Trigger.Condition) {
+        #expect(trigger(when).missing == nil)
     }
 
     @Test func theSentenceSaysWhere() {
-        #expect(trigger(.github(query: "is:pr is:open review-requested:@me")).sentence() == "When an open pull request asks for your review, start an agent in its project.")
+        #expect(Self.all.map { trigger($0).sentence() } == [
+            "When a Jira issue is assigned to you, start an agent in the project it’s about.",
+            "When an open pull request asks for your review, start an agent in the project it’s about.",
+            "When an agent finishes, start an agent in the same project.",
+            "\(Trigger.Schedule(hour: 9, minute: 0).sentence), start an agent.",
+            "When a script finds something new, checking every 5 minutes, start an agent in the project it’s about.",
+        ])
+        #expect(trigger(Self.all[0], in: "/tmp/shop").sentence().hasSuffix("start an agent in shop."))
+        #expect(trigger(Self.all[3], in: "acme/tools").sentence().hasSuffix("start an agent in acme/tools."))
     }
 }
