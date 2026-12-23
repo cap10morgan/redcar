@@ -74,10 +74,11 @@ private func entry(_ number: Int) -> TranscriptItem {
         let window = TestWindow(client) { AgentDetail(host: $0, agentID: agent.id) }
         await eventually { await client.commands.contains(.openTranscript(agent.id)) }
         await client.send(.transcript(agent.id, (300..<400).map(entry)))
-        await window.settle(1)
-        let scroll = try #require(window.views(NSScrollView.self).max { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) })
+        let scroll = try #require(await window.waitFor(NSScrollView.self) { ($0.documentView?.frame.height ?? 0) > 2000 })
         func toEnd() -> CGFloat { (scroll.documentView?.frame.height ?? 0) - scroll.contentView.bounds.maxY }
         func height() -> CGFloat { scroll.documentView?.frame.height ?? 0 }
+        func atRest() async -> [CGFloat] { await window.rest { [toEnd(), height()] } }
+        _ = await atRest()
         if up > 0 {
             // What a trackpad does, as far as SwiftUI can tell.
             NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: scroll)
@@ -88,13 +89,13 @@ private func entry(_ number: Int) -> TranscriptItem {
                 await window.settle(0.05)
             }
             NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: scroll)
-            await window.settle(0.3)
         }
-        let before = toEnd(), short = height()
+        let place = await atRest(), before = place[0], short = place[1]
         #expect(before > up - 100)
         await gate.open()
         let seen = Drawn(toEnd)
-        try await Task.sleep(for: .seconds(1.6))
+        await eventually(within: .seconds(20)) { height() > short + 2000 }
+        _ = await atRest()
         seen.stop()
         #expect(height() > short + 2000)
         #expect(seen.values.count > 5 && seen.values.allSatisfy { abs($0 - before) < 10 })

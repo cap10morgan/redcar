@@ -239,9 +239,10 @@ import Testing
         let agent = testAgent(.waiting, .permission(.init(tool: "Write", detail: detail))), client = ScriptedHost([agent])
         for room in [CardRoom.free, .limited, .tight] {
             let window = TestWindow(client, size: .init(width: 600, height: 500)) { AgentCardHarness(host: $0, id: agent.id).environment(\.cardRoom, room) }
-            await window.settle(1)
             func heights(_ layer: CALayer) -> [CGFloat] { [layer.contents == nil ? 0 : layer.bounds.height] + (layer.sublayers ?? []).flatMap(heights) }
             let layer = try #require(window.window.contentView?.layer)
+            await eventually { heights(layer).max() ?? 0 > 200 }
+            await window.rest { heights(layer).max() }
             #expect(heights(layer).max() ?? 0 > 200, "nothing is drawn")
             #expect(heights(layer).max() ?? 0 < 3000)
             window.close()
@@ -364,7 +365,7 @@ import Testing
         let box = try #require(await window.waitFor(NSTextView.self) { $0.isEditable && $0.enclosingScrollView != nil }), scroll = try #require(box.enclosingScrollView)
         for text in ["After that, also add the line “Closed on Sundays” to hours.txt.", String(repeating: " And then look at every other file in the project, too.", count: 6)] {
             box.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
-            await window.settle(0.4)
+            await window.rest { [box.frame.width, scroll.contentSize.width, scroll.contentSize.height] }
             #expect(box.frame.width == scroll.contentSize.width && scroll.contentSize.width > 500)
             let layout = try #require(box.layoutManager), container = try #require(box.textContainer)
             layout.ensureLayout(for: container)
@@ -378,15 +379,14 @@ import Testing
         var agents = (0..<count).map { testAgent(.queued, title: "Agent \($0): add a discount function to the cart and test it") }
         let client = ScriptedHost(agents), window = TestWindow(client, size: .init(width: 1180, height: 1400)) { _ in RootView() }
         window.model.screen = .agents
-        await window.settle(1)
-        let table = try #require(window.views(NSTableView.self).first { $0.effectiveStyle != .sourceList })
+        let table = try #require(await window.waitFor(NSTableView.self) { $0.effectiveStyle != .sourceList && $0.numberOfRows > count })
         for (step, state) in [Agent.State.working, .waiting, .working, .finished].enumerated() {
             for index in agents.indices {
                 agents[index].state = state
                 agents[index].updatedAt = .now.addingTimeInterval(Double(step))
                 await client.send(.agent(agents[index]))
-                await window.settle(0.15)
-                let heights = (0..<table.numberOfRows).map { table.rect(ofRow: $0).height }
+                await eventually { window.host.agent(agents[index].id)?.updatedAt == agents[index].updatedAt }
+                let heights = await window.rest { (0..<table.numberOfRows).map { table.rect(ofRow: $0).height } }
                 #expect(heights.count { $0 > 60 } == agents.count, "\(heights)")
             }
         }
