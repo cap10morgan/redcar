@@ -31,6 +31,17 @@ import Testing
         #expect(asks(" ") == "When an agent asks something, answer “Percentage”.")
     }
 
+    @Test func whoGetsAPullRequestIsSaid() {
+        func sentence(_ when: Trigger.Condition, asksFirst: Bool = false) -> String {
+            Trigger(name: "", when: when, then: .startAgent(AgentPlan(prompt: "Fix it", projectPath: "", asksFirst: asksFirst, goesToAuthor: true))).sentence()
+        }
+        let failing = Trigger.Condition.github(query: "is:pr is:open author:@me status:failure")
+        #expect(sentence(failing) == "When an open pull request of yours has failing checks, tell the agent that made it, or start one in the project it’s about if there is none.")
+        #expect(sentence(failing, asksFirst: true).hasSuffix("ask you, then start an agent in the project it’s about."))
+        // Left over from another kind of event.
+        #expect(sentence(.jira(query: "a = b")).hasSuffix("start an agent in the project it’s about."))
+    }
+
     @Test func aFullStopIsNeverDoubled() {
         let trigger = Trigger(name: "", when: .agent(.init(moment: .fails)), then: .notify(text: "It failed."))
         #expect(trigger.sentence() == "When an agent fails, tell you “It failed.”")

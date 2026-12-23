@@ -107,7 +107,7 @@ private struct UserMessage: View {
         VStack(alignment: .trailing, spacing: 4) {
             if let answeredBy {
                 Button { showTrigger(named: answeredBy) } label: {
-                    Label(startedAgent ? "Started by \(answeredBy)" : "Answered by \(answeredBy)", systemImage: "bolt.fill")
+                    Label(startedAgent ? "Started by \(answeredBy)" : "Sent by \(answeredBy)", systemImage: "bolt.fill")
                         .font(.caption)
                         .multilineTextAlignment(.trailing)
                 }

@@ -81,6 +81,8 @@ extension GitWorker {
         return answer.text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    public func branch(at path: String) async -> String? { await git(path).currentBranch() }
+
     public func pullRequests(project: String, branches: [String]) async -> [String: Agent.PullRequest] {
         await pullRequests(project: project, branches: branches, includingEarlier: false)
     }

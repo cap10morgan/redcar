@@ -92,8 +92,14 @@ public struct AgentPlan: Codable, Hashable, Sendable {
     public var usesWorktree: Bool
     /// Wait for a yes before starting.
     public var asksFirst: Bool
+    /// For a trigger about pull requests: the agent that made one is told instead, in the conversation it has, and a
+    /// new one starts only if there is none. It doesn't ask, so with `asksFirst` this counts for nothing.
+    public var goesToAuthor: Bool
 
-    public init(prompt: String, projectPath: String, model: String? = nil, effort: Effort? = nil, permissionMode: PermissionMode = .acceptEdits, usesWorktree: Bool = true, asksFirst: Bool = false) {
+    /// Whether what a trigger found goes to the agent that made it.
+    public var tellsAuthor: Bool { goesToAuthor && !asksFirst }
+
+    public init(prompt: String, projectPath: String, model: String? = nil, effort: Effort? = nil, permissionMode: PermissionMode = .acceptEdits, usesWorktree: Bool = true, asksFirst: Bool = false, goesToAuthor: Bool = false) {
         self.prompt = prompt
         self.projectPath = projectPath
         self.model = model
@@ -101,6 +107,21 @@ public struct AgentPlan: Codable, Hashable, Sendable {
         self.permissionMode = permissionMode
         self.usesWorktree = usesWorktree
         self.asksFirst = asksFirst
+        self.goesToAuthor = goesToAuthor
+    }
+}
+
+extension AgentPlan {
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            prompt: try values.decode(String.self, forKey: .prompt), projectPath: try values.decode(String.self, forKey: .projectPath),
+            model: try values.decodeIfPresent(String.self, forKey: .model), effort: try values.decodeIfPresent(Effort.self, forKey: .effort),
+            permissionMode: try values.decode(PermissionMode.self, forKey: .permissionMode), usesWorktree: try values.decode(Bool.self, forKey: .usesWorktree),
+            asksFirst: try values.decode(Bool.self, forKey: .asksFirst),
+            // Not in what builds 1 to 3 saved.
+            goesToAuthor: try values.decodeIfPresent(Bool.self, forKey: .goesToAuthor) ?? false
+        )
     }
 }
 
@@ -167,12 +188,15 @@ public struct TriggerPreview: Codable, Hashable, Sendable {
         public var place: Place?
         /// Something else to know, such as that Redcar would ask before cloning.
         public var note: String?
-        public init(id: String, title: String, url: URL? = nil, place: Place? = nil, note: String? = nil) {
+        /// The title of the agent that made it, if that one would be told.
+        public var author: String?
+        public init(id: String, title: String, url: URL? = nil, place: Place? = nil, note: String? = nil, author: String? = nil) {
             self.id = id
             self.title = title
             self.url = url
             self.place = place
             self.note = note
+            self.author = author
         }
     }
 

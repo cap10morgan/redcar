@@ -530,6 +530,11 @@ extension Engine {
         var preview = await watcher.preview(trigger)
         guard case .startAgent(let plan) = trigger.then, !preview.matches.isEmpty else { return preview }
         let pinned = Self.place(plan.projectPath)
+        if plan.tellsAuthor {
+            let events = preview.matches.map { TriggerEvent(id: $0.id, title: $0.title, url: $0.url, summary: "") }
+            await findAuthors(for: events, trigger)
+            for (i, event) in events.enumerated() { preview.matches[i].author = author(of: event)?.agent.title }
+        }
         for i in preview.matches.indices {
             preview.matches[i].place = pinned ?? preview.matches[i].place ?? preview.matches[i].url.flatMap(Place.repositoryName).map(Place.repository)
         }

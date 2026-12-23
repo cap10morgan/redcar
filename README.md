@@ -99,6 +99,18 @@ If Claude chose the wrong one, or you did when Redcar asked, open the agent's In
 "Use Another Project…". A new agent starts there with the same task. The first one is stopped and
 kept, with everything it did.
 
+## Back to the agent that made a pull request
+
+A trigger about your own pull requests, such as "when checks fail on one of my pull requests, fix it",
+can tell the agent that made it. That agent carries on in the same conversation, with the branch and
+everything it knows. If it is busy, or waiting for you, the message waits its turn, and what it asked
+you stays open. Turn on "Tell the agent that made the pull request" in the trigger's editor. Claude does that
+for you when it writes a trigger like this.
+
+A new agent starts if you opened the pull request yourself, removed the agent, or Claude Code no longer
+has the conversation. Redcar tells you, and starts nothing, if you stopped the agent, or once the same
+trigger has sent it back three times without a word from you.
+
 ## What Redcar won't do by itself
 
 - Turn on a trigger that Claude wrote

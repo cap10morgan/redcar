@@ -32,6 +32,8 @@ public protocol TriggerWatching: AnyObject {
     /// Called once per thing that newly matched, after it has been recorded as seen.
     var onFire: ((Trigger, TriggerEvent) -> Void)? { get set }
     var onStatus: ((TriggerStatus) -> Void)? { get set }
+    /// Called and waited for before `onFire`, while nothing is recorded yet: what it finds out can't cost the event.
+    var willFire: ((Trigger, [TriggerEvent]) async -> Void)? { get set }
 
     /// Starts watching, or adopts a changed list. Only triggers that are on are checked.
     func watch(_ triggers: [Trigger], everySeconds: Int)

@@ -39,6 +39,14 @@ struct PendingWork: Codable, Sendable {
     var automaticAnswers = 0
     /// The triggers that sent them. Each has its say once, or it would answer what came of its own answer.
     var repliers: [Trigger.ID]?
+    /// The triggers that sent it back to its pull request since a person last spoke, once for each time.
+    var sentBack: [Trigger.ID]?
+    /// What they sent, until Claude has taken it. If the conversation turns out to be gone, a new agent does it.
+    var errands: [Errand]?
+    /// Pull requests it made. `Agent.pullRequest` knows only those from the branch Redcar gave it.
+    var pullRequests: [URL]?
+    /// A person stopped it, so only a person has it carry on.
+    var isHeld: Bool?
     /// The agent triggers that led to this agent, to stop them setting each other off for ever.
     var lineage: [Trigger.ID] = []
     /// The last thing it asked that a standing answer could cover, kept after it is answered:
@@ -63,6 +71,12 @@ struct PendingWork: Codable, Sendable {
         /// The prompt as the trigger has it. Unlike the one in `plan`, it holds nothing that other people wrote.
         var template: String
         var event: TriggerEvent
+    }
+
+    struct Errand: Codable, Sendable {
+        var trigger: Trigger.ID
+        var name: String
+        var job: Job
     }
 
     struct Start: Codable, Sendable {

@@ -130,6 +130,7 @@ public final class Engine {
             Task { @MainActor in self?.record(.problem, words) }
         }
         watcher.onFire = { [weak self] trigger, event in self?.fire(trigger.id, event) }
+        watcher.willFire = { [weak self] in await self?.findAuthors(for: $1, $0) }
         watcher.onStatus = { [weak self] status in self?.adopt(status) }
         watchTriggers()
         checkServices()
@@ -424,6 +425,35 @@ public final class Engine {
         failedLooks[id] = nil
         wantsFiles.remove(id)
         watchFolders()
+    }
+
+    /// Finds out which agents made the pull requests that a trigger is about to act on. Redcar looks at pull requests
+    /// only now and then, and only at the branches it made. An agent may be on another one by now.
+    func findAuthors(for events: [TriggerEvent], _ trigger: Trigger) async {
+        guard case .startAgent(let plan) = trigger.then, plan.tellsAuthor else { return }
+        let unknown = Set(events.filter { author(of: $0) == nil }.compactMap { $0.url.flatMap(PullRequestAddress.init) })
+        guard !unknown.isEmpty else { return }
+        let looking = Task { await lookForPullRequests(unknown) }
+        // GitHub answers in a second or two, or not at all. A new agent does it then.
+        await looking.wait(atMost: .seconds(30))
+        looking.cancel()
+    }
+
+    private func lookForPullRequests(_ wanted: Set<PullRequestAddress>) async {
+        let candidates = state.agents.filter { sessions[$0.id]?.canGoBack == true && $0.workingPath != $0.projectPath }
+        for (project, agents) in Dictionary(grouping: candidates, by: \.projectPath) {
+            let repositories = await Set(git.repositories(at: project).map { $0.lowercased() })
+            guard wanted.contains(where: { repositories.contains($0.repository) }) else { continue }
+            var branches: [Agent.ID: Set<String>] = [:]
+            for agent in agents { branches[agent.id] = await Set([agent.branch, git.branch(at: agent.workingPath)].compactMap(\.self)) }
+            let found = await git.pullRequests(project: project, branches: branches.values.reduce(into: Set()) { $0.formUnion($1) }.sorted())
+            guard !isShuttingDown, !Task.isCancelled else { return }
+            for (id, branches) in branches {
+                for pull in branches.compactMap({ found[$0] }) where PullRequestAddress(pull.url).map(wanted.contains) == true {
+                    sessions[id]?.remember(pullRequest: pull.url)
+                }
+            }
+        }
     }
 
     /// Git goes on listing a branch that was deleted on its remote.

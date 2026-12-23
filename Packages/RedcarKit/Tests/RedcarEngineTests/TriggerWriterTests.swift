@@ -46,6 +46,22 @@ import Testing
         #expect(try await plan(draft(StubClaude(written(["project": "p1", "repository": ""])))).projectPath == "/code/web")
     }
 
+    @Test func workOnPullRequestsCanGoBackToWhoMadeThem() async throws {
+        let github: [String: Any] = ["event": "github", "query": "is:pr author:@me status:failure", "text": "Fix {{url}}"]
+        func told(_ changes: [String: Any], revising: Trigger? = nil) async throws -> AgentPlan {
+            try await plan(draft(StubClaude(written(github.merging(changes) { $1 })), revising: revising))
+        }
+        #expect(try await told(["goesToAuthor": true]).tellsAuthor)
+        #expect(try await !told([:]).goesToAuthor)
+        // What the sentence doesn't touch stays, and asking first rules it out.
+        let old = Trigger(name: "Fix", when: .github(query: "is:pr"), then: .startAgent(AgentPlan(prompt: "x", projectPath: "", goesToAuthor: true)))
+        #expect(try await told([:], revising: old).goesToAuthor)
+        #expect(try await !told(["asksFirst": true], revising: old).goesToAuthor)
+        #expect(try await !told(["event": "jira", "query": "a = b"], revising: old).goesToAuthor)
+        let context = WrittenTrigger.Context(projects: [], triggers: [], settings: .init())
+        #expect(WrittenTrigger(old, context).goesToAuthor == true)
+    }
+
     @Test func schedulesAndScripts() async throws {
         let morning = try await draft(StubClaude(written(["event": "schedule", "time": "08:30", "weekdays": ["mon", "fri", "sun"], "action": "morningSummary"])))
         #expect(morning.trigger.when == .schedule(.init(hour: 8, minute: 30, weekdays: [1, 2, 6])))
@@ -70,6 +86,7 @@ import Testing
         ["event": "schedule", "time": "8:30", "weekdays": [String](), "text": "x"], ["event": "script", "script": "echo", "everyMinutes": 0],
         ["action": "morningSummary"], ["text": " "], ["text": "Do {{repo}}"], ["text": "Do {{status}}"], ["project": "p9"], ["fromTrigger": "t1"],
         ["repository": "tools"], ["repository": "https://github.com/acme/tools"], ["project": "p1", "repository": "acme/tools"],
+        ["goesToAuthor": true], ["event": "github", "query": "is:pr", "goesToAuthor": true, "asksFirst": true],
     ] as [[String: any Sendable]])
     func noticesMistakes(changes: [String: any Sendable]) throws {
         let trigger = try JSONDecoder().decode(WrittenTrigger.self, from: Data(try written(changes).get().utf8))

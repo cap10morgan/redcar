@@ -140,6 +140,7 @@ public actor DemoHost: HostClient {
             } else if case .github = trigger.when {
                 matches[0].place = .folder(Self.shop)
                 matches[1].place = .repository("acme/label-printer")
+                if case .startAgent(let plan) = trigger.then, plan.tellsAuthor { matches[0].author = state.agents.first { $0.pullRequest != nil }?.title }
             }
             return .preview(TriggerPreview(matches: matches))
         case .saveTrigger(let trigger):
@@ -229,7 +230,7 @@ public actor DemoHost: HostClient {
         if has("review") {
             return Trigger(name: "Review pull requests that ask for me", when: .github(query: "is:pr is:open review-requested:@me"), then: .startAgent(AgentPlan(prompt: "Review {{url}}. Don’t post anything. Ask me what to do with the findings.", projectPath: "", permissionMode: .plan)))
         }
-        return Trigger(name: "Look into failed checks", when: .github(query: "is:pr is:open author:@me status:failure"), then: .startAgent(AgentPlan(prompt: "Checks failed on {{title}} ({{url}}). Find out why and suggest a fix.", projectPath: "")))
+        return Trigger(name: "Look into failed checks", when: .github(query: "is:pr is:open author:@me status:failure"), then: .startAgent(AgentPlan(prompt: "Checks failed on {{title}} ({{url}}). Find out why and suggest a fix.", projectPath: "", goesToAuthor: true)))
     }
 
     private static func words(_ reply: Reply) -> String {

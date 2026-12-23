@@ -51,6 +51,28 @@ import Testing
         Trigger(name: "Tickets", isOn: isOn, when: .jira(query: query), then: .notify(text: "{{title}}"))
     }
 
+    // MARK: Before it fires
+
+    /// Whatever has to be found out first happens while nothing is recorded, so that quitting then costs nothing.
+    @Test func quittingWhileGettingReadyLosesNothing() async throws {
+        let bench = try Bench(), trigger = jira()
+        bench.jira.set("q", ["A-1"])
+        bench.watcher.adopt([trigger], everySeconds: 60)
+        await bench.pass(0)
+        bench.jira.set("q", ["A-1", "A-2"])
+        var ready: [String] = []
+        bench.watcher.willFire = { [bench] _, events in
+            ready += events.map(\.id)
+            bench.watcher.stop()
+        }
+        await bench.pass()
+        #expect(ready == ["A-2"] && bench.fired.isEmpty)
+        bench.relaunch()
+        bench.watcher.adopt([trigger], everySeconds: 60)
+        await bench.pass()
+        #expect(bench.ids == ["A-2"])
+    }
+
     // MARK: Starts matching
 
     @Test func theFirstCheckOnlyRemembers() async throws {

@@ -43,6 +43,8 @@ public protocol GitWorking: Sendable {
     func openPullRequest(at path: String, title: String, body: String, draft: Bool, asShown plan: ShipPlan) async throws -> Agent.PullRequest
     /// Pull requests for several branches in as few calls as possible, keyed by branch.
     func pullRequests(project: String, branches: [String]) async -> [String: Agent.PullRequest]
+    /// What is checked out there. Nil for no branch.
+    func branch(at path: String) async -> String?
     func searchFiles(in folder: String, query: String) async throws -> [String]
     func slashCommands(in folder: String) async -> [SlashCommand]
 }

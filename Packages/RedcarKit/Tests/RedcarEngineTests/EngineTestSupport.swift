@@ -190,6 +190,8 @@ final class FakeGit: GitWorking {
         var pullCalls = 0
         /// What each folder brings, and what of that is new on its branch.
         var runnable: (all: [RunnableFile], changed: [RunnableFile]) = ([], [])
+        /// What is checked out, by folder.
+        var branches: [String: String] = [:]
         /// By project path.
         var repositories: [String: [String]] = [:]
         var currentRepositories: [String: String] = [:]
@@ -253,6 +255,7 @@ final class FakeGit: GitWorking {
         set { $0.pullCalls += 1 }
         return behaviour.pulls
     }
+    func branch(at path: String) async -> String? { look(path); return behaviour.branches[path] }
     func searchFiles(in folder: String, query: String) async throws -> [String] { [query] }
     func slashCommands(in folder: String) async -> [SlashCommand] { [] }
 }
@@ -383,6 +386,7 @@ final class FakeChooser: ClaudeAnswering {
 final class FakeWatcher: TriggerWatching {
     var onFire: ((Trigger, TriggerEvent) -> Void)?
     var onStatus: ((TriggerStatus) -> Void)?
+    var willFire: ((Trigger, [TriggerEvent]) async -> Void)?
     var watched: [Trigger] = []
     var watchCalls = 0
     var shown = TriggerPreview(problem: "previewed")
@@ -392,6 +396,12 @@ final class FakeWatcher: TriggerWatching {
     var delay = Duration.zero
     /// Whether anything matches at all.
     var answers = true
+
+    /// As the real one does.
+    func fire(_ trigger: Trigger, _ event: TriggerEvent) async {
+        await willFire?(trigger, [event])
+        onFire?(trigger, event)
+    }
 
     func watch(_ triggers: [Trigger], everySeconds: Int) { watched = triggers; watchCalls += 1 }
     func stop() { isStopped = true }

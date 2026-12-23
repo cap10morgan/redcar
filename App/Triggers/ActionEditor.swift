@@ -45,6 +45,14 @@ struct ActionEditor: View {
             Text("Own worktree")
             Text("Works in a separate folder on a new branch, so agents don’t collide.")
         }
+        if [.github, .command].contains(condition) {
+            Toggle(isOn: Binding { parts.plan.tellsAuthor } set: { parts.plan.goesToAuthor = $0 }) {
+                Text("Tell the agent that made the pull request")
+                Text(parts.plan.asksFirst ? "Not with “Ask me first”, because an agent that carries on doesn’t ask."
+                    : "It carries on in the same conversation, with the model and permissions it has. A new agent starts only if there is none.")
+            }
+            .disabled(parts.plan.asksFirst)
+        }
         Toggle(isOn: $parts.plan.asksFirst) {
             Text("Ask me first")
             Text("The agent waits for your yes before it starts.")

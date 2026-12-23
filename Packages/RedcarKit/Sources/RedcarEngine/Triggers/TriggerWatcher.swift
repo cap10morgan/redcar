@@ -30,6 +30,7 @@ struct TriggerMemory: Codable, Equatable {
 public final class TriggerWatcher: TriggerWatching {
     public var onFire: ((Trigger, TriggerEvent) -> Void)?
     public var onStatus: ((TriggerStatus) -> Void)?
+    public var willFire: ((Trigger, [TriggerEvent]) async -> Void)?
 
     private struct Watched {
         var trigger: Trigger
@@ -264,6 +265,10 @@ public final class TriggerWatcher: TriggerWatching {
         var new = seen.map { seen in list.items.reversed().filter { !seen.contains($0.lastingID) && !seen.contains($0.id) } } ?? []
         if let source, !new.isEmpty {
             new = try await source.addingDetails(to: new)
+            guard watched[id]?.check == token else { return }
+        }
+        if !new.isEmpty, let willFire {
+            await willFire(entry.trigger, new.map(\.event))
             guard watched[id]?.check == token else { return }
         }
         let before = entry.memory

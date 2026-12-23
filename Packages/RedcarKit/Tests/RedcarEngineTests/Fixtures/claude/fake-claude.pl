@@ -44,6 +44,8 @@ sub begin { my $m = shift; $busy = 1;
     sys('hook_started', hook_name => 'SessionStart:startup');
     sys('init', session_id => $session, permissionMode => $mode, model => 'claude-fake');
     my $c = $m->{message}{content}; $c = join(' ', map { $_->{text} // '[image]' } @$c) if ref $c;
+    # What Redcar says first when it sends an agent back to its pull request.
+    $c =~ s/^This is about a pull request you made\..*?\n\n//s;
     act($c) }
 
 # Prints a captured session, stopping wherever the real one waited for an answer.
@@ -64,6 +66,8 @@ sub act { my $c = shift;
     elsif ($c =~ /^permit (.*)/s) { my $p = $1; request('Bash', { command => $p, description => 'Create a folder' },
         { type => 'addRules', behavior => 'allow', destination => 'localSettings', rules => [{ toolName => 'Bash', ruleContent => "$p *" }] },
         { type => 'addDirectories', directories => ['/'], destination => 'session' }, { type => 'setMode', mode => 'acceptEdits', destination => 'session' }) }
+    # Makes a pull request the way Claude does, with an address of the test's choice.
+    elsif ($c =~ /^opens (\S+)/) { tool_done(tool('Bash', { command => "git push -u origin mine && gh pr create --draft --title 'Fix'", description => 'Open a pull request' }), "Creating draft pull request for mine into main\n\n$1\n"); result(text('Opened it')) }
     elsif ($c =~ /^write/) { request('Write', { file_path => '/tmp/a.txt', content => 'hi' }, { type => 'setMode', mode => 'acceptEdits', destination => 'session' }) }
     elsif ($c =~ /^plan (.*)/s) { request('ExitPlanMode', { plan => $1 }) }
     elsif ($c =~ /^deaf/) { $deaf = 1; tool('Bash', { command => 'sleep 100', description => 'Wait a long time' }) }
