@@ -218,14 +218,21 @@ extension Engine {
             return .found(.folder(path), because: "It’s a checkout of \(elsewhere).")
         }
         let known = Set(here.flatMap(\.repositories).map { $0.lowercased() })
+        // Not before GitHub could be reached at all.
+        async let mentioning = gap == nil ? repositoriesMentioning(job.event) : [:]
+        let work = Dictionary((gap == nil ? await repositories.recentWork() : [:]).map { ($0.key.lowercased(), $0.value) }) { $0 + $1 }
+        let readmes = await Self.readmes(in: here.map(\.path))
         var question = ProjectFinder.Question(
             triggerName: triggerName, job: job,
-            candidates: here.map { .init(place: .folder($0.path), repositories: $0.repositories, about: $0.repositories.first.flatMap { about[$0.lowercased()] } ?? "") }
-                + reachable.filter { !known.contains($0.name.lowercased()) && Place.isRepository($0.name) }.map { .init(place: .repository($0.name), repositories: [$0.name], about: $0.about) },
+            candidates: here.map { checkout in
+                let origin = checkout.repositories.first?.lowercased() ?? ""
+                return .init(place: .folder(checkout.path), repositories: checkout.repositories, about: about[origin] ?? "", readme: readmes[checkout.path] ?? "", recentWork: work[origin] ?? [])
+            } + reachable.filter { !known.contains($0.name.lowercased()) && Place.isRepository($0.name) }.map {
+                .init(place: .repository($0.name), repositories: [$0.name], about: $0.about, recentWork: work[$0.name.lowercased()] ?? [])
+            },
             choices: choices, trigger: trigger, gap: gap
         )
-        // Not before GitHub could be reached at all.
-        if gap == nil { question.mentioning = await repositoriesMentioning(job.event) }
+        question.mentioning = await mentioning
         do {
             return try await patiently(evenIfToldWhy: true) { [finder, question] in try await finder.find(question) }
         } catch {
@@ -238,8 +245,8 @@ extension Engine {
     }
 
     /// Those that work on the same ticket has been done in.
-    private func repositoriesMentioning(_ event: TriggerEvent) async -> [String] {
-        guard event.jiraProject != nil, let key = event.fields["key"] else { return [] }
+    private func repositoriesMentioning(_ event: TriggerEvent) async -> [String: Int] {
+        guard event.jiraProject != nil, let key = event.fields["key"] else { return [:] }
         return await repositories.mentioning(key)
     }
 
@@ -258,6 +265,11 @@ extension Engine {
             }
         }
         return try await work()
+    }
+
+    /// Not on the main thread.
+    @concurrent private static func readmes(in folders: [String]) async -> [String: String] {
+        Dictionary(folders.map { ($0, Readme.beginning(in: $0)) }) { first, _ in first }
     }
 
     static func words(_ error: any Error) -> String {

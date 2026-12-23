@@ -158,19 +158,46 @@ import Testing
         let nodes = ["acme/tools", "acme/shop", nil, "acme/shop", "sam/notes"].map { $0.map { #"{"repository":{"nameWithOwner":"\#($0)"}}"# } ?? "{}" }.joined(separator: ",")
         try stubLists(box, pages: [[entry("acme/shop"), entry("sam/notes"), entry("acme/tools")]], search: #"{"data":{"search":{"nodes":[\#(nodes)]}}}"#)
         let github = repositories(box)
-        #expect(await github.mentioning("SHOP-148\" repo:evil/x\\\n") == ["acme/shop", "acme/tools", "sam/notes"])
+        #expect(await github.mentioning("SHOP-148\" repo:evil/x\\\n") == ["acme/shop": 2, "acme/tools": 1, "sam/notes": 1])
         let sent = try #require(try JSONSerialization.jsonObject(with: Data((box.read("query", in: box.root) ?? "").utf8)) as? [String: Any])
         #expect((sent["variables"] as? [String: String])?["q"] == #""SHOP-148 repo:evil/x" is:pr user:acme user:sam"#)
         let before = calls(box).count
-        #expect(await github.mentioning(" \"-\" ") == [])
+        #expect(await github.mentioning(" \"-\" ") == [:])
         #expect(calls(box).count == before)
+    }
+
+    @Test func knowsWhatTheUserLastWorkedOn() async throws {
+        let box = try GitSandbox(), github = repositories(box)
+        #expect(await github.recentWork() == [:])
+        let nodes = [("Sort the cart", "acme/shop"), ("Bump\\nthe linter", "acme/tools"), ("Save the cart", "acme/shop")].map { #"{"title":"\#($0)","repository":{"nameWithOwner":"\#($1)"}}"# }
+        try stubLists(box, pages: [], search: #"{"data":{"search":{"nodes":[\#((nodes + ["{}"]).joined(separator: ","))]}}}"#)
+        #expect(await github.recentWork() == ["acme/shop": ["Sort the cart", "Save the cart"], "acme/tools": ["Bump the linter"]])
+        // It is asked for with every ticket, and changes slowly.
+        let before = calls(box).count
+        _ = await github.recentWork()
+        #expect(calls(box).count == before)
+    }
+
+    @Test func aReadmeBeginsWithItsWords() throws {
+        let box = try GitSandbox(), folder = box.root
+        #expect(Readme.beginning(in: folder) == "" && Readme.beginning(in: folder + "/none") == "")
+        try box.write("<!-- a\nnote -->\n# Corner shop\n\n[![CI](https://example.com/a.svg)](https://example.com)\n<img src=\"x\">\n\nThe [storefront](https://example.com) of Sam’s shop.\n", to: "README.md", in: box.root)
+        try box.write("Der Laden", to: "README.de.md", in: box.root)
+        #expect(Readme.beginning(in: folder) == "Corner shop The storefront of Sam’s shop.")
+        #expect(Readme.beginning(in: folder, limit: 11).hasPrefix("Corner"))
+        // A link could lead to any file of the user's.
+        try FileManager.default.removeItem(atPath: folder + "/README.md")
+        try FileManager.default.removeItem(atPath: folder + "/README.de.md")
+        try box.write("secret", to: "key", in: box.root)
+        try FileManager.default.createSymbolicLink(atPath: folder + "/README.md", withDestinationPath: folder + "/key")
+        #expect(Readme.beginning(in: folder) == "")
     }
 
     @Test func nothingIsMentionedWhenGitHubCannotSay() async throws {
         let box = try GitSandbox()
-        #expect(await repositories(box).mentioning("SHOP-148") == [])
+        #expect(await repositories(box).mentioning("SHOP-148") == [:])
         try stubLists(box, pages: [[entry("acme/shop")]], search: #"{"errors":[{"message":"Something went wrong"}]}"#)
-        #expect(await repositories(box).mentioning("SHOP-148") == [])
+        #expect(await repositories(box).mentioning("SHOP-148") == [:])
     }
 
     // MARK: Cloning

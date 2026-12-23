@@ -14,9 +14,11 @@ protocol RepositoryKeeping: Sendable {
     func reachable() async throws -> [Repository]
     /// Throws a `HostError` if there is no such repository or the account can't see it.
     func facts(_ name: String) async throws -> RepositoryFacts
-    /// Repositories with pull requests that mention `text`, such as a ticket's key, most of them first.
-    /// Empty if GitHub can't say.
-    func mentioning(_ text: String) async -> [String]
+    /// How many pull requests mention `text`, such as a ticket's key, by repository. Empty if GitHub can't say.
+    func mentioning(_ text: String) async -> [String: Int]
+    /// The titles of the pull requests that the user last had to do with, newest first, by repository. Empty if
+    /// GitHub can't say.
+    func recentWork() async -> [String: [String]]
     /// Clones into a new folder directly inside `folder` and returns its path. Never writes to a folder that is
     /// already there. Leaves nothing behind when it fails or is cancelled.
     func clone(_ name: String, into folder: String) async throws -> String
