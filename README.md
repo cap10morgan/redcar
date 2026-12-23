@@ -4,6 +4,8 @@ Redcar is a native app for Mac, iPhone and iPad that watches the places your wor
 [Claude Code](https://code.claude.com/docs/en/overview) agents for it, and shows you what they are
 doing and what they need from you.
 
+![Redcar on an iPhone with made-up work: the overview, an agent whose work isn’t pushed, and the morning summary](docs/images/iphone.png)
+
 - **Triggers.** Say "when a pull request asks for my review, review it and ask me what to do" in
   your own words. Claude writes the trigger, you check it and turn it on. Triggers can watch Jira,
   GitHub, your agents, the clock, or a script of your own.

@@ -225,7 +225,7 @@ extension DemoHost {
             triggers: [
                 TriggerStatus(trigger: Trigger(id: ticketTrigger, name: ticket, isOn: true, when: .jira(query: "assignee = currentUser() AND status = \"In Progress\""), then: .startAgent(AgentPlan(prompt: "Implement {{key}}: {{title}}\n{{url}}\n\n{{details}}", projectPath: shop))), lastChecked: ago(0.5), nextCheck: now.addingTimeInterval(30), lastFired: ago(6), matchCount: 2),
                 TriggerStatus(trigger: Trigger(id: reviewTrigger, name: review, isOn: true, when: .github(query: "is:pr is:open review-requested:@me"), then: .startAgent(AgentPlan(prompt: "Review {{url}}. Don’t post anything. Ask me what to do with the findings.", projectPath: shop, permissionMode: .plan, usesWorktree: false))), lastChecked: ago(0.7), nextCheck: now.addingTimeInterval(20), lastFired: ago(18), matchCount: 1),
-                TriggerStatus(trigger: Trigger(id: answerTrigger, name: "Allow running the test suite again", isOn: true, when: .agent(.init(moment: .asks, about: "whether to run the tests again after a fix", fromTrigger: ticketTrigger)), then: .reply(text: "Yes, always run the tests after a fix.")), lastFired: ago(25)),
+                TriggerStatus(trigger: Trigger(id: answerTrigger, name: "Run the tests after a fix", isOn: true, when: .agent(.init(moment: .asks, about: "whether to run the tests again after a fix", fromTrigger: ticketTrigger)), then: .reply(text: "Yes, always run the tests after a fix.")), lastFired: ago(25)),
                 TriggerStatus(trigger: Trigger(id: checksTrigger, name: "Tell me when my checks fail", isOn: false, when: .github(query: "is:pr is:open author:@me status:failure"), then: .notify(text: "Checks failed on {{title}}"))),
                 TriggerStatus(trigger: Trigger(id: summaryTrigger, name: "Morning summary", isOn: true, when: .schedule(.init(hour: 8, minute: 30)), then: .morningSummary), nextCheck: Trigger.Schedule(hour: 8, minute: 30).next(after: now), lastFired: ago(200)),
             ],
@@ -269,7 +269,7 @@ extension DemoHost {
             .init(id: "1", kind: .user(text: "Implement SHOP-148: Cart total ignores gift cards", answeredBy: "Implement tickets assigned to me", imageCount: 0)),
             .init(id: "2", kind: .assistant(text: "The total is worked out before gift cards are applied. I’ll move that step and add tests.")),
             .init(id: "3", kind: .tool(.init(name: "Edit", detail: "Cart/CartTotal.swift", status: .done, output: "Updated 2 places"))),
-            .init(id: "4", kind: .user(text: "Yes, always run the tests after a fix.", answeredBy: "Allow running the test suite again", imageCount: 0)),
+            .init(id: "4", kind: .user(text: "Yes, always run the tests after a fix.", answeredBy: "Run the tests after a fix", imageCount: 0)),
             .init(id: "5", kind: .tool(.init(name: "Bash", detail: "swift test --filter Checkout", status: .running))),
         ],
     ]
