@@ -80,7 +80,10 @@ extension HostModel {
     func addProject(_ path: String) async throws -> String {
         let path = path.withoutLastSlash
         let before = Set(state.projects.map(\.path))
-        _ = try await perform(.addProject(path: path))
+        do { _ = try await perform(.addProject(path: path)) } catch is UnconfirmedError {
+            // Doing it twice does no harm.
+            throw HostError("The connection to \(state.host.name) was lost. Try again.")
+        }
         let around = state.projects.map(\.path).filter { path == $0 || path.hasPrefix($0 + "/") }.max { $0.count < $1.count }
         return around ?? state.projects.first { !before.contains($0.path) }?.path ?? path
     }

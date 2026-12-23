@@ -122,6 +122,17 @@ private func question(_ places: Place...) -> Agent.Request.Kind {
         #expect(choices("Acme/Tools") == ["acme/tools"], "it is listed already")
     }
 
+    /// Return takes it, so half a name must not count as all of one.
+    @Test func whatIsListedComesBeforeWhatIsTyped() {
+        func best(_ query: String, except: Place? = nil) -> String? {
+            ProjectChoices(query, projects: projects, repositories: ["acme/toolbox", "acme/tools", "acme/tool"].map { Repository(name: $0) }, except: except).best?.text
+        }
+        #expect(best("acme/to") == "acme/toolbox" && best("/tmp/sh") == "/tmp/shop")
+        #expect(best("Acme/Tool") == "acme/tool" && best("https://github.com/acme/tools") == "acme/tools", "typed in full")
+        #expect(best("acme/recipes") == "acme/recipes" && best("nothing") == nil)
+        #expect(best("", except: shop) == "/tmp/site" && best("box", except: .repository("acme/toolbox")) == nil)
+    }
+
     @Test(arguments: ["https://github.com/acme/tools", "https://github.com/acme/tools.git", "git@github.com:acme/tools.git", "github.com/acme/tools/pull/3", " https://www.github.com/acme/tools?tab=readme ", "ssh://git@github.com/acme/tools"])
     func anAddressIsARepository(address: String) { #expect(ProjectChoices.place(in: address) == tools) }
 
@@ -187,6 +198,7 @@ private func question(_ places: Place...) -> Agent.Request.Kind {
         await window.settle(0.5)
         #expect(window.views(ComposerTextView.TextView.self).isEmpty, "nobody would read a message")
         #expect(window.views(NSSegmentedControl.self).isEmpty, "there are no changes")
+        #expect(window.window.toolbar?.items.first?.itemIdentifier == .flexibleSpace, "the buttons are on the right, as with a project")
     }
 
     @Test func aFolderIsListedUnderThePathTheMacSettlesOn() async throws {
@@ -200,6 +212,9 @@ private func question(_ places: Place...) -> Agent.Request.Kind {
         }
         #expect(try await host.addProject("/tmp/tools/Sources/") == "/tmp/tools")
         #expect(try await host.addProject("/tmp/shop") == "/tmp/shop")
+        // No agent has anything to do with it, so there is nothing to look for in Agents.
+        await client.change { _ in throw UnconfirmedError("Lost.") { .done } }
+        await #expect(throws: HostError("The connection to Studio was lost. Try again.")) { try await host.addProject("/tmp/tools") }
     }
 }
 
@@ -225,15 +240,96 @@ private func question(_ places: Place...) -> Agent.Request.Kind {
         return try #require(found.currentEditor() as? NSTextView)
     }
 
-    @Test(arguments: [("toolbox", "acme/toolbox"), ("sam/recipes", "sam/recipes"), ("recipes", "/tmp/recipes")]) func returnTakesTheFirstThatFits(typed: String, chosen: String) async throws {
+    private func write(_ text: String, in editor: NSTextView, of window: TestWindow, thenReturn: Bool = true) async {
+        editor.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+        await window.settle(0.4)
+        if thenReturn { editor.doCommand(by: #selector(NSResponder.insertNewline(_:))) }
+    }
+
+    /// Whoever closes it while nobody knows yet hears of it later.
+    @Test(arguments: [false, true]) func whatGoesWrongAfterClosingIsSaid(isRefused: Bool) async throws {
+        let gate = Gate(), window = TestWindow(client()) { host in
+            SheetHarness {
+                ProjectChooser(host: host, confirm: "Start Over") { _, isUnsure in
+                    isUnsure()
+                    await gate.wait()
+                    if isRefused { throw HostError("There is no folder there.") } else { throw UnconfirmedError("Lost.") { .done } }
+                }
+            }
+        }
+        defer { window.close() }
+        await eventually { window.window.attachedSheet != nil }
+        let sheet = try #require(window.window.attachedSheet)
+        await write("sam/recipes", in: try await editor(in: sheet), of: window)
+        await window.settle(0.5)
+        // “Close” is at the bottom, left of the button that is off.
+        for x in stride(from: 480.0, to: 200, by: -20) where window.window.attachedSheet != nil {
+            TestWindow.click(.init(x: x, y: 32), in: sheet)
+            await window.settle(0.3)
+        }
+        #expect(window.window.attachedSheet == nil && window.host.problem == nil)
+        await gate.open()
+        await eventually { window.host.problem != nil }
+        #expect(window.host.problem?.contains(isRefused ? "“Start Over” didn’t work. There is no folder there." : "nobody can tell whether “Start Over” worked") == true && window.host.isInDoubt == !isRefused)
+    }
+
+    @Test func afterAProblemTypingGoesOn() async throws {
+        let window = TestWindow(client(), size: .init(width: 500, height: 540)) { ProjectChooser(host: $0) { _, _ in
+            try await Task.sleep(for: .milliseconds(200))
+            throw HostError("No such repository.")
+        } }
+        defer { window.close() }
+        await write("sam/recipes", in: try await editor(in: window.window), of: window)
+        await window.settle(0.8)
+        #expect(window.window.firstResponder is NSTextView)
+    }
+
+    @Test func tryingAgainAsksForTheFoldersToo() async throws {
+        let client = ScriptedHost { command in
+            if [.loadFolders, .loadRepositories].contains(command) { throw HostError("Not connected.") }
+            return nil
+        }
+        let window = TestWindow(client, size: .init(width: 500, height: 540)) { ProjectChooser(host: $0) { _, _ in } }
+        defer { window.close() }
+        await window.settle(1)
+        await client.change { command in
+            switch command {
+            case .loadFolders: .folders(["/tmp/recipes"])
+            case .loadRepositories: .repositories([Repository(name: "acme/tools")])
+            default: nil
+            }
+        }
+        // “Try Again” is somewhere on the right.
+        for y in stride(from: 20.0, to: 500, by: 8) where await client.commands.count(where: { $0 == .loadRepositories }) == 1 {
+            window.click(.init(x: 440, y: y))
+            await window.settle(0.05)
+        }
+        #expect(await client.commands.count { $0 == .loadFolders } == 2)
+    }
+
+    /// Settings has a window of its own, so a Mac can be removed there while this is open.
+    @Test func anotherMacHasOtherFolders() async throws {
+        let first = client(), second = client(), window = TestWindow(first) { PickerHarness(host: $0) }
+        defer { window.close() }
+        window.model.add(HostModel(info: second.info, isLocal: false, client: second))
+        // “Another Project…” is on the right.
+        for y in stride(from: 690.0, to: 400, by: -8) where await !first.commands.contains(.loadFolders) {
+            window.click(.init(x: 760, y: y))
+            await window.settle(0.05)
+        }
+        let asked = await first.commands, others = await second.commands
+        #expect(asked.contains(.loadFolders) && !others.contains(.loadFolders))
+        window.model.remove(window.host.id)
+        #expect(await eventually { Set([.loadFolders, .loadRepositories]).isSubset(of: await second.commands) })
+    }
+
+    @Test(arguments: [("acme/to", "acme/tools"), ("toolbox", "acme/toolbox"), ("sam/recipes", "sam/recipes"), ("recipes", "/tmp/recipes")]) func returnTakesTheFirstThatFits(typed: String, chosen: String) async throws {
         let client = client(), chosenPlaces = Chosen()
         let window = TestWindow(client, size: .init(width: 500, height: 540)) { ProjectChooser(host: $0) { place, _ in chosenPlaces.all.append(place) } }
         defer { window.close() }
         let editor = try await editor(in: window.window)
         await eventually { await client.commands.count { [.loadRepositories, .loadFolders].contains($0) } == 2 }
-        editor.insertText(typed, replacementRange: NSRange(location: NSNotFound, length: 0))
-        await window.settle(0.4)
-        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        await write(typed, in: editor, of: window)
         await eventually { !chosenPlaces.all.isEmpty }
         #expect(chosenPlaces.all.map(\.text) == [chosen])
     }
@@ -254,8 +350,12 @@ private func question(_ places: Place...) -> Agent.Request.Kind {
             await window.settle(0.1)
         }
         let sheet = try #require(window.window.attachedSheet), editor = try await editor(in: sheet)
-        editor.insertText("acme/tools", replacementRange: NSRange(location: NSNotFound, length: 0))
-        await window.settle(0.4)
+        // Where it is already isn't offered.
+        await write("shop", in: editor, of: window)
+        await window.settle(0.3)
+        #expect(await !client.commands.contains(.startOver(id, in: shop)))
+        editor.string = ""
+        await write("acme/tools", in: editor, of: window, thenReturn: false)
         #expect(await !client.commands.contains(.startOver(id, in: tools)))
         editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
         await eventually { await client.commands.contains(.startOver(id, in: tools)) }
@@ -270,6 +370,19 @@ private func question(_ places: Place...) -> Agent.Request.Kind {
 }
 
 @MainActor private final class Chosen { var all: [Place] = [] }
+
+private struct SheetHarness<Sheet: View>: View {
+    @State private var isShown = true
+    @ViewBuilder let sheet: () -> Sheet
+    var body: some View { Color.clear.sheet(isPresented: $isShown, content: sheet) }
+}
+
+private struct PickerHarness: View {
+    let host: HostModel
+    @Environment(AppModel.self) private var app
+    @State private var path = "/tmp/shop"
+    var body: some View { Form { ProjectPicker(host: app.hosts.first ?? host, path: $path).pickerStyle(.inline) }.formStyle(.grouped) }
+}
 
 private struct CardHarness: View {
     let host: HostModel

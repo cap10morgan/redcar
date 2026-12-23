@@ -94,8 +94,9 @@ that you weren't given access to and didn't name yourself. The agent waits until
 any of your devices. It remembers what you answer and goes by it the next time. A trigger that runs at
 a set time stays with your answer until you change what its agent is told.
 
-If it's the wrong one, whether Redcar chose it or you did, open the agent's Info and choose "Use Another Project…". A new agent starts
-there with the same task. The first one is stopped and kept, with everything it did.
+If Claude chose the wrong one, or you did when Redcar asked, open the agent's Info and choose
+"Use Another Project…". A new agent starts there with the same task. The first one is stopped and
+kept, with everything it did.
 
 ## What Redcar won't do by itself
 

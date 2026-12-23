@@ -14,18 +14,20 @@ struct ProjectChoices {
     /// The one used last comes first, and other folders the host has after them.
     var projects: [Choice]
     var repositories: [Choice]
+    /// What Return takes. Something typed may be only the beginning of a name, so what is listed comes before it.
+    var best: Place?
     var all: [Choice] { [typed].compactMap(\.self) + projects + repositories }
 
-    init(_ query: String, projects: [Project], folders: [String] = [], repositories: [Repository]) {
+    init(_ query: String, projects: [Project], folders: [String] = [], repositories: [Repository], except: Place? = nil) {
         let words = query.split(whereSeparator: \.isWhitespace)
-        func fits(_ choice: Choice) -> Bool { words.allSatisfy { "\(choice.place.text) \(choice.detail)".localizedStandardContains($0) } }
+        func fits(_ choice: Choice) -> Bool { choice.place != except && words.allSatisfy { "\(choice.place.text) \(choice.detail)".localizedStandardContains($0) } }
         let paths = projects.sorted { ($0.lastUsed ?? .distantPast) > ($1.lastUsed ?? .distantPast) }.map(\.path)
         self.projects = (paths + folders.filter { !paths.contains($0) })
             .map { Choice(place: .folder($0), detail: ($0 as NSString).abbreviatingWithTildeInPath) }.filter(fits)
         self.repositories = repositories.map { Choice(place: .repository($0.name), detail: $0.about) }.filter(fits)
-        if let place = Self.place(in: query), !all.contains(where: { $0.place.text.lowercased() == place.text.lowercased() }) {
-            typed = Choice(place: place, detail: "")
-        }
+        let listed = all.map(\.place), place = Self.place(in: query), same = listed.first { $0.text.lowercased() == place?.text.lowercased() }
+        if let place, same == nil { typed = Choice(place: place, detail: "") }
+        best = same ?? listed.first ?? place
     }
 
     /// The one below or above, stopping at the ends. Nil if there is none at all.
@@ -51,6 +53,8 @@ struct ProjectChooser: View {
     let host: HostModel
     var title = "Choose a Project"
     var confirm = "Choose"
+    /// Where it is already.
+    var except: Place?
     /// What choosing it leads to, said before it is chosen.
     var consequence: ((Place?) -> String)?
     /// The sheet closes when this is done. It shows what goes wrong itself. The second parameter is called if the
@@ -73,7 +77,7 @@ struct ProjectChooser: View {
     @FocusState private var isTyping: Bool
 
     var body: some View {
-        let choices = ProjectChoices(query, projects: host.state.projects, folders: folders, repositories: repositories)
+        let choices = ProjectChoices(query, projects: host.state.projects, folders: folders, repositories: repositories, except: except)
         let selected = selected(in: choices)
         NavigationStack {
             ScrollViewReader { proxy in
@@ -102,7 +106,14 @@ struct ProjectChooser: View {
             .disabled(working != nil)
             .navigationTitle(title)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(isUnsure ? "Close" : "Cancel") { dismiss() }.disabled(working != nil && !isUnsure) }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(isUnsure ? "Close" : "Cancel") {
+                        // On a Mac a sheet doesn't always hear that it is gone.
+                        working?.cancel()
+                        dismiss()
+                    }
+                    .disabled(working != nil && !isUnsure)
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(confirm) { take(selected) }.tint(.carRedFill).disabled(selected == nil || working != nil)
                 }
@@ -116,9 +127,11 @@ struct ProjectChooser: View {
             query = ""
             picked = .folder(path)
         }
-        .task { if case .folders(let found) = try? await host.perform(.loadFolders) { folders = found } }
         .task(id: loads) { await load() }
         .onAppear { isTyping = true }
+        // Something went wrong, and the field was turned off meanwhile.
+        .onChange(of: working == nil) { if working == nil { isTyping = true } }
+        .onDisappear { working?.cancel() }
         .onChange(of: query) { picked = nil }
     }
 
@@ -129,7 +142,7 @@ struct ProjectChooser: View {
                 ForEach(choices.projects) { row($0, isSelected: $0.place == selected) }
                 if query.isEmpty {
                     Button { isAddingFolder = true } label: { ChoiceLabel(title: "Add a Folder…", symbol: "folder.badge.plus") }.buttonStyle(.plain)
-                } else if choices.projects.isEmpty {
+                } else if choices.projects.isEmpty, loading == .done {
                     Text("No project fits.").foregroundStyle(.secondary)
                 }
             }
@@ -198,7 +211,7 @@ struct ProjectChooser: View {
     /// While someone types, the first that fits, until they say otherwise.
     private func selected(in choices: ProjectChoices) -> Place? {
         if let picked, choices.all.contains(where: { $0.place == picked }) { return picked }
-        return query.withoutPadding.isEmpty ? nil : choices.all.first?.place
+        return query.withoutPadding.isEmpty ? nil : choices.best
     }
 
     private func move(_ step: Int, in choices: ProjectChoices) -> KeyPress.Result {
@@ -210,7 +223,9 @@ struct ProjectChooser: View {
     private func load() async {
         loading = .running
         do {
-            if case .repositories(let found) = try await host.perform(.loadRepositories) { repositories = found }
+            async let onGitHub = host.perform(.loadRepositories)
+            if case .folders(let found) = try await host.perform(.loadFolders) { folders = found }
+            if case .repositories(let found) = try await onGitHub { repositories = found }
             loading = .done
         } catch {
             if !Task.isCancelled { loading = .failed(error.localizedDescription) }
@@ -222,14 +237,18 @@ struct ProjectChooser: View {
         problem = nil
         working = Task {
             do {
-                var place = place
-                if case .folder(let path) = place, !host.state.projects.contains(where: { $0.path == path }) { place = .folder(try await host.addProject(path)) }
-                try await choose(place) { isUnsure = true }
-                dismiss()
-            } catch is UnconfirmedError {
-                problem = "The connection was lost, and nobody can tell whether this was done. Look in Agents before you try again."
+                // In a task of its own, which goes on when this is closed.
+                try await Task {
+                    var place = place
+                    if case .folder(let path) = place, !host.state.projects.contains(where: { $0.path == path }) { place = .folder(try await host.addProject(path)) }
+                    try await choose(place) { isUnsure = true }
+                }.value
+                if !Task.isCancelled { dismiss() }
             } catch {
-                problem = error.localizedDescription
+                let isLost = error is UnconfirmedError
+                let words = isLost ? "The connection was lost, and nobody can tell whether “\(confirm)” worked. Look in Agents before you try again." : error.localizedDescription
+                // Someone who has closed this would never hear of it.
+                if !Task.isCancelled { problem = words } else if isLost { host.reportDoubt(words) } else { host.problem = "“\(confirm)” didn’t work. \(words)" }
             }
             isUnsure = false
             working = nil

@@ -1,17 +1,16 @@
 import RedcarModel
 import SwiftUI
 
-/// Chooses one of a host's projects or adds a folder on the spot. The chooser has everything else.
+/// Chooses one of a host's projects. The chooser has everything else.
 struct ProjectPicker: View {
     let host: HostModel
     /// A `Place` as text.
     @Binding var path: String
     /// Whether it can be left to Redcar, as in a trigger.
     var canBeFound = false
-    @State private var isAdding = false
     @State private var isChoosing = false
 
-    private static let add = " add", other = " other"
+    private static let other = " other"
 
     var body: some View {
         Picker("Project", selection: choice) {
@@ -24,23 +23,16 @@ struct ProjectPicker: View {
             ForEach(host.state.projects.sorted { ($0.lastUsed ?? .distantPast) > ($1.lastUsed ?? .distantPast) }) { Text($0.name).tag($0.path) }
             if let place = Place(path), !host.state.projects.contains(where: { $0.path == path }) { Text(place.name).tag(path) }
             Divider()
-            Text("Add a Folder…").tag(Self.add)
             Text("Another Project…").tag(Self.other)
         }
-        .addsProject(to: host, isPresented: $isAdding) { path = $0 }
         .sheet(isPresented: $isChoosing) {
-            ProjectChooser(host: host) { place, _ in path = place.text }
+            // The Mac may be forgotten meanwhile. Another one has other folders.
+            ProjectChooser(host: host) { place, _ in path = place.text }.id(host.id)
         }
     }
 
     private var choice: Binding<String> {
-        Binding { path } set: { value in
-            switch value {
-            case Self.add: isAdding = true
-            case Self.other: isChoosing = true
-            default: path = value
-            }
-        }
+        Binding { path } set: { if $0 == Self.other { isChoosing = true } else { path = $0 } }
     }
 }
 

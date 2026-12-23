@@ -120,7 +120,10 @@ final class TestWindow {
         return views(type).first(where: isRight)
     }
 
-    func click(_ point: CGPoint) {
+    func click(_ point: CGPoint) { Self.click(point, in: window) }
+
+    /// Also in a sheet.
+    static func click(_ point: CGPoint, in window: NSWindow) {
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { continue }
             window.sendEvent(event)
