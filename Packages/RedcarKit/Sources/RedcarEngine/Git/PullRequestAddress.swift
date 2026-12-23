@@ -33,8 +33,8 @@ struct PullRequestAddress: Codable, Hashable, Sendable {
         let bare = command
             .replacing(/<<-?\s*(['"]?)(\w+)\1[\s\S]*?\n[ \t]*\2(?=\s|\)|$)/, with: " ")
             .replacing(/\\[\s\S]/, with: " ")
-            .replacing(/'[^']*'/, with: "x")
-            .replacing(/"[^"]*"/, with: "x")
+            // Whichever kind of quotation mark comes first counts: there are apostrophes between the others.
+            .replacing(/'[^']*'|"[^"]*"/, with: "x")
         let uses = bare.split { ";&|\n()".contains($0) }.map { $0.trimmingCharacters(in: .whitespaces) }.filter { $0.contains(/^(\w+=\S*\s+)*(\S*\/)?gh\s/) }
         return uses.count == 1 && uses[0].contains(/^(\w+=\S*\s+)*(\S*\/)?gh\s+((-R|--repo)[\s=]\S+\s+)?pr\s+create\b/)
     }

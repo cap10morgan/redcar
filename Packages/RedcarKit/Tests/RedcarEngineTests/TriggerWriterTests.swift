@@ -60,6 +60,9 @@ import Testing
         #expect(try await !told(["event": "jira", "query": "a = b"], revising: old).goesToAuthor)
         let context = WrittenTrigger.Context(projects: [], triggers: [], settings: .init())
         #expect(WrittenTrigger(old, context).goesToAuthor == true)
+        // Someone put these together by hand, which is no mistake of Claude's.
+        let planning = Trigger(name: "Plan", when: old.when, then: .startAgent(AgentPlan(prompt: "x", projectPath: "", permissionMode: .plan, goesToAuthor: true)))
+        #expect(try await told(["goesToAuthor": true, "permissionMode": "plan"], revising: planning).goesToAuthor)
         // Left over from another kind of event, it is nothing Claude has to keep.
         #expect(WrittenTrigger(Trigger(name: "Do", when: .jira(query: "a = b"), then: old.then), context).goesToAuthor == false)
     }

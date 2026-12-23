@@ -469,7 +469,6 @@ final class AgentSession {
     }
 
     private func setWorking(_ activity: String) {
-        work.isHeld = nil
         update {
             $0.state = .working
             $0.request = nil
@@ -488,10 +487,7 @@ final class AgentSession {
     }
 
     /// A person stopped it, or is doing so, and has said nothing since.
-    var isHeld: Bool {
-        if let stopping, case .person = stopping.actor { return true }
-        return work.isHeld == true
-    }
+    var isHeld: Bool { work.isHeld == true }
 
     func timesSentBack(by trigger: Trigger.ID) -> Int { work.sentBack?.count { $0 == trigger } ?? 0 }
 
@@ -502,15 +498,13 @@ final class AgentSession {
         let isPutAside = work.openQuestion != nil
         if let question = work.openQuestion {
             work.openQuestion = nil
-            work.parkedQuestions = (work.parkedQuestions ?? []) + [question]
+            work.parkedQuestions = (work.parkedQuestions ?? []) + [.init(request: question, asked: work.lastQuestion)]
         }
-        let prompt = errand.job.plan.prompt
+        var intro = "This is about a pull request you made. Before you change anything, make sure that its branch is checked out here, and keep any other work you find in this folder."
+        if agent.state == .stopped { intro += " You were interrupted in what you did before. Carry on with that when this is done." }
+        if work.parkedQuestions != nil { intro += " What you asked me before is still open. I’ll answer it after this, so don’t ask it again." }
         // Claude Code sees a command only at the very beginning.
-        let text = prompt.hasPrefix("/") ? prompt : """
-            This is about a pull request you made. Before you change anything, make sure that its branch is checked out here, and keep any other work you find in this folder.
-
-            \(prompt)
-            """
+        let prompt = errand.job.plan.prompt, text = prompt.hasPrefix("/") ? prompt : intro + "\n\n" + prompt
         let isAsking = agent.state == .waiting && agent.request?.isAnsweredByChoice == true
         let isIdle = !isTurnOpen && !isAsking && agent.state != .queued && launching == nil
         let message = PendingWork.Outgoing(text: text, answeredBy: errand.name, isInTranscript: isIdle)
@@ -530,10 +524,13 @@ final class AgentSession {
 
     /// Asks again what was put aside. A new id, because it is news once more.
     private func askParkedQuestion() -> Bool {
-        guard var question = work.parkedQuestions?.popLast() else { return false }
+        guard let parked = work.parkedQuestions?.popLast() else { return false }
         if work.parkedQuestions?.isEmpty == true { work.parkedQuestions = nil }
+        var question = parked.request
         question.id = UUID().uuidString
         work.openQuestion = question
+        work.askedAgain = question.id
+        work.lastQuestion = parked.asked
         showAgain(question)
         save()
         return true
@@ -556,7 +553,11 @@ final class AgentSession {
         let isBusy = isTurnOpen || agent.state == .queued || isAsking
         // The opening prompt comes first, if it hasn't been shown yet.
         let showsNow = !isBusy && work.start?.isInTranscript != false
-        work.outbox.append(.init(text: text, images: images, answeredBy: actor.triggerName, isInTranscript: showsNow))
+        var inFull: String?
+        if let question = work.openQuestion, question.id == work.askedAgain, case .message(let asked) = question.kind, !text.hasPrefix("/") {
+            inFull = "You asked me earlier: “\(asked)”\n\nMy answer: \(text)"
+        }
+        work.outbox.append(.init(text: text, inFull: inFull, images: images, answeredBy: actor.triggerName, isInTranscript: showsNow))
         if showsNow {
             transcript.add(.user(text: text, answeredBy: actor.triggerName, imageCount: images.count), at: now())
         }
@@ -582,7 +583,7 @@ final class AgentSession {
         guard let process else { return }
         for message in work.outbox where !inFlight.contains(message.id) {
             inFlight.append(message.id)
-            process.send(ClaudeInput.user(text: message.text, images: message.images, uuid: message.id))
+            process.send(ClaudeInput.user(text: message.inFull ?? message.text, images: message.images, uuid: message.id))
         }
     }
 
@@ -625,7 +626,7 @@ final class AgentSession {
         if let question = work.answeredQuestion, work.errands?.isEmpty == false {
             // It is on its way back to its pull request, so this is asked after that.
             work.answeredQuestion = nil
-            work.parkedQuestions = (work.parkedQuestions ?? []) + [question]
+            work.parkedQuestions = (work.parkedQuestions ?? []) + [.init(request: question, asked: work.lastQuestion)]
         } else if let question = work.answeredQuestion, agent.queuedMessages.isEmpty {
             work.answeredQuestion = nil
             work.openQuestion = question
@@ -693,6 +694,7 @@ final class AgentSession {
             work.folderRequest = nil
             guard case .yes = answer else {
                 showStopped(by: actor, "Not started: \(actor.nameAtEnd) said no to the folder’s own settings")
+                if work.parkedQuestions != nil { note("What it asked you before is still open, and comes back when it carries on.") }
                 if answer.hasOwnWords {
                     // There is no Claude to tell yet. It hears this first when it does start.
                     work.outbox.append(.init(text: answer.words, images: answer.images, isInTranscript: false))
@@ -818,7 +820,10 @@ final class AgentSession {
             request.isBeingChecked = owner?.agentAsked(self, requestID: request.id, text: text) ?? false
         }
         switch request.kind {
-        case .message:
+        case .message(let text):
+            // Asked by Claude itself after all, so once is enough.
+            work.parkedQuestions?.removeAll { if case .message(let before) = $0.request.kind { ClosingQuestion.isSame(before, text) } else { false } }
+            if work.parkedQuestions?.isEmpty == true { work.parkedQuestions = nil }
             work.openQuestion = request
             work.answeredQuestion = nil
         // Claude has moved on to another decision.
@@ -857,6 +862,8 @@ final class AgentSession {
         if stopping != nil { return }
         if isTurnOpen, let process {
             stopping = Stopping(actor: actor, dropped: Set(work.outbox.map(\.id) + inFlight))
+            // At once, in case Redcar quits before Claude has stopped.
+            if case .person = actor { work.isHeld = true }
             work.openQuestion = nil
             update { $0.activity = "Stopping"; $0.request = nil; $0.state = .working }
             guard lastResult == nil else {
@@ -905,7 +912,7 @@ final class AgentSession {
     }
 
     private func showStopped(by actor: Requester?, _ activity: String, deed: String = "stopped") {
-        work.isHeld = if case .person = actor { true } else { nil }
+        if case .person = actor { work.isHeld = true }
         work.queuedAt = nil
         work.openQuestion = nil
         work.answeredQuestion = nil
@@ -1280,6 +1287,7 @@ final class AgentSession {
             // What was to be stopped is over. What was said after that is a new turn.
             closeTurn(tools: .failed)
             showInterrupted(by: stopping.actor)
+            work.isHeld = nil
             beginTurn()
             return setWorking("Thinking")
         }
@@ -1402,8 +1410,8 @@ final class AgentSession {
             $0.isUnread = true
         }
         owner?.record(.failed, "\(agent.title) failed: \(AgentWords.short(reason, 200))", agent: agent.id, trigger: nil)
-        // Without a conversation there is nobody to answer.
-        let asks = agent.claudeSession != nil && askParkedQuestion()
+        // Resume comes first if there is something Claude hasn't been told. Without a conversation nobody could be answered.
+        let asks = agent.claudeSession != nil && work.outbox.isEmpty && askParkedQuestion()
         owner?.agentPaused(self)
         if !asks { owner?.agentEnded(self, .fails, text: reason) }
     }
@@ -1473,6 +1481,7 @@ final class AgentSession {
             showInterrupted(by: stopping.actor)
             if !work.outbox.isEmpty {
                 // Said after Stop, so it still counts.
+                work.isHeld = nil
                 setWorking("Starting Claude Code")
                 wake()
             }

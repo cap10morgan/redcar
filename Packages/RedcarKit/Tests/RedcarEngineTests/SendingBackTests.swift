@@ -129,6 +129,52 @@ import Testing
             try await host.reply(id, .text("say Updated it"))
             try await host.wait("the answer") { host.agent(id).state == .finished && host.agent(id).outcome == "Updated it" }
             #expect(try host.session(id).work.parkedQuestions == nil)
+            // Claude did other things in between, so it has to hear what this answers. People see just what they wrote.
+            #expect(host.said.last == "You asked me earlier: “All done. Should I also update the changelog?”\n\nMy answer: say Updated it")
+            let items = try await host.transcript(id)
+            #expect(items.contains { $0.kind == .user(text: "say Updated it", answeredBy: nil, imageCount: 0) })
+        }
+    }
+
+    @Test func anAnswerForAlwaysIsForTheQuestionThatIsShown() async throws {
+        try await withHost(TestHost()) { host in
+            let id = try await asking(host), trigger = try await checks(host, says: "say Fixed it. Should I push?")
+            await host.watcher.fire(trigger, failing())
+            try await host.wait("the other question") { host.agent(id).outcome == "Fixed it. Should I push?" && host.agent(id).state == .waiting }
+            try await host.reply(id, .text("say No need"))
+            try await host.wait("the first question") { host.agent(id).outcome == "No need" && host.agent(id).state == .waiting }
+            #expect(try host.session(id).work.lastQuestion == "All done. Should I also update the changelog?")
+        }
+    }
+
+    /// It is told not to, but may ask by itself again.
+    @Test func whatClaudeAsksAgainItselfIsAskedOnce() async throws {
+        try await withHost(TestHost()) { host in
+            let id = try await asking(host), trigger = try await checks(host, says: "say Fixed. Should I also update the changelog?")
+            await host.watcher.fire(trigger, failing())
+            #expect(host.engine.state.agents[0].queuedMessages.isEmpty)
+            try await host.wait("the question") { host.agent(id).outcome?.hasPrefix("Fixed") == true && host.agent(id).state == .waiting }
+            #expect(host.said.last?.contains("What you asked me before is still open.") == true)
+            try await host.reply(id, .text("say Updated it"))
+            try await host.wait("the end") { host.agent(id).state == .finished && host.agent(id).outcome == "Updated it" }
+        }
+    }
+
+    /// Resume is what sends it then. The question would be in its way.
+    @Test func whatClaudeWasNotToldGoesBeforeTheQuestion() async throws {
+        let first = try TestHost()
+        let id = try await asking(first)
+        try await withHost(first.restarted()) { host in
+            var settings = host.engine.state.settings
+            settings.claudePath = "missing"
+            _ = try await host.client.perform(.saveSettings(settings))
+            let trigger = try await checks(host)
+            await host.watcher.fire(trigger, failing())
+            try await host.wait(id, .failed)
+            settings.claudePath = ""
+            _ = try await host.client.perform(.saveSettings(settings))
+            _ = try await host.client.perform(.resume(id))
+            try await host.wait("the question") { host.agent(id).state == .waiting && host.agent(id).outcome == "Fixed" }
         }
     }
 
@@ -156,7 +202,7 @@ import Testing
         host = try await host.restarted()
         try await withHost(host) { host in
             // That it was cut off can be seen, and carrying on ends with the question.
-            #expect(host.agent(id).state == .stopped)
+            #expect(host.agent(id).state == .stopped && !host.agent(id).activity.contains("Stopped by"))
             _ = try await host.client.perform(.resume(id))
             try await host.wait(id, .waiting)
             #expect(host.agent(id).request?.kind == .message("All done. Should I also update the changelog?"))
@@ -264,6 +310,23 @@ import Testing
             await host.watcher.fire(trigger, failing())
             try await host.wait("the answer") { host.agent(id).outcome == "Fixed" }
             #expect(isAlone(host))
+            // What it was in the middle of isn't forgotten.
+            #expect(host.said.last?.contains("You were interrupted in what you did before. Carry on with that when this is done.") == true)
+        }
+    }
+
+    /// Nor does what Claude does by itself, or quitting at once, undo a person's Stop.
+    @Test(arguments: [false, true]) func stoppedStaysStopped(quits: Bool) async throws {
+        var host = try TestHost()
+        let id = try await author(host), trigger = try await checks(host)
+        try await host.say(id, quits ? "linger" : "behind")
+        try await host.wait("the work") { host.agent(id).activity.contains("tests") }
+        _ = try await host.client.perform(.interrupt(id))
+        if quits { host = try await host.restarted() } else { try await host.wait("its own turn") { host.agent(id).outcome == "The build is done" } }
+        try await withHost(host) { host in
+            await host.watcher.fire(trigger, failing())
+            #expect(isAlone(host) && host.engine.state.recent.first?.needsYou == true)
+            #expect(!host.said.contains { $0.hasSuffix("say Fixed") })
         }
     }
 
@@ -407,6 +470,7 @@ import Testing
     @Test(arguments: [
         ("gh pr create --fill", true), ("cd shop && git push -u origin x && gh -R acme/shop pr create", true), ("GH_TOKEN=x /opt/homebrew/bin/gh pr create \\\n  --draft", true),
         ("gh pr create --title \"Don't stop\" --body \"$(cat <<'EOF'\nIt's \"done\".\ngh pr view 3\nEOF\n)\"", true),
+        ("git commit -qam \"Don't crash\" && git push && gh pr create --title \"Don't crash\" --body \"Fixes it\"", true),
         ("gh pr view 12", false), ("gh pr list; echo pr create", false), ("gh pr create --fill && gh pr comment 45 --body x", false),
         ("gh pr comment 45 --body \"Rebase, then run gh pr create again\"", false), ("grep -rn 'gh pr create' docs; gh pr view 45 --comments", false), ("grep -rn 'gh pr create' docs", false),
     ]) func commandsThatMakeOne(command: String, isOne: Bool) { #expect(PullRequestAddress.isCreated(by: command) == isOne) }
@@ -427,6 +491,28 @@ import Testing
         try await box.git("switch", "-q", "looked-at", in: folder)
         #expect(await own() == nil)
         try await box.git("switch", "-q", "--detach", in: folder)
+        #expect(await own() == nil)
+        // The same in other ways.
+        try box.write("theirs", to: "theirs.txt")
+        try await box.commitAll("Theirs")
+        try await box.git("push", "-q", "origin", "HEAD:theirs")
+        try await box.git("reset", "-q", "--hard", "HEAD~1")
+        try await box.git("fetch", "-q", "origin", "theirs", in: folder)
+        try await box.git("switch", "-q", "-c", "theirs", "FETCH_HEAD", in: folder)
+        #expect(await own() == nil)
+        try await box.git("switch", "-q", "--detach", "origin/main", in: folder)
+        try await box.git("branch", "-q", "-D", "theirs", in: folder)
+        try await box.git("switch", "-q", "-c", "theirs", in: folder)
+        #expect(await own() == "theirs")
+        try await box.git("reset", "-q", "--hard", "origin/theirs", in: folder)
+        #expect(await own() == nil)
+        // Begun by a person in the project itself, and only looked at here.
+        // Git's clock has whole seconds, and nothing may happen in both at the same time.
+        try await Task.sleep(for: .seconds(2.1))
+        try await box.git("switch", "-q", "-c", "by-hand")
+        try await box.git("switch", "-q", "main")
+        try await Task.sleep(for: .seconds(2.1))
+        try await box.git("switch", "-q", "by-hand", in: folder)
         #expect(await own() == nil)
         // Its own, also under another name and after it was pushed.
         try await box.git("switch", "-q", "redcar/one", in: folder)

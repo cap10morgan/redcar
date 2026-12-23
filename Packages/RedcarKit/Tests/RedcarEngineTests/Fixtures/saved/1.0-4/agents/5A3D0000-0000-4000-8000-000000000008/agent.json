@@ -1,0 +1,123 @@
+{
+  "activity" : "Waits for others to finish",
+  "claudeSession" : "0b9f0000-0000-4000-8000-000000000005",
+  "createdAt" : "2026-12-23T04:15:00Z",
+  "effort" : "high",
+  "id" : "5A3D0000-0000-4000-8000-000000000008",
+  "isUnread" : false,
+  "model" : "opus",
+  "outcome" : "Counted them",
+  "permissionMode" : "plan",
+  "projectPath" : "/Users/sam/Code/tools",
+  "projectReason" : "The ticket is about the tools.",
+  "queuedMessages" : [],
+  "reason" : {
+    "trigger" : {
+      "event" : "SHOP-152 is In Progress",
+      "id" : "5A3D0000-0000-4000-8000-000000000101",
+      "name" : "Implement tickets",
+      "url" : "https://acme.example.com/browse/SHOP-152"
+    }
+  },
+  "redcar" : {
+    "askedAgain" : "again-1",
+    "automaticAnswers" : 0,
+    "errands" : [
+      {
+        "job" : {
+          "event" : {
+            "fields" : {
+              "key" : "corner-shop#13",
+              "number" : "13",
+              "repo" : "acme/corner-shop"
+            },
+            "id" : "https://github.com/acme/corner-shop/pull/13",
+            "summary" : "Pull request corner-shop#13 from sam",
+            "title" : "Round the totals",
+            "url" : "https://github.com/acme/corner-shop/pull/13"
+          },
+          "plan" : {
+            "asksFirst" : false,
+            "goesToAuthor" : true,
+            "permissionMode" : "acceptEdits",
+            "projectPath" : "",
+            "prompt" : "Checks failed on https://github.com/acme/corner-shop/pull/13. Find out why and fix it.",
+            "usesWorktree" : true
+          },
+          "template" : "Checks failed on {{url}}. Find out why and fix it."
+        },
+        "message" : "m1",
+        "name" : "Fix failing checks",
+        "trigger" : "5A3D0000-0000-4000-8000-000000000104"
+      }
+    ],
+    "job" : {
+      "event" : {
+        "fields" : {
+          "author" : "Kim",
+          "details" : "It loses items.",
+          "key" : "SHOP-152"
+        },
+        "id" : "SHOP-152",
+        "summary" : "SHOP-152 is In Progress",
+        "title" : "Count the tools",
+        "url" : "https://acme.example.com/browse/SHOP-152"
+      },
+      "plan" : {
+        "asksFirst" : false,
+        "effort" : "high",
+        "model" : "opus",
+        "permissionMode" : "plan",
+        "projectPath" : "",
+        "prompt" : "Implement SHOP-152: Count the tools\n\nIt loses items.",
+        "usesWorktree" : true
+      },
+      "template" : "Implement {{key}}: {{title}}\n\n{{details}}"
+    },
+    "lineage" : [],
+    "outbox" : [
+      {
+        "answeredBy" : "Fix failing checks",
+        "id" : "m1",
+        "images" : [],
+        "isInTranscript" : true,
+        "text" : "This is about a pull request you made.\n\nChecks failed on https://github.com/acme/corner-shop/pull/13. Find out why and fix it."
+      },
+      {
+        "id" : "m2",
+        "images" : [],
+        "inFull" : "You asked me earlier: “Which one?”\n\nMy answer: The first",
+        "isInTranscript" : true,
+        "text" : "The first"
+      }
+    ],
+    "parkedQuestions" : [
+      {
+        "asked" : "All done. Should I also update the changelog?",
+        "request" : {
+          "id" : "q1",
+          "isBeingChecked" : false,
+          "kind" : {
+            "message" : {
+              "_0" : "Should I also update the changelog?"
+            }
+          }
+        }
+      }
+    ],
+    "pullRequests" : [
+      {
+        "number" : 13,
+        "repository" : "acme/corner-shop"
+      }
+    ],
+    "queuedAt" : "2026-12-23T04:27:30Z",
+    "sentBack" : [
+      "5A3D0000-0000-4000-8000-000000000104"
+    ]
+  },
+  "state" : "queued",
+  "title" : "SHOP-152 Round the totals",
+  "updatedAt" : "2026-12-23T04:25:00Z",
+  "workingPath" : "/Users/sam/Code/tools"
+}

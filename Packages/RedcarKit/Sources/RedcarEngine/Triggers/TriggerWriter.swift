@@ -294,7 +294,9 @@ struct WrittenTrigger: Codable, Hashable, Sendable {
         }
         if action == .startAgent, goesToAuthor == true {
             if asksFirst == true { problems.append("`goesToAuthor` and `asksFirst` can’t both be true.") }
-            if permissionMode == .plan { problems.append("`goesToAuthor` can’t be true with permissionMode plan: the agent that made it keeps its own permissions. Use false.") }
+            // A person may have put these together. Then they stay.
+            let isKept = if case .startAgent(let before)? = context.revising?.then { context.revising?.tellsAuthor != nil && before.permissionMode == .plan } else { false }
+            if permissionMode == .plan, !isKept { problems.append("`goesToAuthor` can’t be true with permissionMode plan: the agent that made it keeps its own permissions. Use false.") }
             if ![.github, .script].contains(event) { problems.append("`goesToAuthor` only works with github and script events, which can be about a pull request.") }
         }
         if fromTrigger != nil, context.trigger(fromTrigger) == nil { problems.append("There is no trigger “\(fromTrigger ?? "")”.") }

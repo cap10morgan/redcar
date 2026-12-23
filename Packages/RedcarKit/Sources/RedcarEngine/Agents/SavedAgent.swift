@@ -58,7 +58,10 @@ struct PendingWork: Codable, Sendable {
     var answeredQuestion: Agent.Request?
     /// Questions that were open when it was sent back to its pull request. They come back once it is done there, the
     /// latest first.
-    var parkedQuestions: [Agent.Request]?
+    var parkedQuestions: [ParkedQuestion]?
+    /// The request with which one of those was asked again. Claude has done other things since, so its answer says to
+    /// which question it belongs.
+    var askedAgain: String?
     /// Set while it waits for a yes to the folder's own settings.
     var folderRequest: FolderRequest?
     /// Its place in the queue, while queued.
@@ -74,6 +77,12 @@ struct PendingWork: Codable, Sendable {
         /// The prompt as the trigger has it. Unlike the one in `plan`, it holds nothing that other people wrote.
         var template: String
         var event: TriggerEvent
+    }
+
+    struct ParkedQuestion: Codable, Hashable, Sendable {
+        var request: Agent.Request
+        /// `lastQuestion`, as it was for this one.
+        var asked: String?
     }
 
     struct Errand: Codable, Hashable, Sendable {
@@ -109,6 +118,8 @@ struct PendingWork: Codable, Sendable {
     struct Outgoing: Codable, Sendable {
         var id = UUID().uuidString.lowercased()
         var text: String
+        /// What Claude is told, if that is more than people see.
+        var inFull: String?
         var images: [Data] = []
         /// The trigger that wrote it, if no person did.
         var answeredBy: String?

@@ -83,16 +83,27 @@ extension GitWorker {
 
     public func ownBranch(at path: String, since date: Date) async -> String? {
         let git = git(path)
-        // The oldest entry of its log says when and from what it was made. "gh pr checkout" and "git switch" make it from
-        // the branch of that name on the remote, or fetch into it.
-        guard let branch = await git.currentBranch(),
-              let log = try? await git.text(["log", "--walk-reflogs", "--date=unix", "--format=%gd%x09%gs", "refs/heads/" + branch, "--"]),
-              let first = log.split(whereSeparator: \.isNewline).last?.split(separator: "\t", maxSplits: 1), first.count == 2,
-              let time = first[0].firstMatch(of: /@\{(\d+)\}$/).flatMap({ TimeInterval($0.output.1) }),
-              // Git counts whole seconds.
-              time + 1 >= date.timeIntervalSince1970,
-              let source = first[1].wholeMatch(of: /branch: Created from (.+)/)?.output.1,
-              !source.hasSuffix("/" + branch) else { return nil }
+        func log(_ name: String) async -> [(time: TimeInterval, commit: String, deed: String)] {
+            let lines = (try? await git.text(["log", "--walk-reflogs", "--date=unix", "--format=%gd%x09%H%x09%gs", name, "--"])) ?? ""
+            return lines.split(whereSeparator: \.isNewline).reversed().compactMap { line in
+                let parts = line.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
+                guard parts.count == 3, let time = parts[0].firstMatch(of: /@\{(\d+)\}$/).flatMap({ TimeInterval($0.output.1) }) else { return nil }
+                return (time, String(parts[1]), String(parts[2]))
+            }
+        }
+        // Git counts whole seconds.
+        guard let branch = await git.currentBranch(), case let entries = await log("refs/heads/" + branch), let first = entries.first,
+              first.time + 1 >= date.timeIntervalSince1970,
+              // All checkouts share the logs of the branches, but each has one of its own of what was checked out there.
+              await log("HEAD").contains(where: { abs($0.time - first.time) <= 1 }),
+              // "gh pr checkout" and "git switch" make a branch from the one of that name on the remote, or fetch into it.
+              let source = first.deed.wholeMatch(of: /branch: Created from (.+)/)?.output.1, !source.hasSuffix("/" + branch),
+              // Others go by the commit. New work begins at something that is on the default branch.
+              let base = await git.base(), (try? await git.run(["merge-base", "--is-ancestor", first.commit, base.ref]))?.succeeded == true
+        else { return nil }
+        // Nor was it moved to what somebody had pushed, before anything was committed.
+        let before = entries.dropFirst().prefix { !$0.deed.hasPrefix("commit") }
+        guard !before.contains(where: { $0.deed.hasPrefix("pull:") || $0.deed.contains(/^(reset|pull|merge)\b/) && $0.deed.contains(branch) }) else { return nil }
         return branch
     }
 

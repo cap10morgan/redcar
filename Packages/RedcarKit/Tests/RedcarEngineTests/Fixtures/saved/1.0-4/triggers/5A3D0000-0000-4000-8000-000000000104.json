@@ -1,0 +1,11 @@
+{
+  "seen" : [
+    "PR_kwDOexample"
+  ],
+  "since" : "2026-12-16T22:30:00Z",
+  "subject" : {
+    "github" : {
+      "query" : "is:pr is:open author:@me status:failure"
+    }
+  }
+}

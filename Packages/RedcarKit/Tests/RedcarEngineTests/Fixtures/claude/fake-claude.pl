@@ -10,7 +10,7 @@ print $log $json->encode({ args => [@ARGV], pid => $$, states => $ENV{CLAUDE_COD
 my %arg; for my $i (0 .. $#ARGV) { $arg{$ARGV[$i]} = $ARGV[$i + 1] if $ARGV[$i] =~ /^--/ }
 my $session = $arg{'--resume'} // $arg{'--session-id'};
 my $mode = ($arg{'--permission-mode'} // 'default') eq 'manual' ? 'default' : $arg{'--permission-mode'};
-my ($n, $cost, $busy, $deaf, $lingers, @queue, @replay, %pending) = (0, 0, 0, 0, 0);
+my ($n, $cost, $busy, $deaf, $lingers, $behind, @queue, @replay, %pending) = (0, 0, 0, 0, 0);
 $SIG{TERM} = sub { exit 143 unless $deaf };
 
 sub out { print $json->encode($_[0]), "\n" }
@@ -46,6 +46,8 @@ sub begin { my $m = shift; $busy = 1;
     my $c = $m->{message}{content}; $c = join(' ', map { $_->{text} // '[image]' } @$c) if ref $c;
     # What Redcar says first when it sends an agent back to its pull request.
     $c =~ s/^This is about a pull request you made\..*?\n\n//s;
+    # And when it asks again what was put aside.
+    $c =~ s/^You asked me earlier: .*?\n\nMy answer: //s;
     act($c) }
 
 # Prints a captured session, stopping wherever the real one waited for an answer.
@@ -86,6 +88,8 @@ sub act { my $c = shift;
     elsif ($c =~ /^wakeup ?(task)?/) { my $task = $1; tool_done(tool('ScheduleWakeup', { delaySeconds => 60, reason => 'x' }), 'Next wakeup scheduled');
         sys('background_tasks_changed', tasks => [{ task_id => 'b3', task_type => 'local_bash', description => 'Build' }]) if $task; result(text('Back later')); sleep 0.3;
         sys('background_tasks_changed', tasks => []) if $task; begin({ message => { content => 'say All of it is done' } }) }
+    # Has a command running in the background, which is done a while after it was stopped.
+    elsif ($c =~ /^behind/) { $behind = 1; sys('background_tasks_changed', tasks => [{ task_id => 'b4', task_type => 'local_bash', description => 'Build' }]); tool('Bash', { command => 'make test', description => 'Run the tests' }) }
     elsif ($c =~ /^offline (\d+)/) { sys('api_retry', attempt => $_, max_retries => 10, retry_delay_ms => 500) for 1 .. $1 }
     elsif ($c =~ /^detach/) { my $pid = fork; if (!$pid) { setpgrp(0, 0); $SIG{TERM} = 'IGNORE'; close STDIN; close STDOUT; close STDERR; sleep 60; exit } print $log $json->encode({ child => $pid }), "\n"; tool('Bash', { command => 'make test', description => 'Run the tests' }) }
     elsif ($c =~ /^delegate/) { sys('background_tasks_changed', tasks => [{ task_id => 'b2', task_type => 'local_agent', description => 'Take for ever' }]); result(text('Started one')) }
@@ -116,6 +120,7 @@ while (my $line = <STDIN>) {
             out({ type => 'control_cancel_request', request_id => $_ }) for keys %pending; %pending = ();
             out({ type => 'control_response', response => { subtype => 'success', request_id => $id, response => { still_queued => [] } } });
             result(undef, subtype => 'error_during_execution', is_error => JSON::PP::true, terminal_reason => 'aborted_tools', errors => ['[ede_diagnostic] x']) if $busy;
+            if ($behind) { $behind = 0; sleep 0.3; sys('background_tasks_changed', tasks => []); begin({ message => { content => 'say The build is done' } }) }
             next }
         if ($r->{subtype} eq 'cancel_async_message') {
             my ($gone) = grep { $_->{uuid} eq $r->{message_uuid} } @queue; @queue = grep { $_->{uuid} ne $r->{message_uuid} } @queue;

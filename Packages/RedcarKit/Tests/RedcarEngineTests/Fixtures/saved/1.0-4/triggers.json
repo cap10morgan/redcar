@@ -1,0 +1,117 @@
+[
+  {
+    "lastFired" : "2026-12-23T04:00:00Z",
+    "trigger" : {
+      "createdAt" : "2026-12-16T22:30:00Z",
+      "id" : "5A3D0000-0000-4000-8000-000000000101",
+      "isOn" : true,
+      "name" : "Implement tickets",
+      "then" : {
+        "startAgent" : {
+          "_0" : {
+            "asksFirst" : false,
+            "effort" : "high",
+            "model" : "opus",
+            "permissionMode" : "plan",
+            "projectPath" : "",
+            "prompt" : "Implement {{key}}: {{title}}\n\n{{details}}",
+            "usesWorktree" : true
+          }
+        }
+      },
+      "when" : {
+        "jira" : {
+          "query" : "assignee = currentUser()"
+        }
+      }
+    }
+  },
+  {
+    "lastFired" : "2026-12-23T04:00:00Z",
+    "trigger" : {
+      "createdAt" : "2026-12-17T15:10:00Z",
+      "id" : "5A3D0000-0000-4000-8000-000000000102",
+      "isOn" : true,
+      "name" : "Tidy the tools",
+      "then" : {
+        "startAgent" : {
+          "_0" : {
+            "asksFirst" : true,
+            "permissionMode" : "acceptEdits",
+            "projectPath" : "acme/tools",
+            "prompt" : "Tidy up",
+            "usesWorktree" : true
+          }
+        }
+      },
+      "when" : {
+        "schedule" : {
+          "_0" : {
+            "hour" : 9,
+            "minute" : 0,
+            "weekdays" : [
+              6,
+              2,
+              3,
+              4,
+              5
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "lastFired" : "2026-12-23T04:00:00Z",
+    "trigger" : {
+      "createdAt" : "2026-12-18T07:50:00Z",
+      "id" : "5A3D0000-0000-4000-8000-000000000103",
+      "isOn" : false,
+      "name" : "Check what is finished",
+      "then" : {
+        "startAgent" : {
+          "_0" : {
+            "asksFirst" : false,
+            "permissionMode" : "acceptEdits",
+            "projectPath" : "/Users/sam/Code/corner-shop",
+            "prompt" : "Check it",
+            "usesWorktree" : true
+          }
+        }
+      },
+      "when" : {
+        "agent" : {
+          "_0" : {
+            "moment" : "finishes"
+          }
+        }
+      }
+    }
+  },
+  {
+    "lastFired" : "2026-12-23T04:20:00Z",
+    "trigger" : {
+      "createdAt" : "2026-12-22T09:00:00Z",
+      "id" : "5A3D0000-0000-4000-8000-000000000104",
+      "isOn" : true,
+      "name" : "Fix failing checks",
+      "then" : {
+        "startAgent" : {
+          "_0" : {
+            "asksFirst" : false,
+            "goesToAuthor" : true,
+            "permissionMode" : "acceptEdits",
+            "projectPath" : "",
+            "prompt" : "Checks failed on {{url}}. Find out why and fix it.",
+            "usesWorktree" : true
+          }
+        }
+      },
+      "when" : {
+        "github" : {
+          "query" : "is:pr is:open author:@me status:failure"
+        }
+      }
+    }
+  }
+]

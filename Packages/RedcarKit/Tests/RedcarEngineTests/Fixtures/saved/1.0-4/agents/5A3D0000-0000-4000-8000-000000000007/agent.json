@@ -1,0 +1,69 @@
+{
+  "activity" : "Stopped by you before it started",
+  "createdAt" : "2026-12-23T04:17:00Z",
+  "effort" : "high",
+  "id" : "5A3D0000-0000-4000-8000-000000000007",
+  "isUnread" : false,
+  "model" : "opus",
+  "permissionMode" : "plan",
+  "projectPath" : "",
+  "queuedMessages" : [],
+  "reason" : {
+    "trigger" : {
+      "event" : "SHOP-154 is In Progress",
+      "id" : "5A3D0000-0000-4000-8000-000000000101",
+      "name" : "Implement tickets",
+      "url" : "https://acme.example.com/browse/SHOP-154"
+    }
+  },
+  "redcar" : {
+    "automaticAnswers" : 0,
+    "isHeld" : true,
+    "job" : {
+      "event" : {
+        "fields" : {
+          "author" : "Kim",
+          "details" : "It loses items.",
+          "key" : "SHOP-154"
+        },
+        "id" : "SHOP-154",
+        "summary" : "SHOP-154 is In Progress",
+        "title" : "Find the tools",
+        "url" : "https://acme.example.com/browse/SHOP-154"
+      },
+      "plan" : {
+        "asksFirst" : false,
+        "effort" : "high",
+        "model" : "opus",
+        "permissionMode" : "plan",
+        "projectPath" : "",
+        "prompt" : "Implement SHOP-154: Find the tools\n\nIt loses items.",
+        "usesWorktree" : true
+      },
+      "template" : "Implement {{key}}: {{title}}\n\n{{details}}"
+    },
+    "lineage" : [],
+    "outbox" : [],
+    "pullRequests" : [
+      {
+        "number" : 12,
+        "repository" : "acme/corner-shop"
+      }
+    ],
+    "start" : {
+      "images" : [],
+      "isInTranscript" : false,
+      "needsWorktree" : true,
+      "prompt" : "Implement SHOP-154: Find the tools\n\nIt loses items.",
+      "search" : {
+        "asksFirst" : false,
+        "isNamed" : false
+      },
+      "slug" : "shop-154"
+    }
+  },
+  "state" : "stopped",
+  "title" : "SHOP-154 Find the tools",
+  "updatedAt" : "2026-12-23T04:27:00Z",
+  "workingPath" : ""
+}
