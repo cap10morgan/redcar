@@ -19,6 +19,7 @@ jobs:
   app:
     runs-on: xcode-27
     strategy:
+      fail-fast: false
       matrix:
         include:
           - action: test

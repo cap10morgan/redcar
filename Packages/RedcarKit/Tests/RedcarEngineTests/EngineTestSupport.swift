@@ -149,7 +149,7 @@ final class TestHost {
     func close() async {
         await engine.shutdown()
         for pid in processIDs {
-            for _ in 0..<200 where kill(pid, 0) == 0 { try? await Task.sleep(for: .milliseconds(10)) }
+            for _ in 0..<200 where kill(pid, 0) == 0 { await sleepRegardless(.milliseconds(10)) }
             #expect(kill(pid, 0) != 0, "claude \(pid) was left running")
         }
         try? FileManager.default.removeItem(at: root)
@@ -166,6 +166,12 @@ func withHost(_ host: TestHost, _ body: (TestHost) async throws -> Void) async t
         throw error
     }
     await host.close()
+}
+
+/// Sleeps also in a task that was cancelled. `Task.sleep` returns at once there, so a loop around it never lets go of
+/// its thread, and a Mac with few cores has few of those.
+func sleepRegardless(_ duration: Duration) async {
+    try? await Task.detached { try await Task.sleep(for: duration) }.value
 }
 
 func asking(_ about: String? = nil, example: String? = nil, from trigger: Trigger.ID? = nil) -> Trigger.Condition {
@@ -212,7 +218,7 @@ final class FakeGit: GitWorking {
     func makeWorktree(for project: Project, name: String) async throws -> Worktree {
         set { $0.asked += 1 }
         // Like a git that is too far along to be stopped.
-        try? await Task.detached { [delay = behaviour.delay] in try await Task.sleep(for: delay) }.value
+        await sleepRegardless(behaviour.delay)
         if let problem = behaviour.worktreeProblem { throw HostError(problem) }
         let path = "\(project.path)-\(name)"
         try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
@@ -300,7 +306,7 @@ final class FakeRepositories: RepositoryKeeping {
     func clones(in folders: [String]) async -> [LocalClone] {
         set { $0.searched.append(folders) }
         let found = behaviour.clones.filter { folders.contains(($0.path as NSString).deletingLastPathComponent) }
-        while behaviour.isLooking { try? await Task.sleep(for: .milliseconds(5)) }
+        while behaviour.isLooking { await sleepRegardless(.milliseconds(5)) }
         return found
     }
 
@@ -370,7 +376,7 @@ final class FakeChooser: ClaudeAnswering {
         defer { set { $0.atOnce -= 1 } }
         let now = behaviour
         while behaviour.isHeld {
-            try? await Task.sleep(for: .milliseconds(5))
+            await sleepRegardless(.milliseconds(5))
             if !now.isDeaf { try Task.checkCancellation() }
         }
         if let problem = now.problem { throw HostError(problem) }

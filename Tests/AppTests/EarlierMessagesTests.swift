@@ -98,7 +98,9 @@ private func entry(_ number: Int) -> TranscriptItem {
         _ = await atRest()
         seen.stop()
         #expect(height() > short + 2000)
-        #expect(seen.values.count > 5 && seen.values.allSatisfy { abs($0 - before) < 10 })
+        let moved = seen.values.enumerated().filter { abs($0.element - before) >= 10 }.map { "\($0.offset): \($0.element)" }
+        #expect(seen.values.count > 5)
+        #expect(moved.isEmpty, "\(before) from the end at first, \(toEnd()) at last, \(seen.values.count) times drawn")
         window.close()
     }
 

@@ -28,7 +28,7 @@ import Testing
         await #expect(throws: HostError.self) {
             try await Shell.run("/bin/sleep", ["30"], timeout: .milliseconds(300))
         }
-        #expect(ContinuousClock.now - start < .seconds(5))
+        #expect(ContinuousClock.now - start < .seconds(20))
     }
 
     @Test func doesNotWaitForWhatACommandLeavesRunning() async throws {
@@ -42,9 +42,9 @@ import Testing
 
     @Test func aBackgroundChildThatKeepsPrintingHoldsNobodyUp() async throws {
         let start = ContinuousClock.now
-        let output = try await Shell.run("/bin/sh", ["-c", "(for i in $(seq 30); do echo x; sleep 0.2; done) & echo hi"], timeout: .seconds(20))
+        let output = try await Shell.run("/bin/sh", ["-c", "(for i in $(seq 150); do echo x; sleep 0.2; done) & echo hi"], timeout: .seconds(25))
         #expect(output.text.contains("hi"))
-        #expect(ContinuousClock.now - start < .seconds(4))
+        #expect(ContinuousClock.now - start < .seconds(15))
     }
 
     /// The command itself goes at once when told to; what it started doesn't.
