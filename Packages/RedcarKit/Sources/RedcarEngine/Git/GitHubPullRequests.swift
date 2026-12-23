@@ -35,6 +35,10 @@ extension GitWorker {
         if output.succeeded || output.errorText.contains("already exists"),
            let existing = await pullRequests(project: git.folder, branches: [branch])[branch] { return existing }
         if output.succeeded { throw HostError("The pull request was created, but Redcar couldn’t read its address. Look for it on GitHub.") }
+        // It ends with advice to sign in, which helps only with a company's own GitHub.
+        if output.errorText.contains("known GitHub host") {
+            throw HostError("This project’s origin isn’t on GitHub, so Redcar can’t open a pull request for it. If it is your company’s own GitHub, sign in to that first: run “gh auth login” in Terminal.")
+        }
         if output.errorText.contains("gh auth login") {
             throw HostError("Sign in to GitHub first: run “gh auth login” in Terminal.")
         }
