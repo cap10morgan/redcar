@@ -27,6 +27,14 @@ struct ProjectChoices {
         }
     }
 
+    /// The one below or above, stopping at the ends. Nil if there is none at all.
+    func step(_ step: Int, from place: Place?) -> Place? {
+        let all = all.map(\.place)
+        guard let first = all.first, let last = all.last else { return nil }
+        guard let index = place.flatMap(all.firstIndex) else { return step > 0 ? first : last }
+        return all[min(max(index + step, 0), all.count - 1)]
+    }
+
     /// `owner/name`, also out of a GitHub address, or a folder's full path.
     static func place(in text: String) -> Place? {
         let text = text.withoutPadding
@@ -183,6 +191,8 @@ struct ProjectChooser: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 10)
             .background(.bar)
+            // As with other bars: the list needs the room.
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         }
     }
 
@@ -193,10 +203,8 @@ struct ProjectChooser: View {
     }
 
     private func move(_ step: Int, in choices: ProjectChoices) -> KeyPress.Result {
-        let all = choices.all.map(\.place)
-        guard !all.isEmpty else { return .ignored }
-        let index = selected(in: choices).flatMap(all.firstIndex)
-        picked = all[index.map { min(max($0 + step, 0), all.count - 1) } ?? (step > 0 ? 0 : all.count - 1)]
+        guard let next = choices.step(step, from: selected(in: choices)) else { return .ignored }
+        picked = next
         return .handled
     }
 

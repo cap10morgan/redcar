@@ -92,6 +92,13 @@ private func question(_ places: Place...) -> Agent.Request.Kind {
         #expect(choices("acme labels") == ["acme/tools"] && choices("nothing").isEmpty)
     }
 
+    @Test func theArrowsStopAtTheEnds() {
+        let choices = ProjectChoices("", projects: projects, repositories: [Repository(name: "acme/tools")])
+        #expect(choices.step(1, from: nil) == shop && choices.step(-1, from: nil) == tools)
+        #expect(choices.step(1, from: .folder("/tmp/site")) == tools && choices.step(1, from: tools) == tools && choices.step(-1, from: shop) == shop)
+        #expect(ProjectChoices("nothing", projects: projects, repositories: []).step(1, from: nil) == nil)
+    }
+
     @Test func whatIsTypedInFullCanBeChosen() {
         #expect(choices("sam/recipes") == ["sam/recipes"] && choices("/tmp/other") == ["/tmp/other"])
         #expect(choices("Acme/Tools") == ["acme/tools"], "it is listed already")
@@ -177,6 +184,73 @@ private func question(_ places: Place...) -> Agent.Request.Kind {
         #expect(try await host.addProject("/tmp/shop") == "/tmp/shop")
     }
 }
+
+@MainActor @Suite(.serialized) struct ProjectChooserTests {
+    private func client(_ agents: [Agent] = [], fails: Bool = false, started: UUID = UUID()) -> ScriptedHost {
+        ScriptedHost(agents) { command in
+            switch command {
+            case .loadRepositories: .repositories([Repository(name: "acme/tools"), Repository(name: "acme/toolbox")])
+            case .startOver: if fails { throw HostError("No such repository.") } else { .agent(started) }
+            default: nil
+            }
+        }
+    }
+
+    /// Types into the field at the top.
+    private func editor(in window: NSWindow) async throws -> NSTextView {
+        func fields(_ view: NSView) -> [NSTextField] { ((view as? NSTextField).map { [$0] } ?? []) + view.subviews.flatMap(fields) }
+        func field() -> NSTextField? { window.contentView.map(fields)?.first { $0.isEditable && $0.placeholderString?.hasPrefix("Search, or type") == true } }
+        await eventually { field() != nil }
+        let found = try #require(field())
+        window.makeFirstResponder(found)
+        return try #require(found.currentEditor() as? NSTextView)
+    }
+
+    @Test(arguments: [("toolbox", "acme/toolbox"), ("sam/recipes", "sam/recipes")]) func returnTakesTheFirstThatFits(typed: String, chosen: String) async throws {
+        let client = client(), chosenPlaces = Chosen()
+        let window = TestWindow(client, size: .init(width: 500, height: 540)) { ProjectChooser(host: $0) { place, _ in chosenPlaces.all.append(place) } }
+        defer { window.close() }
+        let editor = try await editor(in: window.window)
+        await eventually { await client.commands.contains(.loadRepositories) }
+        editor.insertText(typed, replacementRange: NSRange(location: NSNotFound, length: 0))
+        await window.settle(0.4)
+        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        await eventually { !chosenPlaces.all.isEmpty }
+        #expect(chosenPlaces.all.map(\.text) == [chosen])
+    }
+
+    /// From Info to the new agent, or back to the list with the reason.
+    @Test(arguments: [false, true]) func anAgentIsStartedOverElsewhere(fails: Bool) async throws {
+        var old = placeAgent(state: .working, path: "/tmp/shop")
+        old.projectReason = "It’s about the shop."
+        let new = placeAgent(state: .queued, path: "acme/tools"), id = old.id, client = client([old, new], fails: fails, started: new.id)
+        let window = TestWindow(client) { AgentDetail(host: $0, agentID: id) }
+        defer { window.close() }
+        await eventually { window.shell.page != nil }
+        window.shell.page?.toggleInfo()
+        await window.settle(1)
+        // The button is somewhere in the column on the right.
+        for y in stride(from: 650.0, to: 200, by: -12) where window.window.attachedSheet == nil {
+            window.click(.init(x: 780, y: y))
+            await window.settle(0.1)
+        }
+        let sheet = try #require(window.window.attachedSheet), editor = try await editor(in: sheet)
+        editor.insertText("acme/tools", replacementRange: NSRange(location: NSNotFound, length: 0))
+        await window.settle(0.4)
+        #expect(await !client.commands.contains(.startOver(id, in: tools)))
+        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        await eventually { await client.commands.contains(.startOver(id, in: tools)) }
+        #expect(await client.commands.count { $0 == .startOver(id, in: tools) } == 1)
+        if fails {
+            await window.settle(0.5)
+            #expect(window.window.attachedSheet != nil && window.model.selectedAgent == nil)
+        } else {
+            #expect(await eventually { window.model.selectedAgent?.agent == new.id })
+        }
+    }
+}
+
+@MainActor private final class Chosen { var all: [Place] = [] }
 
 private struct CardHarness: View {
     let host: HostModel
