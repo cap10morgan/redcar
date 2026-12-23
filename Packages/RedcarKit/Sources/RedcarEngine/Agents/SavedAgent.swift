@@ -54,6 +54,16 @@ struct PendingWork: Codable, Sendable {
     var queuedAt: Date?
     /// Its Claude Code, while that runs. If Redcar is cut off, it goes on until its turn is over.
     var process: KnownProcess?
+    /// What its trigger asked of it. Kept to find its project, and to do the same in another one.
+    var job: Job?
+
+    struct Job: Codable, Sendable {
+        /// With the prompt filled in.
+        var plan: AgentPlan
+        /// The prompt as the trigger has it. Unlike the one in `plan`, it holds nothing that other people wrote.
+        var template: String
+        var event: TriggerEvent
+    }
 
     struct Start: Codable, Sendable {
         var prompt: String
@@ -63,8 +73,18 @@ struct PendingWork: Codable, Sendable {
         /// Name for the worktree and branch.
         var slug: String
         var isInTranscript = false
-        /// The GitHub repository it is about, as `owner/name`, when no project was found for it yet.
+        /// Only from 1.0: the GitHub repository it is about, which wasn't one of the projects.
         var repository: String?
+        /// Set until it has a folder to work in.
+        var search: Search?
+    }
+
+    /// What counts while an agent's folder is being found.
+    struct Search: Codable, Sendable {
+        /// It was told to ask before it starts, and nobody has said yes yet.
+        var asksFirst = false
+        /// A person named the repository, so it may be cloned whoever owns it.
+        var isNamed = false
     }
 
     struct Outgoing: Codable, Sendable {
