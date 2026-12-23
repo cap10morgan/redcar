@@ -35,11 +35,15 @@ import Testing
         #expect(told.permissionMode == .plan && told.asksFirst && told.usesWorktree && told.model == "haiku")
     }
 
-    @Test func asksForAProjectOnlyWhenThereIsAChoice() async throws {
-        let open = try await draft(StubClaude(written()))
-        #expect(try plan(open).projectPath.isEmpty)
-        #expect(open.notes == ["Choose the project the agent should work in."])
-        #expect(try plan(await draft(StubClaude(written()), projects: [projects[0]])).projectPath == "/code/web")
+    @Test func leavesTheProjectToBeFoundUnlessOneIsNamed() async throws {
+        for projects in [projects, [projects[0]], []] {
+            let open = try await draft(StubClaude(written()), projects: projects)
+            #expect(try plan(open).projectPath.isEmpty && open.notes.isEmpty)
+        }
+        let named = try StubClaude(written(["repository": " acme/tools "]))
+        #expect(try await plan(draft(named)).projectPath == "acme/tools")
+        #expect(named.calls.count == 1 && named.calls[0].schema.contains(#""repository":{"#))
+        #expect(try await plan(draft(StubClaude(written(["project": "p1", "repository": ""])))).projectPath == "/code/web")
     }
 
     @Test func schedulesAndScripts() async throws {
@@ -65,6 +69,7 @@ import Testing
         ["event": "github", "query": "author:@me"], ["event": "schedule", "time": "25:00", "weekdays": ["mon"], "text": "x"],
         ["event": "schedule", "time": "8:30", "weekdays": [String](), "text": "x"], ["event": "script", "script": "echo", "everyMinutes": 0],
         ["action": "morningSummary"], ["text": " "], ["text": "Do {{repo}}"], ["text": "Do {{status}}"], ["project": "p9"], ["fromTrigger": "t1"],
+        ["repository": "tools"], ["repository": "https://github.com/acme/tools"], ["project": "p1", "repository": "acme/tools"],
     ] as [[String: any Sendable]])
     func noticesMistakes(changes: [String: any Sendable]) throws {
         let trigger = try JSONDecoder().decode(WrittenTrigger.self, from: Data(try written(changes).get().utf8))
@@ -78,13 +83,35 @@ import Testing
 
     @Test func revisingKeepsWhatWasNotMentioned() async throws {
         let old = Trigger(name: "Old", isOn: true, when: .jira(query: "a = b"), then: .startAgent(AgentPlan(prompt: "Do it", projectPath: "/gone", model: "opus", effort: .max, asksFirst: true)))
-        let claude = try StubClaude(written(["query": "c = d"]))
+        let claude = try StubClaude(written(["query": "c = d", "project": "p3"]))
         let new = try await draft(claude, revising: old, triggers: [old])
         #expect(new.trigger.id == old.id && new.trigger.createdAt == old.createdAt && !new.trigger.isOn)
         #expect(new.trigger.when == .jira(query: "c = d"))
         #expect(try plan(new) == AgentPlan(prompt: "Do {{key}}", projectPath: "/gone", model: "opus", effort: .max, asksFirst: true))
         #expect(claude.calls[0].prompt.contains("\"query\" : \"a = b\""))
         #expect(claude.calls[0].prompt.contains("Existing triggers:\n(none)"))
+        // A folder that is no project any more can still be kept.
+        #expect(claude.calls[0].prompt.contains("p3: gone (/gone)") && claude.calls[0].prompt.contains("\"project\" : \"p3\""))
+    }
+
+    @Test(arguments: [
+        ("/code/api", #""project" : "p2""#, ["project": "p2"], "/code/api"),
+        ("/code/api", #""project" : "p2""#, [:], ""),
+        ("/code/api", #""project" : "p2""#, ["repository": "acme/tools"], "acme/tools"),
+        ("acme/tools", #""repository" : "acme/tools""#, ["repository": "acme/tools"], "acme/tools"),
+        ("acme/tools", #""repository" : "acme/tools""#, [:], ""),
+        ("", #""text" : "Do it""#, [:], ""),
+    ])
+    func revisingShowsThePlaceAndTakesWhatClaudeMakesOfIt(before: String, shown: String, answer: [String: String], after: String) async throws {
+        let old = Trigger(name: "Old", when: .jira(query: "a = b"), then: .startAgent(AgentPlan(prompt: "Do it", projectPath: before)))
+        let claude = try StubClaude(written(answer))
+        #expect(try await plan(draft(claude, revising: old)).projectPath == after)
+        #expect(claude.calls[0].prompt.contains(shown))
+    }
+
+    @Test func aScriptMayTellMoreThanATitle() async throws {
+        let script = try await draft(StubClaude(written(["event": "script", "script": "echo", "everyMinutes": 5, "text": "Look at {{key}} in {{repo}}"])))
+        #expect(try plan(script).prompt == "Look at {{key}} in {{repo}}")
     }
 
     @Test func revisingAStandingAnswerKeepsItsScope() async throws {

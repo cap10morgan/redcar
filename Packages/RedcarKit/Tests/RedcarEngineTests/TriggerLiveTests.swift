@@ -118,6 +118,53 @@ struct TriggerLiveTests {
         #expect(plan(trigger)?.projectPath == "/code/storefront")
     }
 
+    // MARK: Where agents work
+
+    private func place(_ sentence: String, revising old: String? = nil) async throws -> (path: String?, notes: [String]) {
+        let trigger = old.map { Trigger(name: "Implement tickets", when: .jira(query: "assignee = currentUser() AND status = \"In Progress\""), then: .startAgent(AgentPlan(prompt: "Implement {{key}}: {{title}}\n{{details}}\nDon’t push.", projectPath: $0))) }
+        let draft = try await TriggerWriter().draft(sentence, revising: trigger, projects: projects, triggers: [], settings: HostSettings())
+        let path = plan(draft.trigger)?.projectPath
+        print("PLACE: \(path ?? "no agent") <- \(sentence)\n  \(query(draft.trigger))\n  NOTES: \(draft.notes)")
+        return (path, draft.notes)
+    }
+
+    @Test(arguments: [
+        ("When a ticket is assigned to me, have an agent implement it", ""),
+        ("When a customer reports a wrong invoice in Jira, let an agent find the cause", ""),
+        ("Every Monday at 9 have an agent update the dependencies of acme/tools", "acme/tools"),
+        ("When a SHOP ticket moves to In Progress, implement it in https://github.com/acme/mobile-app", "acme/mobile-app"),
+        ("When a SHOP ticket moves to In Progress, implement it in acme/billing-api", "/code/billing-api"),
+        ("When a new issue is opened in acme/tools, have an agent look into it", ""),
+        ("Implement my In Progress tickets, in whichever repo they belong to", ""),
+    ])
+    func findsOrNamesThePlace(sentence: String, expected: String) async throws {
+        let (path, notes) = try await place(sentence)
+        #expect(path == expected && !notes.contains { $0.localizedCaseInsensitiveContains("each time") })
+    }
+
+    @Test func aScriptPrintsTheRepository() async throws {
+        let trigger = try await draft("When a workflow run fails on the main branch of any repository in the acme org, have an agent find out why")
+        #expect(query(trigger).hasPrefix("script ") && query(trigger).contains("repo") && plan(trigger)?.projectPath == "")
+    }
+
+    @Test func saysThatARepositoryNeedsItsOwner() async throws {
+        let (path, notes) = try await place("Every Monday at 9 have an agent update the dependencies in the warehouse repo")
+        #expect(path == "" && notes.contains { $0.contains("warehouse") })
+    }
+
+    @Test(arguments: [
+        ("acme/tools", "only for bugs", "acme/tools"),
+        ("acme/tools", "find the project each time instead", ""),
+        ("/code/docs", "ask me before starting", "/code/docs"),
+        ("/code/gone", "use opus", "/code/gone"),
+        ("/code/docs", "work in whatever project the ticket is about", ""),
+        ("/code/docs", "use acme/tools instead", "acme/tools"),
+        ("", "only for bugs", ""),
+    ])
+    func revisingKeepsThePlace(before: String, sentence: String, after: String) async throws {
+        #expect(try await place(sentence, revising: before).path == after)
+    }
+
     // MARK: Standing answers
 
     @Test func describesAndRecognisesAQuestion() async throws {
