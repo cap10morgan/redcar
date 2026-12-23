@@ -609,7 +609,8 @@ import Testing
     // MARK: Summaries, projects, removal
 
     @Test func summariesAreWrittenOneAtATimeAndKeptThirtyDays() async throws {
-        let now = try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 3, day: 9, hour: 8, minute: 30)))
+        let calendar = Calendar(identifier: .gregorian)
+        let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 3, day: 9, hour: 8, minute: 30)))
         let host = try TestHost(now: { now }, starting: false)
         host.engine.publish(.summary(MorningSummary(date: now.addingTimeInterval(-40 * 24 * 3600), since: now, state: .ready)))
         host.engine.start()
@@ -621,7 +622,7 @@ import Testing
             #expect(host.summaries.calls.withLock { $0 } == 1)
             #expect(host.engine.state.recent.first?.kind == .summary)
             // 9 March 2026 is a Monday.
-            #expect(host.engine.state.summaries.first?.since == Calendar.current.date(from: DateComponents(year: 2026, month: 3, day: 6)))
+            #expect(host.engine.state.summaries.first?.since == calendar.date(from: DateComponents(year: 2026, month: 3, day: 6)))
             host.summaries.problem.withLock { $0 = "Claude is signed out." }
             _ = try await host.client.perform(.writeSummaryNow)
             try await host.wait("the failure") { host.engine.state.summaries.first?.state == .failed("Claude is signed out.") }

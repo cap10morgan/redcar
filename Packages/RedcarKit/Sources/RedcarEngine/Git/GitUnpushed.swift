@@ -8,8 +8,9 @@ public struct UnpushedQuestion: Sendable {
     var path: String
     var project: String
     var branch: String?
-    /// When the agent began. What was left on other branches before isn't its work.
-    var since: Date
+    /// When the agent began. What was left on other branches before isn't its work. Nil for only what is
+    /// checked out now.
+    var since: Date?
     /// What the last look found.
     var known: Agent.Unpushed?
     /// Skips the files, when only branches have moved.
@@ -59,6 +60,7 @@ extension GitWorker {
         var found = Agent.Unpushed(files: 0, commits: 0, hasRemote: true, inside: question.known?.inside ?? 0)
         let remotes = try await git.text(["remote"]).split(separator: "\n").map(String.init)
         found.hasRemote = !remotes.isEmpty
+        let shared = await git.sharedFolder()
 
         var history = Visits(), tips: [String]
         if isThere {
@@ -66,9 +68,12 @@ extension GitWorker {
             history = await git.visits(since: question.since)
             found.stashes = await git.stashes(from: history, since: question.since)
             tips = try await git.commits(named: history.branches + [question.branch].compactMap(\.self).map { "refs/heads/" + $0 }, or: history.left)
+            if question.since != nil, question.path != question.project { await memory.remember(history, at: question.path, in: shared) }
         } else {
-            // The commits outlive the folder, on the branch.
-            tips = try await git.commits(named: [question.branch].compactMap(\.self).map { "refs/heads/" + $0 }, or: [])
+            // The commits outlive the folder, on the branches that were checked out there.
+            history = await memory.visits(at: question.path, in: shared)
+            found.stashes = await git.stashes(from: history, since: question.since)
+            tips = try await git.commits(named: history.branches + [question.branch].compactMap(\.self).map { "refs/heads/" + $0 }, or: history.left)
         }
         guard !tips.isEmpty else { return found }
 
@@ -76,12 +81,11 @@ extension GitWorker {
         guard found.hasRemote else {
             // Without a remote nothing is ever pushed. What counts is what the agent did.
             var commits = Set(try await git.commits(on: tips, notOn: base.map { [$0.ref] } ?? []))
-            commits.formUnion(try await git.commits(on: tips, notOn: [], since: question.since))
+            if let since = question.since { commits.formUnion(try await git.commits(on: tips, notOn: [], since: since)) }
             found.commits = commits.count
             if isThere { found.away = try await git.count(of: commits, awayFrom: tips) }
             return found
         }
-        let shared = await git.sharedFolder()
         var pushed = await memory.pushed(in: shared, git)
         var commits = try await git.commits(on: tips, notOn: pushed)
         if !commits.isEmpty || question.doubtsRemote {
@@ -157,14 +161,16 @@ struct Visits: Sendable {
     var branches: [String] = []
     /// Commits that were checked out without a branch, and left.
     var left: [String] = []
+    /// The commit that is checked out without a branch.
+    var detached: String?
     /// Commits made here, and so on no remote before someone pushes them.
     var made: Set<String> = []
     /// Everything that was ever checked out.
     var seen: Set<String> = []
 }
 
-private extension Git {
-    func visits(since: Date) async -> Visits {
+extension Git {
+    func visits(since: Date?) async -> Visits {
         var visits = Visits(branches: ["HEAD"])
         let log = (try? await text(["log", "--walk-reflogs", "--max-count=2000", "--date=unix", "--format=%gd%x09%H%x09%gs", "HEAD", "--"])) ?? ""
         for line in log.split(separator: "\n") {
@@ -175,13 +181,13 @@ private extension Git {
             let isMove = ["checkout:", "clone:", "reset:", "branch:"].contains(where: deed.hasPrefix) || deed.contains("ast-forward") || deed.contains("(start)")
             if !isMove { visits.made.insert(sha) }
             // "HEAD@{1766433600}"
-            guard let at = parts[0].firstMatch(of: /@\{(\d+)/).flatMap({ TimeInterval($0.1) }), at >= since.timeIntervalSince1970.rounded(.down) else { continue }
+            guard let since, let at = parts[0].firstMatch(of: /@\{(\d+)/).flatMap({ TimeInterval($0.1) }), at >= since.timeIntervalSince1970.rounded(.down) else { continue }
             guard let move = deed.wholeMatch(of: /checkout: moving from (.+) to (.+)/) else { continue }
             for name in [String(move.1), String(move.2)] {
                 if name.wholeMatch(of: /[0-9a-f]{40}|[0-9a-f]{64}/) != nil { visits.left.append(name) } else { visits.branches.append("refs/heads/" + name) }
             }
         }
-        if let now = await currentBranch() { visits.branches.append("refs/heads/" + now) }
+        if let now = await currentBranch() { visits.branches.append("refs/heads/" + now) } else { visits.detached = await commit("HEAD") }
         // Git is on no branch in the middle of these, but goes back to one.
         if let own = try? await text(["rev-parse", "--absolute-git-dir"]) {
             for file in ["rebase-merge/head-name", "rebase-apply/head-name", "BISECT_START"] {
@@ -195,7 +201,8 @@ private extension Git {
     }
 
     /// Stashes belong to the whole repository. Those made here say so by their branch, or by the commit they start from.
-    func stashes(from visits: Visits, since: Date) async -> Int {
+    func stashes(from visits: Visits, since: Date?) async -> Int {
+        guard let since else { return 0 }
         let list = (try? await text(["stash", "list", "--format=%ct%x09%P%x09%gs"])) ?? ""
         return list.split(separator: "\n").count { line in
             let parts = line.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
@@ -208,6 +215,9 @@ private extension Git {
         }
     }
 
+}
+
+private extension Git {
     /// The commits that those of `names` that exist are at, and those of `others` that do.
     func commits(named names: [String], or others: [String]) async throws -> [String] {
         let wanted = Array(Set(names)).sorted() + others
@@ -289,12 +299,15 @@ extension Git {
 }
 
 /// What Redcar has learned about commits that git keeps no record of: that a remote has them, or that they
-/// were merged by squashing. Kept in a file, because a remote can only be asked about its newest commits.
+/// were merged by squashing. Also what goes with a worktree's folder. Kept in a file, because a remote can only be
+/// asked about its newest commits.
 actor RemoteMemory {
     struct Repository: Codable {
         var pushed: [String] = []
         /// Records of remote branches that no longer exist, and the commit each was at.
         var gone: [String: String] = [:]
+        /// The branches and commits that were checked out in each worktree, by its path. Its own log goes with the folder.
+        var visited: [String: [String]]?
     }
 
     private let file: URL?
@@ -323,7 +336,26 @@ actor RemoteMemory {
         var excluded: [String] = []
         // Someone may have pushed that branch again.
         for (ref, sha) in known.gone where await git.commit(ref) == sha { excluded.append("--exclude=" + ref.trimmingPrefix("refs/remotes/")) }
-        return excluded + ["--remotes"] + known.pushed
+        // Git cleans away commits that are on no branch any more, and then fails when it is given one.
+        let pushed = known.pushed.isEmpty ? [] : (try? await git.commits(named: [], or: known.pushed)) ?? known.pushed
+        return excluded + ["--remotes"] + pushed
+    }
+
+    func visits(at path: String, in shared: String) -> Visits {
+        let known = repositories[shared]?.visited?[path] ?? []
+        return Visits(branches: known.filter { $0.hasPrefix("refs/") }, left: known.filter { !$0.hasPrefix("refs/") })
+    }
+
+    func remember(_ visits: Visits, at path: String, in shared: String) {
+        let known = visits.branches.filter { $0 != "HEAD" }.sorted() + Set(visits.left + [visits.detached].compactMap(\.self)).sorted()
+        guard repositories[shared]?.visited?[path] != known else { return }
+        repositories[shared, default: .init()].visited = (repositories[shared]?.visited ?? [:]).merging([path: known]) { $1 }
+        save()
+    }
+
+    func forgetVisits(at path: String, in shared: String) {
+        guard repositories[shared]?.visited?.removeValue(forKey: path) != nil else { return }
+        save()
     }
 
     func remember(_ commits: Set<String>, in shared: String) {

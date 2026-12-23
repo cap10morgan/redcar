@@ -75,23 +75,27 @@ extension GitWorker {
     /// The report without what it tells the user about committing, pushing and pull requests: "I did not push
     /// or open a PR." is no longer true once anyone else reads it.
     static func withoutTalkOfShipping(_ report: String) -> String {
+        // The product may push and commit things too, so who did it or where to must sound like git.
         let shipping = [
-            /(?:\b(?:not|nothing|never|without)|n['’]t)\b.{0,30}\b(?:pushed|pushing|push(?= or\b| it\b| them\b| this\b| anything\b| the branch\b| yet\b| to\b|[.,;)]|$)|(?:open|opened|opening|create|created|creating)\b.{0,12}\b(?:pull request|PR))\b/,
+            /(?:\b(?:not|nothing|never|without)|n['’]t)\b.{0,30}\b(?:open|opened|opening|create|created|creating)\b.{0,12}\b(?:pull request|PR)\b/,
+            /(?:\b(?:I|branch|origin|remote|commits?|committed|pull request|PR)\b.{0,60}|^\W*(?:(?:it|this|(?:the |all |my )?(?:changes?|work|code|fix))\b.{0,12})?)(?:\b(?:not|nothing|never|without)|n['’]t)\b.{0,30}\bpush(?:ed|ing)?(?= or\b| and\b| it\b| them\b| this\b| anything\b| any of\b| yet\b| anywhere\b| the (?:branch|changes?|commits?|work)\b| to (?:origin|the remote|a remote|any remote|GitHub|main|master|`|redcar\/)|[.,;:!)]|\s*$)/,
+            /\bnothing (?:is|was|has been) pushed(?= yet\b| or\b| anywhere\b| to (?:origin|the remote|a remote|any remote|GitHub)\b|[.,;:!)]|\s*$)/,
             /\bno (?:pull request|PR)\b/,
-            /\bcommitted\b.{0,20}\b(?:as|on|to|in) (?:`|redcar\/|the branch\b|one commit\b|[0-9a-f]{7,40}\b)/,
-            /\b(?:work|changes?|everything|it|all)\b.{0,12}\b(?:is|are|was|were|been|['’]s) committed\b/,
+            /\bcommitted\b.{0,20}\b(?:(?:as|on) `|(?:as|on|to|in) (?:`?redcar\/|the branch\b|one commit\b|`?[0-9a-f]{7,40}\b))/,
+            /\b(?:work|changes?|everything|it|all)\b.{0,12}\b(?:is|are|was|were|been|['’]s) committed(?= but\b| locally\b| here\b| (?:on|to) (?:the|this|a|its|my) (?:[\w-]+ )?branch\b| in (?:\w+ )?(?:separate )?commits?\b|[.;:!)]|\s*$)/,
             /\bI(?:['’]ve| have)? committed\b/,
-            /\b(?:ready|want me|should I|shall I|you can|let me know|whenever you|when you)\b.{0,60}\b(?:push|pull request|PR)\b/,
+            /\b(?:ready|want me|should I|shall I|you can|let me know|when(?:ever)? you(?: are|['’]re| want| like| say))\b.{0,60}\b(?:push(?= it\b| them\b| this\b| or\b| and\b| the (?:branch|changes?|commits?)\b| to (?:origin|the remote|GitHub)\b| when| if\b|[.,;:!?)]|\s*$)|(?:pull request|PR)\b)/,
         ].map { $0.ignoresCase() }
         var isCode = false
         let lines = report.components(separatedBy: "\n").compactMap { line -> String? in
             if line.trimmingCharacters(in: .whitespaces).hasPrefix("```") { isCode.toggle(); return line }
-            guard !isCode, shipping.contains(where: line.contains) else { return line }
-            var kept = ""
+            guard !isCode else { return line }
+            var kept = "", isWhole = true
             line.enumerateSubstrings(in: line.startIndex..., options: [.bySentences, .localized]) { sentence, _, _, _ in
-                if let sentence, !shipping.contains(where: sentence.contains) { kept += sentence }
+                guard let sentence else { return }
+                if shipping.contains(where: sentence.contains) { isWhole = false } else { kept += sentence }
             }
-            return kept.contains(/\w/) ? kept.replacing(/\s+$/, with: "") : nil
+            return isWhole ? line : kept.contains(/\w/) ? kept.replacing(/\s+$/, with: "") : nil
         }
         return lines.joined(separator: "\n").replacing(/\n{3,}/, with: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
     }

@@ -267,6 +267,18 @@ import Testing
         }
     }
 
+    @Test func anUnreachableClaudeIsSaidToBe() async throws {
+        try await withHost(TestHost()) { host in
+            let id = try await host.start("offline 3")
+            try await host.wait("the news") { host.agent(id).activity == "Can’t reach Claude, trying again (3 of 10)" }
+            let once = try await host.start("offline 1")
+            try await host.wait("the prompt to be read") { host.said.contains("offline 1") }
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(!host.agent(once).activity.contains("reach"))
+            for id in [id, once] { _ = try await host.client.perform(.stop(id)) }
+        }
+    }
+
     @Test func aMissingConversationIsSaidPlainlyAndOffersNothing() async throws {
         let host = try TestHost()
         let id = try await host.start("say Hello")
@@ -284,7 +296,10 @@ import Testing
             #expect(host.agent(id).outcome?.contains("no longer has this conversation") == true)
             #expect(host.agent(id).claudeSession == nil)
             await #expect(throws: HostError.self) { _ = try await host.client.perform(.resume(id)) }
+            // Its process takes a moment to end.
             await #expect(throws: HostError.self) { try await host.say(id, "say Again") }
+            try await host.wait("the process to end") { (try? host.session(id).isLive) == false }
+            #expect(host.agent(id).outcome?.contains("no longer has this conversation") == true)
         }
     }
 

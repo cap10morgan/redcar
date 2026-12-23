@@ -174,6 +174,26 @@ import Testing
         await #expect(throws: (any Error).self) { try await look(box, second.path, second.branch) }
     }
 
+    /// On branches Redcar didn't make, or on none. The folder's own log, which says so, is gone with it.
+    @Test(arguments: [true, false]) func workOnAnotherBranchOutlivesTheFolderToo(onBranch: Bool) async throws {
+        let box = try await GitSandbox().makeShop()
+        let file = URL(filePath: box.root + "/memory.json"), worker = GitWorker(environment: box.environment, memory: file, pause: .zero)
+        let tree = try await worktree(box)
+        try await box.git("switch", "-q", onBranch ? "-cgift-cards" : "--detach", in: tree.path)
+        try box.write("put away", to: "list.txt", in: tree.path)
+        if onBranch { try await box.git("stash", in: tree.path) } else { try await box.git("checkout", "-q", "list.txt", in: tree.path) }
+        try await box.git("commit", "-q", "--allow-empty", "-m", "Work", in: tree.path)
+        #expect(try await look(box, tree.path, tree.branch, worker: worker) == .init(files: 0, commits: 1, stashes: onBranch ? 1 : 0))
+        try await box.git("worktree", "remove", tree.path)
+        #expect(try await look(box, tree.path, tree.branch, worker: worker) == .init(files: 0, commits: 1, stashes: onBranch ? 1 : 0))
+        let later = GitWorker(environment: box.environment, memory: file, pause: .zero)
+        #expect(try await look(box, tree.path, tree.branch, worker: later)?.commits == 1, "also after a restart")
+        guard onBranch else { return }
+        try await box.git("push", "-q", "origin", "gift-cards")
+        try await box.git("stash", "drop")
+        #expect(try await look(box, tree.path, tree.branch, worker: later)?.isEmpty == true)
+    }
+
     @Test func workLeftElsewhereCounts() async throws {
         let box = try await GitSandbox().makeShop()
         try await box.git("commit", "-q", "--allow-empty", "-m", "Old", in: box.shop)

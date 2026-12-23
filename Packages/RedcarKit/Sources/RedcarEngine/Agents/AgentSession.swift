@@ -76,6 +76,8 @@ final class AgentSession {
     // The running process, if any. All of this is meaningless once it ends.
     private var process: ClaudeProcess?
     private var listening: Task<Void, Never>?
+    /// Ends the process of a Redcar that was cut off. Until that is done, no other may start.
+    private var endingLeftover: Task<Void, Never>?
     private var launching: Task<Void, Never>?
     private var isTurnOpen = false
     /// Claude Code said it has nothing left to do.
@@ -101,6 +103,8 @@ final class AgentSession {
     private var lastText = ""
     private var backgroundTasks: [ClaudeMessage.BackgroundTask] = []
     private var checkBacks = CheckBacks()
+    /// Something in the background is done, which Claude may take a turn for by itself.
+    private var backgroundHasNews = false
     private var limit: ClaudeMessage.Limit?
     private var contextTokens: Double?
     private var contextModel: String?
@@ -149,6 +153,14 @@ final class AgentSession {
         syncQueuedMessages()
         if let request = agent.request { answerWasSought(requestID: request.id) }
         update(touching: false) { $0.isScheduled = nil }
+        // With a copy of these files, it may be at work for the Redcar that has the originals.
+        if let leftover = work.process, leftover.isOrphan {
+            endingLeftover = Task { [weak self] in
+                await leftover.end()
+                self?.work.process = nil
+                self?.save()
+            }
+        }
         guard agent.state == .working else { return }
         update {
             $0.state = .stopped
@@ -270,6 +282,7 @@ final class AgentSession {
     }
 
     private func launch() async {
+        await endingLeftover?.value
         guard !Task.isCancelled else { return }
         do {
             if let start = work.start, !start.isInTranscript {
@@ -355,6 +368,8 @@ final class AgentSession {
             environment: environment, folder: agent.workingPath
         ))
         self.process = process
+        work.process = KnownProcess(process.processID)
+        save()
         forgetProcessState()
         listening = Task { [weak self] in
             for await event in process.events {
@@ -383,6 +398,7 @@ final class AgentSession {
         reports = [:]
         blockCounts = [:]
         backgroundTasks = []
+        backgroundHasNews = false
         checkBacks = CheckBacks()
         limit = nil
         reportedTotalCost = 0
@@ -404,7 +420,7 @@ final class AgentSession {
     /// Sends a message now, or lines it up behind the work in progress.
     private func send(_ text: String, images: [Data] = [], from actor: Requester) {
         // What it asked before Redcar was restarted is still to be answered, and the message comes after that.
-        let isAsking = agent.state == .waiting && prompts.isEmpty && work.openQuestion == nil && agent.request?.isAnsweredByChoice == true
+        let isAsking = agent.state == .waiting && prompts.isEmpty && agent.request?.isAnsweredByChoice == true
         let isBusy = isTurnOpen || agent.state == .queued || isAsking
         // The opening prompt comes first, if it hasn't been shown yet.
         let showsNow = !isBusy && work.start?.isInTranscript != false
@@ -513,7 +529,8 @@ final class AgentSession {
         guard let requestID else {
             guard case .text(let text, let images) = reply else { throw gone }
             guard !text.trimmed.isEmpty || !images.isEmpty else { throw HostError("Write a message first.") }
-            guard canContinue || isLive else {
+            // A process that has just said so may take a moment to end.
+            guard canContinue || isTurnOpen else {
                 throw HostError("Claude Code no longer has this conversation, so it can’t be continued. Start a new agent instead.")
             }
             personSpoke(actor)
@@ -778,6 +795,7 @@ final class AgentSession {
         save()
         process?.terminate()
         await listening?.value
+        await endingLeftover?.value
         // A half-made worktree is taken back or finished, and remembered. Not for ever: git may be
         // waiting for a network that isn't there.
         await launching?.wait(atMost: .seconds(15))
@@ -895,6 +913,9 @@ final class AgentSession {
         case .limit(let limit):
             self.limit = limit
             if !limit.isReached { update(touching: false) { $0.limitedUntil = nil } }
+        case .retrying(let attempt, let most):
+            // Once is nothing to worry anyone with.
+            if attempt > 1 { showActivity("Can’t reach Claude, trying again (\(attempt) of \(most))") }
         case .backgroundTasks(let tasks): receive(tasks)
         case .compacted:
             contextTokens = nil
@@ -910,6 +931,7 @@ final class AgentSession {
         isIdle = false
         idleTimer?.cancel()
         guard !isTurnOpen else { return }
+        if !backgroundHasNews { checkBacks.claudeCameBack(now: now()) }
         beginTurn()
         // Nobody spoke to it, so what it asked stays open.
         if prompts.isEmpty, work.openQuestion == nil { setWorking("Thinking") }
@@ -918,6 +940,7 @@ final class AgentSession {
     private func beginTurn() {
         guard !isTurnOpen else { return }
         isTurnOpen = true
+        backgroundHasNews = false
         turnNumber += 1
         lastText = ""
     }
@@ -1054,6 +1077,7 @@ final class AgentSession {
     }
 
     private func receive(_ tasks: [ClaudeMessage.BackgroundTask]) {
+        if tasks.count < backgroundTasks.count { backgroundHasNews = true }
         backgroundTasks = tasks
         guard tasks.isEmpty else { return }
         if isTurnOpen, lastResult != nil {
@@ -1253,6 +1277,7 @@ final class AgentSession {
         let wasEnding = endsAfterTurn
         let result = lastResult
         process = nil
+        work.process = nil
         listening = nil
         idleTimer?.cancel()
         inFlight = []
@@ -1260,6 +1285,7 @@ final class AgentSession {
         checkBacks = CheckBacks()
         for id in Array(controls.keys) { finishControl(id, .failure(HostError("Claude Code quit before it could do that."))) }
         guard !isQuitting else { return }
+        save()
         showCheckBacks()
         defer { owner?.processEnded(self) }
 

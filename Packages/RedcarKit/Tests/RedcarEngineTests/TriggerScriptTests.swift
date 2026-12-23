@@ -37,6 +37,11 @@ import Testing
             try await ScriptSource().items("echo a | grep b | cat")
         }
         #expect(try await ScriptSource().items("echo a | { grep b || true; } | cat").isEmpty)
+        // What works in Terminal, and what to write instead.
+        await #expect(throws: CheckFailure("The script failed because something like head or grep -m stopped reading before the command ahead of it was done. Use sed, which reads to the end: sed -n 1p instead of head -1.")) {
+            try await ScriptSource().items(#"yes '{"id":"a"}' | head -1 | cat"#)
+        }
+        #expect(try await ScriptSource().items("i=0; while [ $i -lt 20000 ]; do echo '{\"id\":\"a\"}'; i=$((i+1)); done | sed -n 1p | cat").count == 1)
     }
 
     /// Something left running would otherwise keep the check open for as long as it lives.

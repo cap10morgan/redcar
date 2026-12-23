@@ -52,6 +52,8 @@ struct PendingWork: Codable, Sendable {
     var folderRequest: FolderRequest?
     /// Its place in the queue, while queued.
     var queuedAt: Date?
+    /// Its Claude Code, while that runs. If Redcar is cut off, it goes on until its turn is over.
+    var process: KnownProcess?
 
     struct Start: Codable, Sendable {
         var prompt: String

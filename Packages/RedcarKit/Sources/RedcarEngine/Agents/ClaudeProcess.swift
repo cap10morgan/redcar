@@ -32,7 +32,8 @@ public struct ClaudeLauncher: Sendable {
 /// One `claude -p` process with its stdin held open: it serves many turns.
 ///
 /// `events` gives every message in the order it was printed and then exactly one `.exited`.
-/// Closing Redcar, however it happens, closes stdin, and Claude Code then ends by itself.
+/// Closing Redcar, however it happens, closes stdin, and Claude Code then ends by itself, but not before its turn
+/// is over. `KnownProcess.end` is for one that is still at it when Redcar opens again.
 final class ClaudeProcess: Sendable {
     enum Event: Sendable {
         case message(ClaudeMessage)
@@ -151,33 +152,62 @@ final class ClaudeProcess: Sendable {
     }
 }
 
+/// A process told apart from a later one that got the same number.
+struct KnownProcess: Codable, Hashable, Sendable {
+    var pid: pid_t
+    var started: UInt64
+
+    /// Nil if there is none.
+    init?(_ pid: pid_t) {
+        guard let info = Self.info(pid) else { return nil }
+        self.pid = pid
+        started = info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec
+    }
+
+    var isRunning: Bool { KnownProcess(pid) == self }
+    /// Whether what started it is gone, and launchd has taken it over.
+    var isOrphan: Bool { isRunning && Self.info(pid)?.pbi_ppid == 1 }
+
+    private static func info(_ pid: pid_t) -> proc_bsdinfo? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        return proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size ? info : nil
+    }
+
+    func kill(_ signal: Int32 = SIGKILL) {
+        if isRunning { _ = Darwin.kill(pid, signal) }
+    }
+
+    /// Asks it to end, then insists, and returns when it and everything it started are gone.
+    func end(insistAfter grace: Duration = .seconds(4)) async {
+        guard isRunning else { return }
+        let family = ProcessFamily()
+        family.remember(descendantsOf: pid)
+        kill(SIGTERM)
+        let end = ContinuousClock.now + grace
+        while isRunning, ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(20)) }
+        family.killRoot()
+        family.killSurvivors()
+    }
+}
+
 /// A process that was told to end, and its descendants at that moment. Tools Claude runs are put in
 /// groups of their own, so killing Claude alone, or its group, would leave them behind.
 private final class ProcessFamily: Sendable {
-    private struct Member: Sendable {
-        var pid: pid_t
-        /// Told apart from a later process that got the same number.
-        var started: UInt64
-
-        func kill() {
-            if ProcessFamily.startTime(of: pid) == started { _ = Darwin.kill(pid, SIGKILL) }
-        }
-    }
-
-    private let members = Mutex<(root: Member?, others: [Member])>((nil, []))
+    private let members = Mutex<(root: KnownProcess?, others: [KnownProcess])>((nil, []))
 
     func remember(descendantsOf root: pid_t) {
         var pending = [root]
         var seen: Set<pid_t> = [root]
-        var found: [Member] = []
+        var found: [KnownProcess] = []
         while let parent = pending.popLast() {
             for child in Self.children(of: parent) where seen.insert(child).inserted {
                 pending.append(child)
-                if let started = Self.startTime(of: child) { found.append(Member(pid: child, started: started)) }
+                if let child = KnownProcess(child) { found.append(child) }
             }
         }
         members.withLock { members in
-            members.root = Self.startTime(of: root).map { Member(pid: root, started: $0) }
+            members.root = KnownProcess(root)
             members.others += found
         }
     }
@@ -194,13 +224,6 @@ private final class ProcessFamily: Sendable {
             if count < capacity { return pids.prefix(count).filter { $0 > 0 } }
             capacity *= 4
         }
-    }
-
-    private static func startTime(of pid: pid_t) -> UInt64? {
-        var info = proc_bsdinfo()
-        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
-        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
-        return info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec
     }
 }
 

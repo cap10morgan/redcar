@@ -14,6 +14,10 @@ struct ScriptSource: Sendable {
     func items(_ script: String) async throws -> [FoundItem] {
         let output = try await run(script)
         guard output.succeeded else {
+            // SIGPIPE. What it printed may be only a part: with `set -e` it ends right there.
+            if output.status == 128 + SIGPIPE {
+                throw CheckFailure("The script failed because something like head or grep -m stopped reading before the command ahead of it was done. Use sed, which reads to the end: sed -n 1p instead of head -1.")
+            }
             let words = output.errorText.split(whereSeparator: \.isNewline).last.map { PromptTemplate.oneLine(String($0), limit: 200) }
                 ?? (output.status == 1 && script.contains("grep") ? "grep fails when it finds nothing. If that is fine, use { grep … || true; }." : nil)
             let reason = words.map { ": \($0)" } ?? "."

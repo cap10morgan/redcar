@@ -281,8 +281,20 @@ import Testing
         let kept = [
             "The cache does not push stale rows to clients. Orders are committed in one transaction.",
             "Reviewers can’t see closed pull requests in the list any more.",
+            "Fixed the outbox: an event was not pushed to the queue when it was full.",
+            "I made sure an event isn’t pushed to the queue twice. Without a network nothing is pushed to the phone.",
+            "All changes are committed in one transaction, so a crash can’t leave half an order.",
+            "Customers can turn reminders off. You can now choose which push notifications to get.",
+            "When you push the Save button, the order is stored.",
         ]
         #expect(kept.map(body) == kept)
+        let dropped = [
+            "Nothing was pushed.", "Not pushed yet.", "I have not committed or pushed anything.", "The branch isn’t pushed.", "It’s committed on `redcar/x`, but not pushed.",
+            "All changes are committed.", "The work is committed in two commits.", "I committed the change.", "There is no PR yet.", "I haven’t opened a pull request.",
+            "Ready to push when you are.", "Let me know if I should push it.", "You can push to origin now.", "When you’re ready, I can open a PR.", "The change was never pushed to origin.",
+        ]
+        #expect(dropped.filter { body($0) != "" } == [])
+        #expect(body("The tests pass. Nothing was pushed. Refunds work.") == "The tests pass. Refunds work.")
     }
 
     // MARK: Pull requests
@@ -342,6 +354,9 @@ import Testing
         #expect(await open()?.contains("brew install gh") == true)
         try stubGitHub(box, "To get started with GitHub CLI, please run:  gh auth login", status: 4)
         #expect(await open()?.hasPrefix("Sign in to GitHub first") == true)
+        // Signing in again wouldn't help.
+        try stubGitHub(box, "none of the git remotes configured for this repository point to a known GitHub host. To tell gh about a new GitHub host, please use `gh auth login`", status: 1)
+        #expect(await open()?.hasPrefix("This project’s origin isn’t on GitHub") == true)
         try stubGitHub(box, "pull request create failed: No commits between main and redcar/x", status: 1)
         #expect(await open() == "GitHub didn’t create the pull request.\n\npull request create failed: No commits between main and redcar/x")
     }
