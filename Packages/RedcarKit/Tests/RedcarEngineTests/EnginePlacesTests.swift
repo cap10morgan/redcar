@@ -2,6 +2,7 @@
 import Foundation
 @testable import RedcarEngine
 import RedcarModel
+import Synchronization
 import Testing
 
 /// Agents that are made without a folder: how it is found, asked for or cloned.
@@ -98,12 +99,19 @@ import Testing
             try await host.wait(first, .waiting)
             try await host.reply(first, .start(in: .folder(host.project)))
             try await host.wait(first, .finished)
-            #expect(host.agent(first).projectReason == nil)
+            #expect(host.agent(first).projectReason == "You chose it.")
             let asked = host.chooser.behaviour.prompts.count
             let second = try fire(host, trigger, event)
             try await host.wait(second, .finished)
             #expect(host.agent(second).projectPath == host.project && host.agent(second).projectReason == "It’s the one you picked for this trigger before.")
             #expect(host.chooser.behaviour.prompts.count == asked)
+            // Something else to do may belong somewhere else.
+            var other = trigger
+            other.then = .startAgent(AgentPlan(prompt: "say Something else", projectPath: "", usesWorktree: false))
+            try await host.add(other)
+            try await host.wait(try fire(host, other, event), .waiting)
+            #expect(host.chooser.behaviour.prompts.count == asked + 1)
+            try await host.add(trigger)
             // Gone, so it has to be found again.
             try FileManager.default.removeItem(atPath: host.project)
             try await host.wait(try fire(host, trigger, event), .waiting)
@@ -166,7 +174,89 @@ import Testing
         }
     }
 
+    /// Wherever the projects are.
+    @Test func aCloneInAUsualFolderIsFound() async throws {
+        try await withHost(TestHost()) { host in
+            let shop = try host.checkout("home/dev/corner-shop", "sam/corner-shop")
+            _ = try await host.client.perform(.addProject(path: try host.checkout("home/work/website", "acme/website")))
+            host.repositories.set { $0.reachable = [Repository(name: "sam/corner-shop")] }
+            let id = try fire(host, try await host.add(trigger()), ticket(repo: "sam/corner-shop"))
+            try await host.wait(id, .finished)
+            #expect(host.agent(id).projectPath == shop && host.repositories.behaviour.cloned.isEmpty)
+        }
+    }
+
+    @Test func theSameNameOnAnotherServerIsAnotherRepository() async throws {
+        try await withHost(TestHost()) { host in
+            let elsewhere = try host.checkout("home/dev/corner-shop", "git.acme.example/acme/shop")
+            host.repositories.set { $0.reachable = [Repository(name: "acme/shop")] }
+            let trigger = try await host.add(trigger())
+            func event(_ host: String) -> TriggerEvent { .init(id: host, title: "Fix the cart", url: URL(string: "https://\(host)/acme/shop/pull/3"), fields: ["key": "shop#3", "repo": "acme/shop"], summary: "Pull request") }
+            let there = try fire(host, trigger, event("git.acme.example"))
+            try await host.wait(there, .finished)
+            #expect(host.agent(there).projectPath == elsewhere && host.chooser.behaviour.prompts.isEmpty && host.repositories.behaviour.cloned.isEmpty)
+            let id = try fire(host, trigger, event("github.com"))
+            try await host.wait(id, .finished)
+            #expect(host.agent(id).projectPath != elsewhere && host.repositories.behaviour.cloned == ["acme/shop"])
+        }
+    }
+
+    @Test func gitHubIsAskedForNewNamesOnceAndTogether() async throws {
+        try await withHost(TestHost()) { host in
+            let paths = try (1...25).map { try host.checkout("home/dev/r\($0)", "acme/r\($0)") }
+            for path in paths + [try host.checkout("home/dev/other", "gitlab.com/acme/other")] { _ = try await host.client.perform(.addProject(path: path)) }
+            host.git.set { $0.currentRepositories = Dictionary(uniqueKeysWithValues: paths.map { ($0, "acme/r") }); $0.currentRepositories[paths[8]] = "acme/new" }
+            let trigger = try await host.add(trigger())
+            let ids = try (1...3).map { try fire(host, trigger, ticket($0, repo: "Acme/New")) }
+            for id in ids { try await host.wait(id, .finished) }
+            #expect(ids.allSatisfy { host.agent($0).projectPath == paths[8] })
+            #expect(host.git.behaviour.named.sorted() == paths.sorted() && (2...8).contains(host.git.behaviour.mostNaming))
+        }
+    }
+
     // MARK: Cloning
+
+    /// One agent looks at what is on this Mac while the clone for another gets done.
+    @Test func aCloneThatEndsWhileAnotherAgentLooksIsUsed() async throws {
+        try await withHost(TestHost()) { host in
+            try host.checkout("home/dev/website", "acme/website")
+            host.repositories.set { $0.reachable = [Repository(name: "acme/tools")]; $0.isHeld = true }
+            let trigger = try await host.add(trigger()), first = try fire(host, trigger, ticket(1, repo: "acme/tools"))
+            try await host.wait("the clone") { host.repositories.behaviour.cloned.count == 1 }
+            // What was found before is kept for a moment.
+            host.engine.searches.folders.forget()
+            let looks = host.repositories.behaviour.searched.count
+            host.repositories.set { $0.isLooking = true }
+            let second = try fire(host, trigger, ticket(2, repo: "acme/tools"))
+            try await host.wait("the look") { host.repositories.behaviour.searched.count > looks }
+            host.repositories.set { $0.isHeld = false }
+            try await host.wait(first, .finished)
+            host.repositories.set { $0.isLooking = false }
+            try await host.wait(second, .finished)
+            #expect(host.repositories.behaviour.cloned == ["acme/tools"] && host.agent(second).projectPath == host.agent(first).projectPath)
+            #expect(try await notes(host, second).isEmpty)
+        }
+    }
+
+    @Test(arguments: [false, true]) func theReasonOutlivesAFailedClone(byHand: Bool) async throws {
+        try await withHost(TestHost()) { host in
+            host.repositories.set { $0.reachable = [Repository(name: "acme/tools")]; $0.cloneProblem = "The disk is full." }
+            host.chooser.set { $0.place = "acme/tools" }
+            let id = try fire(host, try await host.add(trigger()), ticket())
+            try await host.wait(id, .waiting)
+            if byHand {
+                _ = try await host.client.perform(.addProject(path: try host.checkout("elsewhere/tools", "acme/tools")))
+            } else {
+                host.repositories.set { $0.cloneProblem = nil }
+                _ = try await host.client.perform(.stop(id))
+                _ = try await host.client.perform(.resume(id))
+            }
+            try await host.wait(id, .finished)
+            #expect(host.agent(id).projectReason == "The ticket is about the cart.")
+            guard case .agent(let new) = try await host.client.perform(.startOver(id, in: .folder(host.project))) else { Issue.record("No agent"); return }
+            try await host.wait(new, .finished)
+        }
+    }
 
     @Test func aRepositoryOfTheUsersIsClonedOnceForAll() async throws {
         try await withHost(TestHost()) { host in
@@ -209,8 +299,8 @@ import Testing
             let trigger = try await host.add(trigger())
             let ids = try (1...3).map { try fire(host, trigger, ticket($0, repo: "acme/tools")) }
             for id in ids { try await host.wait(id, .waiting) }
-            #expect(question(host, ids[0])?.why == "acme/tools isn’t on this Mac, and it isn’t one of yours. Clone it?")
-            #expect(question(host, ids[0])?.suggestions.map(\.place) == [.repository("acme/tools")])
+            #expect(question(host, ids[0])?.why == "acme/tools isn’t on Test Mac, and it isn’t one of yours. Clone it?")
+            #expect(question(host, ids[0])?.suggestions == [.init(.repository("acme/tools"), detail: "Clones it into \((host.root.path as NSString).abbreviatingWithTildeInPath), then starts")])
             #expect(host.agent(ids[0]).projectPath == "acme/tools" && host.repositories.behaviour.cloned.isEmpty)
             await #expect(throws: HostError.self) { try await host.reply(ids[0], .allow) }
             try await host.reply(ids[2], .deny(reason: nil))
@@ -218,7 +308,7 @@ import Testing
 
             try await host.reply(ids[0], .start(in: .repository("acme/tools")))
             try await host.wait(ids[0], .finished)
-            #expect(host.agent(ids[0]).projectPath == host.root.path + "/tools" && host.agent(ids[0]).projectReason == nil)
+            #expect(host.agent(ids[0]).projectPath == host.root.path + "/tools" && host.agent(ids[0]).projectReason == "You chose it.")
             // Now that it is there, the other one has nothing left to ask.
             try await host.wait(ids[1], .finished)
             #expect(host.repositories.behaviour.cloned == ["acme/tools"] && host.agent(ids[2]).state == .stopped)
@@ -374,14 +464,15 @@ import Testing
         }
     }
 
-    @Test func repositoriesThatAreProjectsAreLeftOut() async throws {
+    @Test func whatIsOnThisMacIsOfferedAsAFolder() async throws {
         try await withHost(TestHost()) { host in
             _ = try await host.client.perform(.addProject(path: host.project))
             host.git.set { $0.repositories = [host.project: ["sam/shop", "acme/shop"]] }
-            try host.checkout("tools", "acme/tools")
+            let tools = try host.checkout("tools", "acme/tools"), notes = try host.checkout("home/dev/notes")
             host.repositories.set { $0.reachable = ["acme/new", "Acme/Shop", "acme/tools", "sam/shop"].map { Repository(name: $0) } }
-            #expect(try await host.client.perform(.loadRepositories) == .repositories([Repository(name: "acme/new"), Repository(name: "acme/tools")]))
+            #expect(try await host.client.perform(.loadRepositories) == .repositories([Repository(name: "acme/new")]))
             host.repositories.set { $0.offline = 1 }
+            #expect(try await host.client.perform(.loadFolders) == .folders([tools, notes]))
             await #expect(throws: HostError("Couldn’t reach GitHub.")) { _ = try await host.client.perform(.loadRepositories) }
         }
     }
@@ -404,7 +495,7 @@ import Testing
             // Yes, but over there.
             try await host.reply(second, .start(in: .folder(website)))
             try await host.wait(second, .finished)
-            #expect(host.agent(second).projectPath == website && host.agent(second).projectReason == nil)
+            #expect(host.agent(second).projectPath == website && host.agent(second).projectReason == "You chose it.")
             #expect(host.engine.choices.map(\.insteadOf) == [shop] && host.engine.choices.map(\.place) == [website])
 
             // Cloning waits for the yes too.
@@ -566,11 +657,11 @@ import Testing
             try await host.wait(id, .stopped)
             try await host.wait("the work there") { host.agent(new).activity == "Running the tests" }
             let old = host.agent(id), agent = host.agent(new)
-            #expect(agent.projectPath == website && agent.projectReason == nil && agent.title == old.title && agent.reason == old.reason && agent.permissionMode == .plan)
+            #expect(agent.projectPath == website && agent.projectReason == "You chose it." && agent.title == old.title && agent.reason == old.reason && agent.permissionMode == .plan)
             #expect(host.said == ["slow", "slow"] && old.projectPath == shop)
             #expect(host.engine.choices.map(\.insteadOf) == [shop] && host.engine.choices.map(\.key) == ["SHOP-148"])
-            // Once is enough, and this one is where a person put it.
-            for id in [id, new] { await #expect(throws: HostError.self) { _ = try await host.client.perform(.startOver(id, in: .folder(host.project))) } }
+            // Once is enough.
+            await #expect(throws: HostError.self) { _ = try await host.client.perform(.startOver(id, in: .folder(host.project))) }
             _ = try await host.client.perform(.stop(new))
             try await host.wait(new, .stopped)
 
@@ -579,6 +670,45 @@ import Testing
             try await host.wait("the next") { host.agent(next).state == .working }
             #expect(host.chooser.behaviour.prompts.last?.contains("- SHOP-148 Fix the cart (same trigger): 1, corrected from 2") == true)
             _ = try await host.client.perform(.stop(next))
+        }
+    }
+
+    @Test func aWrongAnswerCanBeTakenBack() async throws {
+        try await withHost(TestHost()) { host in
+            let shop = try host.checkout("home/dev/shop", "acme/shop"), website = try host.checkout("home/dev/website", "acme/website"), tools = try host.checkout("home/dev/tools", "acme/tools")
+            let trigger = try await host.add(trigger()), other = try fire(host, trigger, ticket(1)), id = try fire(host, trigger, ticket())
+            for (id, place) in [(other, shop), (id, shop)] {
+                try await host.wait(id, .waiting)
+                try await host.reply(id, .start(in: .folder(place)))
+                try await host.wait(id, .finished)
+            }
+            guard case .agent(let second) = try await host.client.perform(.startOver(id, in: .folder(website))) else { Issue.record("No agent"); return }
+            try await host.wait(second, .finished)
+            #expect(host.engine.choices.map(\.key) == ["SHOP-148", "SHOP-1"])
+            // From the wrong row to the next.
+            guard case .agent(let third) = try await host.client.perform(.startOver(second, in: .folder(tools))) else { Issue.record("No agent"); return }
+            try await host.wait(third, .finished)
+            #expect(host.engine.choices.map(\.place) == [tools, shop] && host.engine.choices.map(\.insteadOf) == [shop, nil])
+        }
+    }
+
+    @Test func anAgentThatWasStartedOverStaysStoppedAfterALimit() async throws {
+        let date = Mutex(Date(timeIntervalSince1970: 1_800_000_000))
+        try await withHost(TestHost(now: { date.withLock { $0 } })) { host in
+            var settings = host.engine.state.settings
+            settings.resumesAfterLimit = true
+            _ = try await host.client.perform(.saveSettings(settings))
+            try host.checkout("home/dev/shop", "acme/shop")
+            let website = try host.checkout("home/dev/website", "acme/website")
+            host.chooser.set { $0.place = "shop" }
+            let id = try fire(host, try await host.add(trigger(prompt: "limit 1800003600")), ticket())
+            try await host.wait(id, .stopped)
+            #expect(host.agent(id).limitedUntil != nil)
+            guard case .agent(let new) = try await host.client.perform(.startOver(id, in: .folder(website))) else { Issue.record("No agent"); return }
+            try await host.wait(new, .stopped)
+            date.withLock { $0 += 7200 }
+            host.engine.resumeAfterLimits()
+            #expect(host.agent(id).state == .stopped && host.agent(new).state != .stopped)
         }
     }
 

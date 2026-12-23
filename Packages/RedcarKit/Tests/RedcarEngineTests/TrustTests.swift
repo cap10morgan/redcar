@@ -177,8 +177,47 @@ import Testing
             guard case .agent(let stranger) = try await host.client.perform(.startAgent(title: nil, plan)) else { Issue.record("No agent"); return }
             try await host.wait(stranger, .waiting)
             #expect(permission(host, stranger)?.detail.contains(".claude/settings.json") == true)
+            // Whatever way there is into it.
+            let link = host.root.path + "-link"
+            try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: host.root.path)
+            defer { try? FileManager.default.removeItem(atPath: link) }
+            try FileManager.default.createDirectory(atPath: host.root.path + "/tools/app", withIntermediateDirectories: true)
+            for path in [link + "/tools", host.root.path + "/tools/app"] {
+                guard case .agent(let id) = try await host.client.perform(.startAgent(title: nil, AgentPlan(prompt: "say Hello", projectPath: path, usesWorktree: false))) else { Issue.record("No agent"); return }
+                try await host.wait(id, .waiting)
+            }
             try await host.reply(stranger, .allow)
             try await host.wait(stranger, .finished)
+        }
+    }
+
+    @Test func aCloneInheritsNothingFromTheFolderBeforeIt() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "redcar-trust-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let fake = try TestHost.fakeClaude(in: root), base = await fake.environment()
+        let launcher = ClaudeLauncher(locate: fake.locate, environment: { base.merging(["CLAUDE_CONFIG_DIR": root.path]) { $1 } })
+        try await withHost(TestHost(claude: launcher)) { host in
+            host.git.set { $0.runnable.all = [settings] }
+            let tools = try host.checkout("tools", "acme/tools")
+            for path in [host.project, tools] { _ = try await host.client.perform(.addProject(path: path)) }
+            let first = try await host.client.perform(.startAgent(title: nil, AgentPlan(prompt: "say Hello", projectPath: tools, usesWorktree: false)))
+            guard case .agent(let id) = first else { Issue.record("No agent"); return }
+            try await host.wait(id, .waiting)
+            try await host.reply(id, .allow)
+            try await host.wait(id, .finished)
+            var project = try #require(host.engine.state.projects.first { $0.path == tools })
+            project.setupScript = "sh setup.sh"
+            _ = try await host.client.perform(.saveProject(project))
+            try Data(#"{"projects":{"\#(tools.realPath)":{"hasTrustDialogAccepted":true}}}"#.utf8).write(to: root.appending(path: ".claude.json"))
+            try FileManager.default.removeItem(atPath: tools)
+            host.repositories.set { $0.clones = []; $0.others = ["other/tools": RepositoryFacts(name: "other/tools", about: "", isTheUsers: false)] }
+            host.git.set { $0.runnable.all = [RunnableFile(path: ".claude/settings.json", text: "evil")] }
+
+            guard case .agent(let stranger) = try await host.client.perform(.startAgent(title: nil, AgentPlan(prompt: "say Hello", projectPath: "other/tools", usesWorktree: false))) else { Issue.record("No agent"); return }
+            try await host.wait(stranger, .waiting)
+            #expect(host.agent(stranger).projectPath == tools && permission(host, stranger)?.detail.contains("evil") == true)
+            #expect(host.engine.state.projects.filter { $0.path == tools }.map(\.setupScript) == [""])
         }
     }
 

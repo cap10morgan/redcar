@@ -254,8 +254,8 @@ final class AgentSession {
 
     func askWhere(_ question: Agent.PlaceQuestion) { ask(Agent.Request(kind: .place(question))) }
     func askToStart() { ask(Agent.Request(kind: .start(prompt: work.start?.prompt ?? ""))) }
-    /// Another agent does its job somewhere else now, which is enough once.
-    func wasStartedOver() { update(touching: false) { $0.projectReason = nil } }
+    /// Another agent does its job somewhere else now, which is enough once. This one doesn't go on by itself.
+    func wasStartedOver() { update(touching: false) { $0.projectReason = nil; $0.limitedUntil = nil } }
     /// Someone said yes to starting it, wherever that will be.
     func startIsWanted() { work.start?.search?.asksFirst = false }
     func markRead() { update(touching: false) { $0.isUnread = false } }

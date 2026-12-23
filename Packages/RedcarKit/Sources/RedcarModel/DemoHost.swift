@@ -56,9 +56,9 @@ public actor DemoHost: HostClient {
             return .agent(agent.id)
         case .startOver(let id, let place):
             let old = try agent(id)
-            guard old.projectReason != nil else { throw HostError("Redcar didn’t choose this agent’s project, so it can’t start it over. Start a new agent instead.") }
+            guard old.projectReason != nil else { throw HostError("This agent can’t be started over in another project. Start a new agent instead.") }
             guard place != old.place else { throw HostError("It already works in \(place.name). Choose another project.") }
-            let new = Agent(title: old.title, reason: old.reason, state: .queued, activity: "Starting", projectPath: place.text, model: old.model, effort: old.effort, permissionMode: old.permissionMode)
+            let new = Agent(title: old.title, reason: old.reason, state: .queued, activity: "Starting", projectPath: place.text, projectReason: "You chose it.", model: old.model, effort: old.effort, permissionMode: old.permissionMode)
             transcripts[new.id] = (transcripts[id] ?? []).filter { if case .user = $0.kind { true } else { false } }.prefix(1).map { TranscriptItem(kind: $0.kind) }
             try change(id) { $0.request = nil; $0.state = .stopped; $0.activity = "Stopped by you"; $0.projectReason = nil }
             append(id, .note("Started over in \(place.name)"))
@@ -71,6 +71,7 @@ public actor DemoHost: HostClient {
             return .done
         case .reply(let id, .start(let place), _):
             if case .place(let question)? = try agent(id).request?.kind { append(id, .user(text: question.prompt, answeredBy: nil, imageCount: 0)) }
+            try change(id) { $0.projectReason = "You chose it." }
             try work(id, in: place)
             return .done
         case .reply(let id, .allow, _) where try agent(id).isAskingWhere: throw HostError("Choose a project first.")
@@ -155,6 +156,7 @@ public actor DemoHost: HostClient {
             return .done
         case .addProject(let path): send(.projects(state.projects + [Project(path: path, isGitRepository: true)])); return .done
         case .saveProject(let project): send(.projects(state.projects.map { $0.path == project.path ? project : $0 })); return .done
+        case .loadFolders: return .folders(["/Users/sam/code/recipes"].filter { path in !state.projects.contains { $0.path == path } })
         case .loadRepositories:
             try await Task.sleep(for: .milliseconds(400))
             return .repositories(Self.sampleRepositories.filter { repository in !state.projects.contains { $0.path == Self.clone(of: repository.name) } })
@@ -335,7 +337,6 @@ extension DemoHost {
         Repository(name: "acme/shop-app", about: "The shop on iPhone"),
         Repository(name: "acme/warehouse", about: "Stock, deliveries and returns"),
         Repository(name: "acme/brand", about: "Logos, colors and photos"),
-        Repository(name: "sam/recipes"),
     ]
 
     public static let sampleTranscripts: [Agent.ID: [TranscriptItem]] = [

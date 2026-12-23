@@ -76,8 +76,6 @@ public final class Engine {
     private var openLooks: [Agent.ID: UUID] = [:]
     /// Agents whose pull request is to be asked about after the next look at their folder.
     private var wantsPullRequest: Set<Agent.ID> = []
-    /// What GitHub last called each project's repository, by the project's path.
-    var currentNames: [String: (name: String, at: Date)] = [:]
     /// Being taken away; nothing more may be asked of them.
     var removing: Set<Agent.ID> = []
 

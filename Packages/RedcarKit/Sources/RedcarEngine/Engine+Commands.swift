@@ -113,6 +113,7 @@ extension Engine {
             projects[i] = project
             setProjects(projects)
             note(client, "changed the settings of \(project.name)")
+        case .loadFolders: return .folders(await otherFolders())
         case .loadRepositories: return .repositories(try await newRepositories())
         case .removeProject(let path):
             setProjects(state.projects.filter { $0.path != path })

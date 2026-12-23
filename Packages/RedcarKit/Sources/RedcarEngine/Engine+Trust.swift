@@ -27,7 +27,7 @@ extension Engine {
     func folderQuestion(for agent: Agent, environment: [String: String]) async -> (request: Agent.Request, folder: FolderRequest)? {
         let project = agent.projectPath
         var isKnown = trust.projects.contains(project)
-        if !isKnown { isKnown = await Self.claudeTrusts(project, environment, alsoByParent: trust.clones?.contains(project) != true) }
+        if !isKnown { isKnown = await Self.claudeTrusts(project, environment, except: trust.clones ?? []) }
         let files = await git.runnableFiles(in: agent.workingPath, changedOnly: isKnown).filter { !trust.files.contains(Self.mark($0, in: project)) }
         guard !files.isEmpty else { return nil }
         let shown = files.filter(\.saysWhatToRun), others = files.filter { !$0.saysWhatToRun }
@@ -51,15 +51,18 @@ extension Engine {
     }
 
     /// Whether the person has already told Claude Code itself, in Terminal, that they trust this folder or one it is in.
-    @concurrent private static func claudeTrusts(_ project: String, _ environment: [String: String], alsoByParent: Bool) async -> Bool {
+    /// That doesn't count for anything in `clones`: it may have been said about a folder that was there before.
+    @concurrent private static func claudeTrusts(_ project: String, _ environment: [String: String], except clones: Set<String>) async -> Bool {
         guard let folder = environment["CLAUDE_CONFIG_DIR"] ?? environment["HOME"],
               let data = FileManager.default.contents(atPath: folder + "/.claude.json"), let projects = JSONValue(data: data)?["projects"] else { return false }
         var path = project.realPath
-        while true {
+        let clones = Set(clones.map(\.realPath))
+        while !clones.contains(path) {
             if projects[path]?["hasTrustDialogAccepted"]?.bool == true { return true }
-            if !alsoByParent || path == "/" || path.isEmpty { return false }
+            if path == "/" || path.isEmpty { return false }
             path = (path as NSString).deletingLastPathComponent
         }
+        return false
     }
 }
 #endif

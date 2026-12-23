@@ -26,8 +26,8 @@ public struct Agent: Codable, Hashable, Identifiable, Sendable {
     public var outcome: String?
     /// A `Place` as text. Empty while Redcar is finding it, or asking for it.
     public var projectPath: String
-    /// Why it works there, in a sentence, when Redcar chose the project by itself. An agent that has this can be
-    /// started over somewhere else.
+    /// Why it works there, in a sentence, when Redcar chose the project or had to ask a person. An agent that has this
+    /// can be started over somewhere else.
     public var projectReason: String?
     /// Where it really works: the project, or its own worktree.
     public var workingPath: String

@@ -193,6 +193,10 @@ final class FakeGit: GitWorking {
         /// By project path.
         var repositories: [String: [String]] = [:]
         var currentRepositories: [String: String] = [:]
+        /// Projects whose name on GitHub was asked for, and how many at once.
+        var named: [String] = []
+        var naming = 0
+        var mostNaming = 0
         /// Every folder it was to look at.
         var folders: Set<String> = []
     }
@@ -221,7 +225,12 @@ final class FakeGit: GitWorking {
     }
     func runnableFiles(in folder: String, changedOnly: Bool) async -> [RunnableFile] { look(folder); return changedOnly ? behaviour.runnable.changed : behaviour.runnable.all }
     func repositories(at path: String) async -> [String] { look(path); return behaviour.repositories[path] ?? [] }
-    func currentRepository(at path: String) async -> String? { behaviour.currentRepositories[path] }
+    func currentRepository(at path: String) async -> String? {
+        set { $0.named.append(path); $0.naming += 1; $0.mostNaming = max($0.mostNaming, $0.naming) }
+        defer { set { $0.naming -= 1 } }
+        try? await Task.sleep(for: .milliseconds(20))
+        return behaviour.currentRepositories[path]
+    }
     func changeCount(at path: String) async -> Agent.ChangeCount? { look(path); return .init(files: 1, added: 2, removed: 3) }
     func unpushed(_ question: UnpushedQuestion, tell: @escaping @Sendable (UnpushedNews) -> Void) async throws -> Agent.Unpushed? {
         look(question.path)
@@ -262,6 +271,8 @@ final class FakeRepositories: RepositoryKeeping {
         var cloneProblem: String?
         /// Clones take until this is false.
         var isHeld = false
+        /// A look at the folders takes until this is false, and misses what comes meanwhile.
+        var isLooking = false
         var searched: [[String]] = []
         var asked: [String] = []
         var cloned: [String] = []
@@ -284,7 +295,9 @@ final class FakeRepositories: RepositoryKeeping {
 
     func clones(in folders: [String]) async -> [LocalClone] {
         set { $0.searched.append(folders) }
-        return behaviour.clones.filter { folders.contains(($0.path as NSString).deletingLastPathComponent) }
+        let found = behaviour.clones.filter { folders.contains(($0.path as NSString).deletingLastPathComponent) }
+        while behaviour.isLooking { try? await Task.sleep(for: .milliseconds(5)) }
+        return found
     }
 
     func reachable() async throws -> [Repository] {

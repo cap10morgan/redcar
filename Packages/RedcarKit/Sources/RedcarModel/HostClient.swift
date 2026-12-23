@@ -77,7 +77,9 @@ public enum HostCommand: Codable, Hashable, Sendable {
     // Everything else
     case writeSummaryNow
     case addProject(path: String)
-    /// Returns `.repositories` that aren't projects yet, the most recently changed first.
+    /// Returns `.folders`: the clones the host has found that aren't projects yet. An agent can work there too.
+    case loadFolders
+    /// Returns `.repositories` that the host doesn't have yet, the most recently changed first.
     case loadRepositories
     /// Changes a project's settings.
     case saveProject(Project)
@@ -111,6 +113,8 @@ public enum HostResult: Codable, Hashable, Sendable {
     case draft(TriggerDraft)
     case preview(TriggerPreview)
     case repositories([Repository])
+    /// Absolute paths, the likeliest first.
+    case folders([String])
 }
 
 /// The connection went after a command was sent and before its answer came. It may have been carried out, so

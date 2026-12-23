@@ -125,25 +125,6 @@ extension Engine {
         }
     }
 
-    /// The project that is a checkout of this repository, by its origin first and then by its other remotes.
-    func project(for repository: String) async -> String? {
-        var second: String?
-        for project in state.projects where project.isGitRepository && Self.isFolder(project.path) {
-            let remotes = await git.repositories(at: project.path).map { $0.lowercased() }
-            if remotes.first == repository.lowercased() { return project.path }
-            if second == nil, remotes.contains(repository.lowercased()) { second = project.path }
-        }
-        if let second { return second }
-        // The repository or its owner may have been renamed since it was cloned.
-        for project in state.projects where project.isGitRepository && Self.isFolder(project.path) {
-            if currentNames[project.path].map({ $0.at.addingTimeInterval(600) < now() }) ?? true, let name = await git.currentRepository(at: project.path) {
-                currentNames[project.path] = (name.lowercased(), now())
-            }
-            if currentNames[project.path]?.name == repository.lowercased() { return project.path }
-        }
-        return nil
-    }
-
     private func markFired(_ id: Trigger.ID) {
         guard var status = state.triggers.first(where: { $0.id == id }) else { return }
         status.lastFired = now()
