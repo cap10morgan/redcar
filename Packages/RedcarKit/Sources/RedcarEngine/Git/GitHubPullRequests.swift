@@ -2,17 +2,34 @@
 import Foundation
 import RedcarModel
 
-extension GitWorker {
-    /// Runs `gh` without prompts or colour.
-    private func gh(_ arguments: [String], in folder: String, input: Data? = nil) async throws -> Shell.Output {
-        let environment = await Git.environment(adding: [
+extension Git {
+    /// Runs `gh` without prompts or colour. Throws `Shell.missing("gh")` if it isn't installed.
+    static func gh(_ arguments: [String], in folder: String? = nil, environment: [String: String], input: Data? = nil, timeout: Duration = .seconds(60)) async throws -> Shell.Output {
+        let environment = await Self.environment(adding: [
             "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "GH_SPINNER_DISABLED": "1",
             "NO_COLOR": "1", "CLICOLOR_FORCE": "0", "GH_FORCE_TTY": "", "GH_DEBUG": "",
         ].merging(environment) { _, new in new })
-        guard UserEnvironment.find("gh", in: await UserEnvironment.shared.values.merging(environment) { _, new in new }) != nil else {
+        return try await Shell.run("gh", arguments, in: folder, environment: environment, input: input, timeout: timeout)
+    }
+
+    /// Where its remotes are, origin first. With `gitFolder`, git looks nowhere else for the repository.
+    func remoteAddresses(gitFolder: String? = nil) async -> [GitHubAddress] {
+        // "origin<TAB>git@github.com:owner/name.git (fetch)"
+        let remotes = ((try? await text((gitFolder.map { ["--git-dir=" + $0] } ?? []) + ["remote", "-v"])) ?? "").split(separator: "\n").compactMap { line -> (name: Substring, address: String)? in
+            let parts = line.split(whereSeparator: \.isWhitespace)
+            return parts.count == 3 && parts[2] == "(fetch)" ? (parts[0], String(parts[1])) : nil
+        }
+        return (remotes.filter { $0.name == "origin" } + remotes.filter { $0.name != "origin" }).compactMap { GitHubAddress($0.address) }
+    }
+}
+
+extension GitWorker {
+    private func gh(_ arguments: [String], in folder: String, input: Data? = nil) async throws -> Shell.Output {
+        do {
+            return try await Git.gh(arguments, in: folder, environment: environment, input: input)
+        } catch let error as HostError where error == Shell.missing("gh") {
             throw HostError("Pull requests need the GitHub command line tool. Install it with “brew install gh”, then run “gh auth login” in Terminal.")
         }
-        return try await Shell.run("gh", arguments, in: folder, environment: environment, input: input, timeout: .seconds(60))
     }
 
     public func openPullRequest(at path: String, title: String, body: String, draft: Bool, asShown plan: ShipPlan) async throws -> Agent.PullRequest {
@@ -55,13 +72,7 @@ extension GitWorker {
     }
 
     public func repositories(at path: String) async -> [String] {
-        // "origin<TAB>git@github.com:owner/name.git (fetch)"
-        let remotes = ((try? await git(path).text(["remote", "-v"])) ?? "").split(separator: "\n").compactMap { line -> (name: Substring, address: String)? in
-            let parts = line.split(whereSeparator: \.isWhitespace)
-            return parts.count == 3 && parts[2] == "(fetch)" ? (parts[0], String(parts[1])) : nil
-        }
-        return (remotes.filter { $0.name == "origin" } + remotes.filter { $0.name != "origin" })
-            .compactMap { GitHubAddress($0.address) }.map { "\($0.owner)/\($0.name)" }
+        await git(path).remoteAddresses().map { "\($0.owner)/\($0.name)" }
     }
 
     public func currentRepository(at path: String) async -> String? {

@@ -186,6 +186,18 @@ struct TriggerLiveTests {
         #expect(detailed.contains { $0.fields["details"]?.isEmpty == false })
     }
 
+    @Test func gitHubRepositories() async throws {
+        let github = GitHubRepositories()
+        let reachable = try await github.reachable()
+        print("REPOSITORIES:", reachable.count, "with a description:", reachable.filter { !$0.about.isEmpty }.count)
+        // A public one, by the name it had before.
+        let facts = try await github.facts("github/hub")
+        #expect(facts.name == "mislav/hub" && !facts.isTheUsers && !facts.about.isEmpty)
+        let folder = NSTemporaryDirectory() + "redcar-live-" + UUID().uuidString
+        #expect(await message { _ = try await github.clone("cli/there-is-no-such-repository", into: folder) } == "There is no repository cli/there-is-no-such-repository on GitHub, or your account can’t see it.")
+        #expect(!FileManager.default.fileExists(atPath: folder))
+    }
+
     /// Not signed in to Jira: a test has no business in anyone's Keychain.
     private static let collector = SummaryCollector(jira: JiraClient(secrets: StubSecrets()))
 

@@ -64,7 +64,7 @@ struct GitHubClient: Sendable {
         if status == 4 || mentions("gh auth login") { return CheckFailure(signedOut) }
         if mentions("HTTP 401", "Bad credentials") { return CheckFailure("GitHub no longer accepts your login. Run “gh auth login” in Terminal.") }
         if mentions("rate limit") { return CheckFailure("GitHub’s hourly limit is used up. Redcar will try again soon.", retryAfter: 900) }
-        if mentions("SAML", "SSO") { return CheckFailure("Your GitHub login needs your organization’s approval. Run “gh auth refresh” in Terminal and allow it.") }
+        if mentions("SAML") || text.contains(/\bSSO\b/) { return CheckFailure("Your GitHub login needs your organization’s approval. Run “gh auth refresh” in Terminal and allow it.") }
         if mentions("HTTP 5") { return CheckFailure("GitHub is having trouble. Redcar will keep trying.") }
         return CheckFailure("Couldn’t reach GitHub. Redcar will keep trying.", isOffline: true)
     }
