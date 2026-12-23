@@ -250,8 +250,10 @@ import Testing
         let pid = try #require(pid_t((box.read("pid", in: box.root) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)))
         cloning.cancel()
         await #expect(throws: CancellationError.self) { try await cloning.value }
-        #expect(kill(pid, 0) != 0)
         #expect(!box.exists(code))
+        // It has ended, but the system may take a moment to clear it away.
+        for _ in 0..<100 where kill(pid, 0) == 0 { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(kill(pid, 0) != 0)
     }
 
     @Test func removesOnlyItsOwnOldLeftovers() async throws {
