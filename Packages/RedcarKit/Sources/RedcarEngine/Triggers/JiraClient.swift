@@ -93,12 +93,37 @@ struct JiraClient: Sendable {
             var inwardIssue: Other?
         }
         struct Fields: Decodable, Sendable {
+            typealias Lenient = PullRequestQuery.Lenient
             struct Name: Decodable, Sendable { var displayName: String? }
+            struct Named: Decodable, Sendable { var name: String }
+            struct Project: Decodable, Sendable { var key: String; var name: String? }
+            struct Parent: Decodable, Sendable {
+                struct Fields: Decodable, Sendable { var summary: String? }
+                var key: String
+                var fields: Fields?
+            }
             var summary: String?
             var status: Status?
             var reporter: Name?
             var issuelinks: [Link]?
             var description: RichText?
+            // Only hints about the project the work is in, so an odd one is as good as none.
+            var project: Lenient<Project>?
+            var components: Lenient<[Lenient<Named>]>?
+            var labels: Lenient<[Lenient<String>]>?
+            var parent: Lenient<Parent>?
+            var issuetype: Lenient<Named>?
+
+            /// What helps to tell which project an issue belongs to. None of these is a placeholder.
+            var hints: [String: String] {
+                [
+                    "project": project?.value.map { project in project.name.map { "\($0) (\(project.key))" } ?? project.key },
+                    "components": components?.value?.compactMap(\.value?.name).joined(separator: ", "),
+                    "labels": labels?.value?.compactMap(\.value).joined(separator: ", "),
+                    "parent": parent?.value.map { parent in parent.fields?.summary.map { "\(parent.key): \($0)" } ?? parent.key },
+                    "type": issuetype?.value?.name,
+                ].compactMapValues { $0.map { PromptTemplate.oneLine($0) } }.filter { !$0.value.isEmpty }
+            }
         }
         struct Changelog: Decodable, Sendable {
             struct Author: Decodable, Sendable { var accountId: String? }
@@ -211,16 +236,18 @@ extension JiraClient: ItemSource {
     func addingDetails(to items: [FoundItem]) async throws -> [FoundItem] {
         guard !items.isEmpty else { return [] }
         guard let account = try account() else { throw CheckFailure(Self.signedOut) }
-        var descriptions: [String: String] = [:]
+        var found: [String: Issue.Fields] = [:]
         for start in stride(from: 0, to: items.count, by: 100) {
             let keys = items[start..<min(start + 100, items.count)].map { "\"\($0.id)\"" }.joined(separator: ", ")
-            for issue in try await search("key in (\(keys))", fields: ["description"], as: account) {
-                descriptions[issue.key] = issue.fields.description?.text
+            for issue in try await search("key in (\(keys))", fields: ["description", "project", "components", "labels", "parent", "issuetype"], as: account) {
+                found[issue.key] = issue.fields
             }
         }
         return items.map { item in
             var item = item
-            item.fields["details"] = descriptions[item.id]?.shortened()
+            guard let fields = found[item.id] else { return item }
+            item.fields.merge(fields.hints) { $1 }
+            item.fields["details"] = fields.description?.text.shortened()
             return item
         }
     }

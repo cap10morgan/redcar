@@ -221,6 +221,8 @@ enum PullRequestQuery {
     }
 }
 
+extension PullRequestQuery.Lenient: Sendable where Value: Sendable {}
+
 /// Host, owner and name from any form a remote's address can take.
 struct GitHubAddress: Equatable {
     var host: String
