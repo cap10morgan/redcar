@@ -480,6 +480,8 @@ import Testing
         #expect(await bench.watcher.preview(trigger).problem != nil)
         bench.watcher.adopt([trigger], everySeconds: 60)
         #expect(await bench.watcher.preview(trigger).matches.map(\.id) == ["1"])
+        bench.script = #"{"id":1,"repo":"acme/tools"}"#
+        #expect(await bench.watcher.preview(trigger).matches.map(\.place) == [.repository("acme/tools")])
         trigger.when = .command(script: "y", everySeconds: 60)
         #expect(await bench.watcher.preview(trigger).matches.isEmpty)
     }

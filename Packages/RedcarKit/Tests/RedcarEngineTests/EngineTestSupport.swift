@@ -15,6 +15,8 @@ final class TestHost {
     let writer = FakeWriter()
     let summaries = FakeSummaries()
     let services = FakeServices()
+    let repositories: FakeRepositories
+    let chooser = FakeChooser()
     private(set) var engine: Engine
     let client: any HostClient
     private let build: @MainActor () -> Engine
@@ -26,14 +28,15 @@ final class TestHost {
     ) throws {
         let root = old?.root ?? FileManager.default.temporaryDirectory.appending(path: "redcar-engine-tests-\(UUID().uuidString)", directoryHint: .isDirectory)
         self.root = root
+        repositories = FakeRepositories(git: git)
         project = box?.shop ?? root.appending(path: "shop").path
         for folder in [root.path, project] { try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true) }
         let launcher = try claude ?? Self.fakeClaude(in: root)
-        let git: any GitWorking = box?.worker ?? git, watcher = watcher, writer = writer, summaries = summaries, services = services
+        let git: any GitWorking = box?.worker ?? git, watcher = watcher, writer = writer, summaries = summaries, services = services, repositories = repositories, chooser = chooser
         build = {
             Engine(
                 storage: Storage(root: root.appending(path: "store")), git: git, watcher: watcher, writer: writer, summaries: summaries, services: services,
-                claude: launcher, starters: starters, hostName: "Test Mac", appVersion: "1.0",
+                repositories: repositories, finder: ProjectFinder(claude: chooser), home: root.appending(path: "home").path, patience: [.milliseconds(5), .milliseconds(5)], claude: launcher, starters: starters, hostName: "Test Mac", appVersion: "1.0",
                 renderPrompt: { trigger, event in
                     let template = switch trigger.then {
                     case .startAgent(let plan): plan.prompt
@@ -96,6 +99,16 @@ final class TestHost {
 
     func agent(_ id: Agent.ID) -> Agent {
         engine.state.agents.first { $0.id == id } ?? Agent(title: "Gone", reason: .person(device: nil), state: .stopped, activity: "", projectPath: "")
+    }
+
+    /// A folder that is a checkout of these repositories. It isn't one of the projects.
+    @discardableResult
+    func checkout(_ path: String, _ repositories: String...) throws -> String {
+        let path = root.appending(path: path).path
+        try FileManager.default.createDirectory(atPath: path + "/.git", withIntermediateDirectories: true)
+        git.set { $0.repositories[path] = repositories }
+        self.repositories.set { $0.clones.append(LocalClone(path: path, repositories: repositories)) }
+        return path
     }
 
     func session(_ id: Agent.ID) throws -> AgentSession { try engine.session(id) }
@@ -179,13 +192,16 @@ final class FakeGit: GitWorking {
         /// By project path.
         var repositories: [String: [String]] = [:]
         var currentRepositories: [String: String] = [:]
+        /// Every folder it was to look at.
+        var folders: Set<String> = []
     }
 
     private let state = Mutex(Behaviour())
     var behaviour: Behaviour { state.withLock { $0 } }
     func set(_ change: (inout Behaviour) -> Void) { state.withLock { change(&$0) } }
+    private func look(_ path: String) { set { $0.folders.insert(path) } }
 
-    func project(at path: String) async throws -> Project { Project(path: path, isGitRepository: behaviour.isRepository) }
+    func project(at path: String) async throws -> Project { look(path); return Project(path: path, isGitRepository: behaviour.isRepository) }
     func makeWorktree(for project: Project, name: String) async throws -> Worktree {
         set { $0.asked += 1 }
         // Like a git that is too far along to be stopped.
@@ -202,18 +218,19 @@ final class FakeGit: GitWorking {
         try FileManager.default.removeItem(atPath: worktree.path)
         return behaviour.kept
     }
-    func runnableFiles(in folder: String, changedOnly: Bool) async -> [RunnableFile] { changedOnly ? behaviour.runnable.changed : behaviour.runnable.all }
-    func repositories(at path: String) async -> [String] { behaviour.repositories[path] ?? [] }
+    func runnableFiles(in folder: String, changedOnly: Bool) async -> [RunnableFile] { look(folder); return changedOnly ? behaviour.runnable.changed : behaviour.runnable.all }
+    func repositories(at path: String) async -> [String] { look(path); return behaviour.repositories[path] ?? [] }
     func currentRepository(at path: String) async -> String? { behaviour.currentRepositories[path] }
-    func changeCount(at path: String) async -> Agent.ChangeCount? { .init(files: 1, added: 2, removed: 3) }
+    func changeCount(at path: String) async -> Agent.ChangeCount? { look(path); return .init(files: 1, added: 2, removed: 3) }
     func unpushed(_ question: UnpushedQuestion, tell: @escaping @Sendable (UnpushedNews) -> Void) async throws -> Agent.Unpushed? {
+        look(question.path)
         guard let unpushed = behaviour.unpushed else { throw HostError("Another git process seems to be running.") }
         return unpushed
     }
-    func repositoriesWithWork(in path: String) async throws -> Int { 0 }
-    func folderToWatch(for path: String) async -> WatchedFolder { WatchedFolder(folder: path.realPath) }
+    func repositoriesWithWork(in path: String) async throws -> Int { look(path); return 0 }
+    func folderToWatch(for path: String) async -> WatchedFolder { look(path); return WatchedFolder(folder: path.realPath) }
     func refs(in folder: String) async -> [String: String]? { nil }
-    func changes(at path: String, scope: Changes.Scope) async throws -> Changes { Changes(base: path) }
+    func changes(at path: String, scope: Changes.Scope) async throws -> Changes { look(path); return Changes(base: path) }
     func shipPlan(for agent: Agent) async throws -> ShipPlan { ShipPlan(branch: agent.branch ?? "") }
     func commit(at path: String, message: String, asShown plan: ShipPlan) async throws { set { $0.shipped.append(plan) } }
     func push(at path: String, asShown plan: ShipPlan) async throws { set { $0.shipped.append(plan) } }
@@ -222,11 +239,128 @@ final class FakeGit: GitWorking {
         return .init(number: 7, url: try #require(URL(string: "https://example.com/7")), state: draft ? .draft : .open)
     }
     func pullRequests(project: String, branches: [String]) async -> [String: Agent.PullRequest] {
+        look(project)
         set { $0.pullCalls += 1 }
         return behaviour.pulls
     }
     func searchFiles(in folder: String, query: String) async throws -> [String] { [query] }
     func slashCommands(in folder: String) async -> [SlashCommand] { [] }
+}
+
+/// GitHub, and the clones on this Mac, as a test sets them.
+final class FakeRepositories: RepositoryKeeping {
+    struct Behaviour {
+        var clones: [LocalClone] = []
+        /// The user's own.
+        var reachable: [Repository] = []
+        /// Everyone's, by the name asked for.
+        var others: [String: RepositoryFacts] = [:]
+        var mentioning: [String: [String]] = [:]
+        /// How many questions to GitHub fail because nobody answers.
+        var offline = 0
+        var cloneProblem: String?
+        /// Clones take until this is false.
+        var isHeld = false
+        var searched: [[String]] = []
+        var asked: [String] = []
+        var cloned: [String] = []
+        var cancelled = 0
+    }
+
+    private let state = Mutex(Behaviour())
+    private let git: FakeGit
+    init(git: FakeGit) { self.git = git }
+    var behaviour: Behaviour { state.withLock { $0 } }
+    func set(_ change: (inout Behaviour) -> Void) { state.withLock { change(&$0) } }
+
+    private func reach() throws {
+        try state.withLock { state in
+            guard state.offline > 0 else { return }
+            state.offline -= 1
+            throw CheckFailure("Couldn’t reach GitHub. Redcar will keep trying.", isOffline: true)
+        }
+    }
+
+    func clones(in folders: [String]) async -> [LocalClone] {
+        set { $0.searched.append(folders) }
+        return behaviour.clones.filter { folders.contains(($0.path as NSString).deletingLastPathComponent) }
+    }
+
+    func reachable() async throws -> [Repository] {
+        try reach()
+        return behaviour.reachable
+    }
+
+    func facts(_ name: String) async throws -> RepositoryFacts {
+        set { $0.asked.append(name) }
+        try reach()
+        if let known = behaviour.others[name] { return known }
+        guard let mine = behaviour.reachable.first(where: { $0.name.lowercased() == name.lowercased() }) else { throw HostError("GitHub has no \(name), or your account can’t see it.") }
+        return RepositoryFacts(name: mine.name, about: mine.about, isTheUsers: true)
+    }
+
+    func mentioning(_ text: String) async -> [String] { behaviour.mentioning[text] ?? [] }
+
+    func clone(_ name: String, into folder: String) async throws -> String {
+        set { $0.cloned.append(name) }
+        do {
+            while behaviour.isHeld { try await Task.sleep(for: .milliseconds(5)) }
+        } catch {
+            set { $0.cancelled += 1 }
+            throw error
+        }
+        if let problem = behaviour.cloneProblem { throw HostError(problem) }
+        let path = "\(folder)/\((name as NSString).lastPathComponent)"
+        try FileManager.default.createDirectory(atPath: path + "/.git", withIntermediateDirectories: true)
+        git.set { $0.repositories[path] = [name] }
+        set { $0.clones.append(LocalClone(path: path, repositories: [name])) }
+        return path
+    }
+}
+
+/// Stands in for the Claude that chooses a project. It knows places by name, as a person would.
+final class FakeChooser: ClaudeAnswering {
+    struct Behaviour {
+        /// Nil for "none".
+        var place: String?
+        var isCertain = true
+        var others: [String] = []
+        /// Answers with this instead of the id of `place`.
+        var id: String?
+        var problem: String?
+        /// Thinks until this is false.
+        var isHeld = false
+        /// Answers also if nobody wants to know any more.
+        var isDeaf = false
+        var prompts: [String] = []
+        var atOnce = 0
+        var mostAtOnce = 0
+    }
+
+    private let state = Mutex(Behaviour())
+    var behaviour: Behaviour { state.withLock { $0 } }
+    func set(_ change: (inout Behaviour) -> Void) { state.withLock { change(&$0) } }
+
+    /// The id that the line about `name` begins with.
+    static func id(of name: String, in prompt: String) -> String? {
+        prompt.split(separator: "\n").first { $0.contains(#/^\d+: /#) && $0.split(separator: " ").dropFirst().first == name[...] }.map { String($0.prefix { $0 != ":" }) }
+    }
+
+    func answer<T: Decodable & Sendable>(_ type: T.Type, prompt: String, schema: String, quality: ClaudeQuality) async throws -> T {
+        set { $0.prompts.append(prompt); $0.atOnce += 1; $0.mostAtOnce = max($0.mostAtOnce, $0.atOnce) }
+        defer { set { $0.atOnce -= 1 } }
+        let now = behaviour
+        while behaviour.isHeld {
+            try? await Task.sleep(for: .milliseconds(5))
+            if !now.isDeaf { try Task.checkCancellation() }
+        }
+        if let problem = now.problem { throw HostError(problem) }
+        let answer: [String: JSONValue] = [
+            "choice": .string(now.id ?? now.place.flatMap { Self.id(of: $0, in: prompt) } ?? "none"), "isCertain": .bool(now.isCertain),
+            "reason": "The ticket is about the cart.", "others": .array(now.others.compactMap { Self.id(of: $0, in: prompt) }.map(JSONValue.string)),
+        ]
+        return try JSONDecoder().decode(type, from: JSONValue.object(answer).data())
+    }
 }
 
 @MainActor

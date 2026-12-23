@@ -9,6 +9,8 @@ struct Trust: Codable {
     var projects: Set<String> = []
     /// Files that may run, each by project, path and contents.
     var files: Set<String> = []
+    /// What Redcar cloned by itself. That such a folder is inside a trusted one says nothing about what is in it.
+    var clones: Set<String>?
 }
 
 /// A question about a folder's own settings, asked before Claude Code starts there.
@@ -25,7 +27,7 @@ extension Engine {
     func folderQuestion(for agent: Agent, environment: [String: String]) async -> (request: Agent.Request, folder: FolderRequest)? {
         let project = agent.projectPath
         var isKnown = trust.projects.contains(project)
-        if !isKnown { isKnown = await Self.claudeTrusts(project, environment) }
+        if !isKnown { isKnown = await Self.claudeTrusts(project, environment, alsoByParent: trust.clones?.contains(project) != true) }
         let files = await git.runnableFiles(in: agent.workingPath, changedOnly: isKnown).filter { !trust.files.contains(Self.mark($0, in: project)) }
         guard !files.isEmpty else { return nil }
         let shown = files.filter(\.saysWhatToRun), others = files.filter { !$0.saysWhatToRun }
@@ -49,13 +51,13 @@ extension Engine {
     }
 
     /// Whether the person has already told Claude Code itself, in Terminal, that they trust this folder or one it is in.
-    @concurrent private static func claudeTrusts(_ project: String, _ environment: [String: String]) async -> Bool {
+    @concurrent private static func claudeTrusts(_ project: String, _ environment: [String: String], alsoByParent: Bool) async -> Bool {
         guard let folder = environment["CLAUDE_CONFIG_DIR"] ?? environment["HOME"],
               let data = FileManager.default.contents(atPath: folder + "/.claude.json"), let projects = JSONValue(data: data)?["projects"] else { return false }
         var path = project.realPath
         while true {
             if projects[path]?["hasTrustDialogAccepted"]?.bool == true { return true }
-            if path == "/" || path.isEmpty { return false }
+            if !alsoByParent || path == "/" || path.isEmpty { return false }
             path = (path as NSString).deletingLastPathComponent
         }
     }

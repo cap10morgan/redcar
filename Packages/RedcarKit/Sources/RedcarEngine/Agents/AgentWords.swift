@@ -192,7 +192,8 @@ enum AgentWords {
     }
 
     /// The request as an agent's one line in a list.
-    static func asking(_ request: Agent.Request) -> String {
+    static func asking(_ request: Agent.Request, in place: Place? = nil) -> String {
+        if case .start = request.kind, let place { return "Wants to start in \(place.name)" }
         guard case .permission(let permission) = request.kind else { return short(request.oneLine, 200) }
         let words = switch permission.tool {
         case "Bash", "PowerShell": "Wants to run \(short(permission.detail, 120))"
@@ -203,6 +204,8 @@ enum AgentWords {
         }
         return words.showingHiddenCharacters
     }
+
+    static func queued(needsPlace: Bool) -> String { needsPlace ? "Finding its project" : "Waiting for another agent to finish" }
 
     // MARK: How it ended
 

@@ -34,6 +34,7 @@ import Testing
             case "recent.json": try check([Activity].self, path, data)
             case "summaries.json": try check([MorningSummary].self, path, data)
             case "trust.json": try check(Trust.self, path, data)
+            case "choices.json": try check([PlaceChoice].self, path, data)
             case "remotes.json": try check([String: RemoteMemory.Repository].self, path, data)
             case "jira-sign-in": try check(JiraAccount.self, path, data)
             case "agent.json": try check(SavedAgent.self, path, data)
@@ -67,7 +68,8 @@ import Testing
             #expect(state.summaries.filter { $0.state == .ready } == summaries.filter { $0.state == .ready })
             let file = try #require(old.load(Engine.HostFile.self, "host.json")), trust = try #require(old.load(Trust.self, "trust.json"))
             #expect(state.host.id == file.id && host.engine.heldStarters == file.heldStarters)
-            #expect(host.engine.trust.projects == trust.projects && host.engine.trust.files == trust.files)
+            #expect(host.engine.trust.projects == trust.projects && host.engine.trust.files == trust.files && host.engine.trust.clones == trust.clones)
+            #expect(host.engine.choices == old.load([PlaceChoice].self, "choices.json") ?? [])
 
             let folders = try FileManager.default.contentsOfDirectory(atPath: old.url("agents").path)
             #expect(Set(state.agents.map(\.id.uuidString)) == Set(folders))
@@ -77,6 +79,15 @@ import Testing
                 // Only a running Claude comes back to something, or looks for an answer.
                 before.agent.isScheduled = nil
                 before.agent.request?.isBeingChecked = false
+                if let repository = before.work.start?.repository {
+                    // 1.0 waited for a project. Now it asks where to work.
+                    guard case .place(let question)? = agent.request?.kind else { Issue.record("\(agent.title) doesn’t ask"); continue }
+                    #expect(question.prompt == before.work.start?.prompt && question.suggestions.map(\.place) == [.repository(repository)])
+                    #expect(agent.request?.id != before.agent.request?.id && agent.state == .waiting && agent.place == .repository(repository))
+                    (before.agent.request, before.agent.activity) = (agent.request, agent.activity)
+                    before.work.start?.repository = nil
+                    before.work.start?.search = .init(asksFirst: true)
+                }
                 if before.agent.state == .working {
                     #expect(agent.state == .stopped && agent.queuedMessages == before.agent.queuedMessages)
                 } else {

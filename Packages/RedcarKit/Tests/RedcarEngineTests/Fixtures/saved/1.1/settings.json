@@ -1,0 +1,11 @@
+{
+  "allowsDevices" : false,
+  "checkEverySeconds" : 60,
+  "claudePath" : "",
+  "cloneFolder" : "/Users/sam/Code",
+  "defaultPermissionMode" : "acceptEdits",
+  "defaultUsesWorktree" : true,
+  "maxWorkingAgents" : 3,
+  "resumesAfterLimit" : false,
+  "reviewSearch" : ""
+}

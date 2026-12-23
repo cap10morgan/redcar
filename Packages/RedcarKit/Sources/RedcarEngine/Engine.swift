@@ -11,6 +11,7 @@ import RedcarModel
 /// making its worktree and waiting for its subagents. One that waits for a person holds none. New
 /// starts and Resume wait in the queue for a place; an answer or message to an agent never does, so
 /// the number can briefly go over the limit rather than make someone wait after they have replied.
+/// One whose project isn't known yet keeps its place in the queue while `Engine+Places` finds it.
 @MainActor
 public final class Engine {
     /// Fills in a trigger's prompt or text for what happened.
@@ -31,6 +32,12 @@ public final class Engine {
     let writer: any TriggerWriting
     let summaryWriter: any SummaryWriting
     let services: any ServiceChecking
+    let repositories: any RepositoryKeeping
+    let finder: ProjectFinder
+    /// The user's home folder, where the folder to clone into is looked for.
+    let home: String
+    /// How long to wait before each new try when Claude or GitHub can't be reached.
+    let patience: [Duration]
     let render: Render
     let now: @Sendable () -> Date
 
@@ -50,6 +57,9 @@ public final class Engine {
     /// Starters to turn on once Claude Code is known to work.
     var heldStarters: Set<Trigger.ID> = []
     var trust = Trust()
+    /// Where people had agents work, newest first.
+    var choices: [PlaceChoice] = []
+    var searches = PlaceSearches()
     private let folderWatcher = FolderWatcher()
     private var folderChecks: FolderChecks<Agent.ID>!
     private var watchedFolders: [Agent.ID: (path: String, watched: WatchedFolder)] = [:]
@@ -74,19 +84,22 @@ public final class Engine {
     /// - Parameters:
     ///   - starters: Triggers for a first launch. Those that are on are held off until Claude Code is found.
     ///   - renderPrompt: The text of the trigger's action with its `{{…}}` filled in.
-    public convenience init(
+    convenience init(
         storage: Storage, git: any GitWorking, watcher: any TriggerWatching, writer: any TriggerWriting,
-        summaries: any SummaryWriting, services: any ServiceChecking, claude: ClaudeLauncher = .standard,
+        summaries: any SummaryWriting, services: any ServiceChecking, repositories: any RepositoryKeeping, finder: ProjectFinder,
+        claude: ClaudeLauncher = .standard,
         starters: [Trigger] = [], hostName: String, appVersion: String,
         renderPrompt: @escaping Render, now: @escaping @Sendable () -> Date = { .now }
     ) {
-        self.init(storage: storage, git: git, watcher: watcher, writer: writer, summaries: summaries, services: services, claude: claude,
+        self.init(storage: storage, git: git, watcher: watcher, writer: writer, summaries: summaries, services: services,
+                  repositories: repositories, finder: finder, home: NSHomeDirectory(), patience: [.seconds(5), .seconds(10), .seconds(20)], claude: claude,
                   starters: starters, hostName: hostName, appVersion: appVersion, renderPrompt: renderPrompt, now: now, timing: .init(), refreshEvery: .seconds(120))
     }
 
     init(
         storage: Storage, git: any GitWorking, watcher: any TriggerWatching, writer: any TriggerWriting,
-        summaries: any SummaryWriting, services: any ServiceChecking, claude: ClaudeLauncher,
+        summaries: any SummaryWriting, services: any ServiceChecking, repositories: any RepositoryKeeping, finder: ProjectFinder,
+        home: String, patience: [Duration], claude: ClaudeLauncher,
         starters: [Trigger], hostName: String, appVersion: String,
         renderPrompt: @escaping Render, now: @escaping @Sendable () -> Date, timing: AgentSession.Timing, refreshEvery: Duration
     ) {
@@ -96,6 +109,10 @@ public final class Engine {
         self.writer = writer
         summaryWriter = summaries
         self.services = services
+        self.repositories = repositories
+        self.finder = finder
+        self.home = home
+        self.patience = patience
         launcher = claude
         render = renderPrompt
         self.now = now
@@ -151,7 +168,10 @@ public final class Engine {
         watcher.stop()
         folderWatcher.stop()
         folderChecks.stop()
+        let clones = endSearches()
         await withTaskGroup(of: Void.self) { group in
+            // A clone that is cut off is taken away again, or found the next time if it was done.
+            for clone in clones { group.addTask { await clone.wait(atMost: .seconds(15)) } }
             for session in sessions.values { group.addTask { await session.quit() } }
         }
         disk.saveList(state.recent, "recent.json")
@@ -176,6 +196,7 @@ public final class Engine {
             heldStarters = file.heldStarters
         }
         trust = storage.load(Trust.self, "trust.json") ?? Trust()
+        choices = storage.load([PlaceChoice].self, "choices.json") ?? []
         state.settings = storage.load(HostSettings.self, "settings.json") ?? HostSettings()
         state.projects = storage.loadList(Project.self, "projects.json") ?? []
         // Newest first, also when some of them could be read again only now.
@@ -217,7 +238,7 @@ public final class Engine {
         let agents = files.count { $0.hasPrefix("agents/") }
         let kept = "Nothing was deleted, and Redcar tries again each time it opens."
         if agents > 0 { record(.problem, "Redcar can’t read \(agents == 1 ? "1 saved agent" : "\(agents) saved agents"). \(kept)") }
-        for (file, name) in [("triggers", "your triggers"), ("projects", "your projects"), ("settings", "your settings"), ("summaries", "the earlier morning summaries"), ("recent", "what happened recently"), ("trust", "which folders you trust")] {
+        for (file, name) in [("triggers", "your triggers"), ("projects", "your projects"), ("settings", "your settings"), ("summaries", "the earlier morning summaries"), ("recent", "what happened recently"), ("trust", "which folders you trust"), ("choices", "where you had agents work")] {
             if files.contains(where: { $0.hasPrefix(file + ".json" + Storage.partly) }) {
                 record(.problem, "Redcar can’t read some of \(name). \(kept)")
             } else if files.contains(where: { $0.hasPrefix(file + ".json.") }) {
@@ -267,14 +288,19 @@ public final class Engine {
 
     // MARK: - The queue
 
-    /// Starts as many queued agents as there are places, the one that has waited longest first.
+    /// The one that has waited longest first.
+    var queued: [AgentSession] {
+        sessions.values.filter { $0.agent.state == .queued && !removing.contains($0.agent.id) }
+            .sorted { ($0.work.queuedAt ?? $0.agent.createdAt) < ($1.work.queuedAt ?? $1.agent.createdAt) }
+    }
+
+    /// Starts as many queued agents as there are places, and has the projects found of those that have none yet.
     func startQueued() {
         guard isRunning, !isShuttingDown else { return }
+        findPlaces()
         var free = max(1, state.settings.maxWorkingAgents) - sessions.values.count { $0.agent.state == .working }
         guard free > 0 else { return }
-        let queued = sessions.values.filter { $0.agent.state == .queued && !removing.contains($0.agent.id) }
-            .sorted { ($0.work.queuedAt ?? $0.agent.createdAt) < ($1.work.queuedAt ?? $1.agent.createdAt) }
-        for session in queued where free > 0 {
+        for session in queued where free > 0 && !session.needsPlace {
             session.begin()
             free -= 1
         }
@@ -352,7 +378,7 @@ public final class Engine {
 
     /// Folders on another machine don't say when they change, and what git couldn't tell it may tell now.
     private func lookWhereNothingTells() {
-        for agent in state.agents {
+        for agent in state.agents where sessions[agent.id]?.isInItsFolder == true {
             let isLocal = (try? URL(filePath: agent.workingPath).resourceValues(forKeys: [.volumeIsLocalKey]).volumeIsLocal) ?? false
             if !isLocal || failedLooks[agent.id] != nil {
                 wantsFiles.insert(agent.id)
@@ -412,7 +438,7 @@ public final class Engine {
     private func refreshPullRequests(only id: Agent.ID? = nil) async {
         let aDayAgo = now().addingTimeInterval(-24 * 3600)
         let wanted = state.agents.filter { agent in
-            guard agent.branch != nil, id == nil || agent.id == id else { return false }
+            guard agent.branch != nil, case .folder = agent.place, id == nil || agent.id == id else { return false }
             switch agent.pullRequest?.state {
             case .draft, .open: return true
             case .merged, .closed: return false
@@ -457,6 +483,7 @@ extension Engine: AgentSessionOwner {
     }
 
     func agentPaused(_ session: AgentSession) {
+        if session.agent.state == .stopped { endSearch(for: session.agent.id) }
         startQueued()
         refresh(session.agent.id)
     }

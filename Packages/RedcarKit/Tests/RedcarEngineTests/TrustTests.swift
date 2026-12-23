@@ -170,6 +170,15 @@ import Testing
             try Data(#"{"projects":{"\#(folder)":{"hasTrustDialogAccepted":true}}}"#.utf8).write(to: root.appending(path: ".claude.json"))
             let id = try await host.start("say Hello")
             try await host.wait(id, .finished)
+
+            // Not for what Redcar put in there by itself.
+            host.repositories.set { $0.others = ["other/tools": RepositoryFacts(name: "other/tools", about: "", isTheUsers: false)] }
+            let plan = AgentPlan(prompt: "say Hello", projectPath: "other/tools", usesWorktree: false)
+            guard case .agent(let stranger) = try await host.client.perform(.startAgent(title: nil, plan)) else { Issue.record("No agent"); return }
+            try await host.wait(stranger, .waiting)
+            #expect(permission(host, stranger)?.detail.contains(".claude/settings.json") == true)
+            try await host.reply(stranger, .allow)
+            try await host.wait(stranger, .finished)
         }
     }
 

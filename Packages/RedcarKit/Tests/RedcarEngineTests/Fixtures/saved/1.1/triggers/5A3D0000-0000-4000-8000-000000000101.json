@@ -1,0 +1,11 @@
+{
+  "seen" : [
+    "10015"
+  ],
+  "since" : "2026-12-16T22:30:00Z",
+  "subject" : {
+    "jira" : {
+      "query" : "assignee = currentUser()"
+    }
+  }
+}
