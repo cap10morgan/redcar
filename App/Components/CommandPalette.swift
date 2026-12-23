@@ -87,17 +87,19 @@ struct CommandPalette: View {
     @State private var selection: PaletteItem.ID?
     @FocusState private var isTyping: Bool
 
+    private var results: [PaletteItem] { PaletteItem.matching(query, in: PaletteItem.all(in: model)) }
+
     var body: some View {
-        let results = PaletteItem.matching(query, in: PaletteItem.all(in: model))
+        let results = results
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
                 TextField("Find agents, triggers and actions", text: $query)
                     .textFieldStyle(.plain)
                     .focused($isTyping)
-                    .onSubmit { choose(results) }
-                    .onKeyPress(.downArrow) { move(1, in: results) }
-                    .onKeyPress(.upArrow) { move(-1, in: results) }
+                    .onSubmit(choose)
+                    .onKeyPress(.downArrow) { move(1) }
+                    .onKeyPress(.upArrow) { move(-1) }
                     #if os(iOS)
                     .textInputAutocapitalization(.never)
                     #endif
@@ -155,13 +157,18 @@ struct CommandPalette: View {
         results.contains { $0.id == selection } ? selection : results.first?.id
     }
 
-    private func move(_ step: Int, in results: [PaletteItem]) -> KeyPress.Result {
+    /// Looks anew at what there is. The field keeps what it was given when it was last typed in, and agents may have
+    /// come or gone since.
+    private func move(_ step: Int) -> KeyPress.Result {
+        let results = results
         guard let index = results.firstIndex(where: { $0.id == selected(in: results) }) else { return .ignored }
         selection = results[min(max(index + step, 0), results.count - 1)].id
         return .handled
     }
 
-    private func choose(_ results: [PaletteItem]) {
+    /// Looks anew too, for the same reason.
+    private func choose() {
+        let results = results
         guard let item = results.first(where: { $0.id == selected(in: results) }) else { return }
         dismiss()
         onChoose(item.action)

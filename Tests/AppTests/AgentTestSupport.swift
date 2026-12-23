@@ -9,6 +9,8 @@ actor ScriptedHost: HostClient {
 
     nonisolated let info = HostInfo(id: UUID(), name: "Studio", appVersion: "1.0")
     private(set) var commands: [HostCommand] = []
+    /// Those of `commands` that were answered, not refused.
+    private(set) var answered: [HostCommand] = []
     private var state: HostState
     private var answer: Answer
     private var listeners: [AsyncStream<HostUpdate>.Continuation] = []
@@ -35,7 +37,9 @@ actor ScriptedHost: HostClient {
 
     func perform(_ command: HostCommand) async throws -> HostResult {
         commands.append(command)
-        return try await answer(command) ?? .done
+        let result = try await answer(command) ?? .done
+        answered.append(command)
+        return result
     }
 }
 

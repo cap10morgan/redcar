@@ -76,9 +76,12 @@ struct ProjectChooser: View {
     @State private var problem: String?
     @FocusState private var isTyping: Bool
 
+    private var choices: ProjectChoices {
+        ProjectChoices(query, projects: host.state.projects, folders: folders, repositories: repositories, except: except)
+    }
+
     var body: some View {
-        let choices = ProjectChoices(query, projects: host.state.projects, folders: folders, repositories: repositories, except: except)
-        let selected = selected(in: choices)
+        let choices = choices, selected = selected(in: choices)
         NavigationStack {
             ScrollViewReader { proxy in
                 list(choices, selected: selected).onChange(of: picked) { _, place in if let place { proxy.scrollTo(place) } }
@@ -90,9 +93,9 @@ struct ProjectChooser: View {
                     .textFieldStyle(.roundedBorder)
                     .autocorrectionDisabled()
                     .focused($isTyping)
-                    .onSubmit { take(selected) }
-                    .onKeyPress(.downArrow) { move(1, in: choices) }
-                    .onKeyPress(.upArrow) { move(-1, in: choices) }
+                    .onSubmit(takeSelected)
+                    .onKeyPress(.downArrow) { move(1) }
+                    .onKeyPress(.upArrow) { move(-1) }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
             }
@@ -100,7 +103,7 @@ struct ProjectChooser: View {
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search, or type owner/name")
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
-            .onSubmit(of: .search) { take(selected) }
+            .onSubmit(of: .search, takeSelected)
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .disabled(working != nil)
@@ -115,7 +118,7 @@ struct ProjectChooser: View {
                     .disabled(working != nil && !isUnsure)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(confirm) { take(selected) }.tint(.carRedFill).disabled(selected == nil || working != nil)
+                    Button(confirm, action: takeSelected).tint(.carRedFill).disabled(selected == nil || working != nil)
                 }
             }
         }
@@ -214,7 +217,13 @@ struct ProjectChooser: View {
         return query.withoutPadding.isEmpty ? nil : choices.best
     }
 
-    private func move(_ step: Int, in choices: ProjectChoices) -> KeyPress.Result {
+    /// Looks anew at what there is to choose from. The field keeps what it was given when it was last typed in, and
+    /// repositories may have arrived since.
+    private func takeSelected() { take(selected(in: choices)) }
+
+    /// Looks anew too, for the same reason.
+    private func move(_ step: Int) -> KeyPress.Result {
+        let choices = choices
         guard let next = choices.step(step, from: selected(in: choices)) else { return .ignored }
         picked = next
         return .handled

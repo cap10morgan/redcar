@@ -243,6 +243,8 @@ private func question(_ places: Place...) -> Agent.Request.Kind {
     private func write(_ text: String, in editor: NSTextView, of window: TestWindow, thenReturn: Bool = true) async {
         editor.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
         await window.settle(0.4)
+        // On a busy Mac the list may not show yet what fits.
+        await window.rest { window.views(NSTableView.self).map(\.numberOfRows) }
         if thenReturn { editor.doCommand(by: #selector(NSResponder.insertNewline(_:))) }
     }
 
@@ -328,8 +330,26 @@ private func question(_ places: Place...) -> Agent.Request.Kind {
         let window = TestWindow(client, size: .init(width: 500, height: 540)) { ProjectChooser(host: $0) { place, _ in chosenPlaces.all.append(place) } }
         defer { window.close() }
         let editor = try await editor(in: window.window)
-        await eventually { await client.commands.count { [.loadRepositories, .loadFolders].contains($0) } == 2 }
+        await eventually { await client.answered.count { [.loadRepositories, .loadFolders].contains($0) } == 2 }
         await write(typed, in: editor, of: window)
+        await eventually { !chosenPlaces.all.isEmpty }
+        #expect(chosenPlaces.all.map(\.text) == [chosen])
+    }
+
+    /// GitHub takes its time, and nobody waits for it before typing.
+    @Test(arguments: [("acme/to", "acme/tools"), ("toolbox", "acme/toolbox")]) func returnTakesWhatArrivedAfterTyping(typed: String, chosen: String) async throws {
+        let gate = Gate(), chosenPlaces = Chosen(), client = ScriptedHost { command in
+            guard command == .loadRepositories else { return command == .loadFolders ? .folders([]) : nil }
+            await gate.wait()
+            return .repositories([Repository(name: "acme/tools"), Repository(name: "acme/toolbox")])
+        }
+        let window = TestWindow(client, size: .init(width: 500, height: 540)) { ProjectChooser(host: $0) { place, _ in chosenPlaces.all.append(place) } }
+        defer { window.close() }
+        let editor = try await editor(in: window.window)
+        await write(typed, in: editor, of: window, thenReturn: false)
+        await gate.open()
+        await eventually { await client.answered.contains(.loadRepositories) }
+        await write("", in: editor, of: window)
         await eventually { !chosenPlaces.all.isEmpty }
         #expect(chosenPlaces.all.map(\.text) == [chosen])
     }
