@@ -208,6 +208,54 @@ import Testing
         #expect(await refusal(box, worktree.path) == nil)
     }
 
+    /// Its own branch stays, and has nothing that main hasn't.
+    @Test func removesAMergedWorktreeOnAnotherBranchWithoutARemote() async throws {
+        let (box, worktree) = try await withWorktree(remote: false)
+        // Newer versions of git take a date they can't read for the beginning of time.
+        try box.stub("git", #"for a in "$@"; do shift; case $a in --since=???????????*) ;; *) set -- "$@" "$a";; esac; done; exec /usr/bin/git "$@""#)
+        try await box.git("switch", "-q", "-c", "gift-cards", in: worktree.path)
+        try box.write("new", to: "new.txt", in: worktree.path)
+        try await box.commitAll("New", in: worktree.path)
+        #expect(await refusal(box, worktree.path) == "“corner-shop-x” has 1 commit that isn’t in main yet. Merge it first.")
+        try await box.git("merge", "-q", "gift-cards")
+        #expect(await refusal(box, worktree.path) == nil)
+    }
+
+    @Test func refusesToLoseSightOfAStash() async throws {
+        let (box, worktree) = try await withWorktree()
+        try box.write("elsewhere", to: "list.txt")
+        try await box.git("stash")
+        try box.write("put away", to: "list.txt", in: worktree.path)
+        try await box.git("stash", in: worktree.path)
+        #expect(await refusal(box, worktree.path) == "“corner-shop-x” has 1 stash. Apply and commit it, or drop it first.")
+        try await box.git("stash", "drop", in: worktree.path)
+        // The one made in another folder is not its concern.
+        #expect(await refusal(box, worktree.path) == nil)
+        #expect(try await box.git("stash", "list").contains("on main"))
+    }
+
+    /// What Redcar remembers as pushed is on no branch once an agent is removed, and git cleans it away after two weeks.
+    @Test func removesAWorktreeAfterGitHasCleanedUp() async throws {
+        let (box, first) = try await withWorktree()
+        let worker = GitWorker(environment: box.environment, pause: .zero)
+        try box.write("new", to: "new.txt", in: first.path)
+        try await box.commitAll("New", in: first.path)
+        let commit = try await box.git("rev-parse", "HEAD", in: first.path)
+        try await box.git("merge", "-q", "--squash", first.branch)
+        try await box.git("commit", "-q", "-m", "Squashed")
+        try await box.git("push", "-q", "origin", "main")
+        #expect(try await worker.unpushed(.init(path: first.path, project: box.shop, branch: first.branch, since: .distantPast), tell: { _ in })?.commits == 0)
+        #expect(try await worker.removeWorktree(first, project: box.shop) == nil)
+        try await box.git("reflog", "expire", "--expire=now", "--all")
+        try await box.git("gc", "-q", "--prune=now")
+        await #expect(throws: HostError.self) { try await box.git("cat-file", "-e", commit) }
+
+        let second = try await worker.makeWorktree(for: box.project, name: "y")
+        try await box.git("checkout", "-q", "--detach", "origin/main", in: second.path)
+        #expect(await message { _ = try await worker.removeWorktree(second, project: box.shop) } == nil)
+        #expect(!box.exists(second.path))
+    }
+
     /// Squash-merged on GitHub and the branch deleted there. `laterEdit` changes the same lines on main again.
     @Test(arguments: [false, true]) func removesWorkThatWasSquashed(laterEdit: Bool) async throws {
         let (box, worktree) = try await withWorktree()

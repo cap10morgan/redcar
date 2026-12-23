@@ -134,6 +134,12 @@ extension GitWorker {
             }
             try await checkFlaggedFiles(in: checkout, name)
             hasSubmodules = try await checkRepositories(inside: checkout, worktrees, name)
+            // Stashes stay in the repository, but nothing would point to them any more.
+            let made = (try? FileManager.default.attributesOfItem(atPath: entry.path + "/.git")[.creationDate] as? Date) ?? .distantPast
+            let stashes = await checkout.stashes(from: checkout.visits(since: made), since: made)
+            guard stashes == 0 else {
+                throw HostError("\(name) has \(stashes == 1 ? "1 stash" : "\(stashes) stashes"). Apply and commit \(stashes == 1 ? "it" : "them"), or drop \(stashes == 1 ? "it" : "them") first.")
+            }
         }
         let base = await main.base()
         func refuse(toLose commits: Int) async throws {
@@ -147,7 +153,7 @@ extension GitWorker {
         if entry.branch != branch {
             // A review has the pull request checked out here. Its branch, if it has one, stays: it isn't Redcar's.
             if FileManager.default.fileExists(atPath: entry.path) {
-                try await refuse(toLose: try await unpushed(.init(path: entry.path, project: main.folder, branch: nil, since: .distantFuture)) { _ in }?.commits ?? 0)
+                try await refuse(toLose: try await unpushed(.init(path: entry.path, project: main.folder, branch: nil, since: nil)) { _ in }?.commits ?? 0)
             } else if entry.branch == nil, let head = entry.head {
                 try await refuse(toLose: try await main.countCommits(on: head, notOn: ["--branches", "--remotes"]))
             }
@@ -167,6 +173,7 @@ extension GitWorker {
         // Without --force, so git checks once more that nothing changed since. Only then it won't touch submodules at all.
         let removed = try await main.change(["worktree", "remove"] + (hasSubmodules ? ["--force"] : []) + [entry.path], timeout: .seconds(300))
         guard removed.succeeded else { throw HostError("Git couldn’t remove \(name).\(removed.output.asDetail)") }
+        await memory.forgetVisits(at: path, in: main.sharedFolder())
         var kept: [String] = []
         if isBranchSaved {
             _ = try? await main.change(["branch", "-D", branch], timeout: .seconds(60))
