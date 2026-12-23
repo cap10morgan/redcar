@@ -265,7 +265,8 @@ final class FakeRepositories: RepositoryKeeping {
         var reachable: [Repository] = []
         /// Everyone's, by the name asked for.
         var others: [String: RepositoryFacts] = [:]
-        var mentioning: [String: [String]] = [:]
+        var mentioning: [String: [String: Int]] = [:]
+        var recentWork: [String: [String]] = [:]
         /// How many questions to GitHub fail because nobody answers.
         var offline = 0
         var cloneProblem: String?
@@ -313,7 +314,8 @@ final class FakeRepositories: RepositoryKeeping {
         return RepositoryFacts(name: mine.name, about: mine.about, isTheUsers: true)
     }
 
-    func mentioning(_ text: String) async -> [String] { behaviour.mentioning[text] ?? [] }
+    func mentioning(_ text: String) async -> [String: Int] { behaviour.mentioning[text] ?? [:] }
+    func recentWork() async -> [String: [String]] { behaviour.recentWork }
 
     func clone(_ name: String, into folder: String) async throws -> String {
         set { $0.cloned.append(name) }
@@ -337,7 +339,7 @@ final class FakeChooser: ClaudeAnswering {
     struct Behaviour {
         /// Nil for "none".
         var place: String?
-        var isCertain = true
+        var isUnsure = false
         var others: [String] = []
         /// Answers with this instead of the id of `place`.
         var id: String?
@@ -370,7 +372,7 @@ final class FakeChooser: ClaudeAnswering {
         }
         if let problem = now.problem { throw HostError(problem) }
         let answer: [String: JSONValue] = [
-            "choice": .string(now.id ?? now.place.flatMap { Self.id(of: $0, in: prompt) } ?? "none"), "isCertain": .bool(now.isCertain),
+            "choice": .string(now.id ?? now.place.flatMap { Self.id(of: $0, in: prompt) } ?? "none"), "confidence": .string(now.isUnsure ? "unsure" : "likely"),
             "reason": "The ticket is about the cart.", "others": .array(now.others.compactMap { Self.id(of: $0, in: prompt) }.map(JSONValue.string)),
         ]
         return try JSONDecoder().decode(type, from: JSONValue.object(answer).data())

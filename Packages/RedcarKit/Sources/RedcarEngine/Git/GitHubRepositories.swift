@@ -8,6 +8,7 @@ struct GitHubRepositories: RepositoryKeeping {
     private let environment: [String: String]
     private let home: String
     private let list = Recent<[Repository]>()
+    private let work = Recent<[String: [String]]>()
 
     init(environment: [String: String] = [:], home: String = NSHomeDirectory()) {
         // Names are on github.com, also for someone whose `gh` normally talks to a company's own GitHub.
@@ -116,7 +117,7 @@ struct GitHubRepositories: RepositoryKeeping {
     }
 
     /// Looks only where the user has repositories: "AB-12" is a ticket in many a stranger's project too.
-    func mentioning(_ text: String) async -> [String] {
+    func mentioning(_ text: String) async -> [String: Int] {
         struct Answer: Decodable {
             struct Node: Decodable {
                 struct Repository: Decodable { var nameWithOwner: String }
@@ -126,17 +127,33 @@ struct GitHubRepositories: RepositoryKeeping {
         }
         // Without quotation marks it can't leave its own and turn into more of the search.
         let words = PromptTemplate.oneLine(text.replacing(/["“”\\]/, with: " ")).prefix(100)
-        guard words.contains(where: { $0.isLetter || $0.isNumber }), let reachable = try? await reachable() else { return [] }
+        guard words.contains(where: { $0.isLetter || $0.isNumber }), let reachable = try? await reachable() else { return [:] }
         var owners: [String] = []
         for owner in reachable.compactMap({ $0.name.split(separator: "/").first.map(String.init) }) where !owners.contains(owner) { owners.append(owner) }
-        guard !owners.isEmpty else { return [] }
+        guard !owners.isEmpty else { return [:] }
 
         let search = "\"\(words)\" is:pr " + owners.prefix(20).map { "user:\($0)" }.joined(separator: " ")
         let github = GitHubClient(run: { try await gh($0, input: $1) })
         let response = try? await github.graphQL(Answer.self, "query($q: String!) { search(query: $q, type: ISSUE, first: 50) { nodes { ... on PullRequest { repository { nameWithOwner } } } } }", variables: ["q": search])
         let names = (response?.data?.search?.nodes ?? []).compactMap(\.value?.repository?.nameWithOwner).filter(Place.isRepository)
-        let counts = names.enumerated().reduce(into: [String: (count: Int, first: Int)]()) { $0[$1.element, default: (0, $1.offset)].count += 1 }
-        return counts.sorted { ($1.value.count, $0.value.first) < ($0.value.count, $1.value.first) }.map(\.key)
+        return names.reduce(into: [:]) { $0[$1, default: 0] += 1 }
+    }
+
+    func recentWork() async -> [String: [String]] {
+        struct Answer: Decodable {
+            struct Node: Decodable {
+                struct Repository: Decodable { var nameWithOwner: String }
+                var title: String
+                var repository: Repository
+            }
+            var search: PullRequestQuery.Nodes<Node>?
+        }
+        return (try? await work.value(for: .seconds(600)) {
+            let github = GitHubClient(run: { try await gh($0, input: $1) })
+            let response = try await github.graphQL(Answer.self, "query { search(query: \"involves:@me is:pr sort:updated-desc\", type: ISSUE, first: 100) { nodes { ... on PullRequest { title repository { nameWithOwner } } } } }", variables: [:])
+            guard let nodes = response.data?.search?.nodes else { throw Self.unreadable }
+            return nodes.compactMap(\.value).reduce(into: [:]) { $0[$1.repository.nameWithOwner, default: []].append(PromptTemplate.oneLine($1.title, limit: 120)) }
+        }) ?? [:]
     }
 
     // MARK: Cloning

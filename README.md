@@ -82,7 +82,8 @@ or a repository on GitHub.
   printing `repo` as `owner/name`.
 - For something one of your agents does, it is that agent's project.
 - For anything else, such as a Jira ticket, Claude chooses from your projects and the repositories you
-  have access to. The agent's Info says why it chose that one.
+  have access to. It goes by what you answered before, the pull requests you had to do with lately and
+  how each project's README begins. The agent's Info says why it chose that one.
 
 If the repository isn't on your Mac, Redcar clones it next to your other projects, or into the folder
 you choose in Settings > Projects. It looks beside your projects and in folders such as `~/dev` and

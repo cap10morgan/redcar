@@ -118,10 +118,29 @@ import Testing
         }
     }
 
+    /// Names alone don't tell an app from its successor.
+    @Test func claudeLearnsWhatEachProjectIsAndWhatIsDoneThere() async throws {
+        try await withHost(TestHost()) { host in
+            _ = try await host.client.perform(.addProject(path: host.project))
+            try Data("# The shop\nSells mugs.".utf8).write(to: URL(filePath: host.project + "/README.md"))
+            host.git.set { $0.repositories[host.project] = ["acme/shop"] }
+            host.repositories.set {
+                $0.reachable = [Repository(name: "acme/shop"), Repository(name: "acme/tools", about: "Odds and ends")]
+                $0.recentWork = ["Acme/Shop": ["Sort the cart"], "acme/tools": ["Bump the linter"]]
+                $0.mentioning = ["SHOP-148": ["acme/shop": 2]]
+            }
+            host.chooser.set { $0.place = "shop" }
+            try await host.wait(try fire(host, try await host.add(trigger()), ticket()), .finished)
+            let prompt = try #require(host.chooser.behaviour.prompts.first)
+            #expect(prompt.contains("shop (acme/shop) [pull requests that mention SHOP-148: 2]\n    its README begins: The shop Sells mugs.\n    the user’s latest pull requests there: Sort the cart\n"))
+            #expect(prompt.contains("acme/tools – Odds and ends\n    the user’s latest pull requests there: Bump the linter\n"))
+        }
+    }
+
     @Test func aPersonIsAskedRatherThanGuessing() async throws {
         try await withHost(TestHost()) { host in
             _ = try await host.client.perform(.addProject(path: host.project))
-            host.chooser.set { $0.place = "shop"; $0.isCertain = false }
+            host.chooser.set { $0.place = "shop"; $0.isUnsure = true }
             let trigger = try await host.add(trigger(prompt: "say {{details}}"))
             let id = try fire(host, trigger, ticket())
             try await host.wait(id, .waiting)
@@ -141,7 +160,7 @@ import Testing
             #expect(recent(host, .answered) == ["You chose shop for SHOP-148 Fix the cart"])
 
             // What was said is remembered, also after a restart.
-            host.chooser.set { $0.isCertain = true }
+            host.chooser.set { $0.isUnsure = false }
             try await host.wait(try fire(host, trigger, ticket(149)), .finished)
             #expect(host.chooser.behaviour.prompts.last?.contains("- SHOP-148 Fix the cart (same trigger): 1") == true)
             host.engine.disk.flush()
@@ -398,7 +417,7 @@ import Testing
         # Not online yet.
         *user/repos*) if [ ! -e "$ROOT/awake" ]; then touch "$ROOT/awake"; echo 'dial tcp: no such host' >&2; exit 1; fi
             echo '[{"full_name":"acme/tools","description":"Odds and ends","private":true}]';;
-        *graphql*) echo '{"data":{"search":{"nodes":[{"repository":{"nameWithOwner":"acme/tools"}}]}}}';;
+        *graphql*) echo '{"data":{"search":{"nodes":[{"title":"Bump the linter","repository":{"nameWithOwner":"acme/tools"}}]}}}';;
         *repos/acme/tools*) echo '{"full_name":"acme/tools","private":true}';;
         *"clone acme/tools"*) if [ ! -e "$ROOT/allowed" ]; then echo 'git@github.com: Permission denied (publickey).' >&2; exit 1; fi
             git clone -q "$ROOT/origin.git" "$4" && git -C "$4" remote set-url origin https://github.com/acme/tools.git;;
@@ -411,7 +430,7 @@ import Testing
             let first = try fire(host, trigger, ticket())
             try await host.wait(first, .waiting)
             #expect(question(host, first)?.why == "Redcar couldn’t clone acme/tools. The reason given: git@github.com: Permission denied (publickey).")
-            #expect(host.chooser.behaviour.prompts.first?.contains("1: acme/tools – Odds and ends [has pull requests that mention SHOP-148]") == true)
+            #expect(host.chooser.behaviour.prompts.first?.contains("1: acme/tools – Odds and ends [pull requests that mention SHOP-148: 1]\n    the user’s latest pull requests there: Bump the linter\n") == true)
             try box.write("", to: "allowed", in: box.root)
             try await host.reply(first, .start(in: .repository("acme/tools")))
             try await host.wait(first, .finished)
