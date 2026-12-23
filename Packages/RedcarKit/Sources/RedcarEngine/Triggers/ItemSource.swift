@@ -55,7 +55,7 @@ struct CheckFailure: Error, Equatable {
 /// the end is a failure, because a short list would look like items leaving.
 protocol ItemSource: Sendable {
     func matches(_ queries: [String]) async -> [String: Result<FoundList, CheckFailure>]
-    /// The same items with `details` filled in.
+    /// The same items with `details` filled in, and what else says which project they belong to.
     func addingDetails(to items: [FoundItem]) async throws -> [FoundItem]
 }
 

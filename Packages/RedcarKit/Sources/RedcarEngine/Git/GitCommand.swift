@@ -116,9 +116,9 @@ extension String {
         return text.count > 3_000 ? "…" + text.suffix(3_000) : text
     }
 
-    /// Hides the user name and password or token some remotes carry.
+    /// Hides the user name and password or token some remotes carry, and GitHub's tokens anywhere.
     var withoutCredentials: String {
-        replacing(/(https?:\/\/)[^\/@\s]+@/) { $0.output.1 }
+        replacing(/(https?:\/\/)[^\/@\s]+@/) { $0.output.1 }.replacing(/\b(gh[a-z]|github_pat)_\w{16,}/, with: "…")
     }
 
     /// Set under a sentence, or nothing if there is nothing to add.

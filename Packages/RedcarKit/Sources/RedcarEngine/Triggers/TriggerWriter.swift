@@ -111,7 +111,7 @@ public struct TriggerWriter: TriggerWriting {
     - github: `query` is a GitHub search, for issues and pull requests only. Always say `is:pr` or `is:issue`, and `is:open` unless it is about closed or merged ones. Useful: `review-requested:@me`, `author:@me`, `assignee:@me`, `mentions:@me`, `-author:@me`, `draft:false`, `status:failure`, `status:success`, `review:approved`, `review:changes_requested`, `is:merged`, `label:"needs triage"`, `repo:owner/name`, `org:name`. Values are exact: no wildcards. Use `repo:` only with an owner. If the sentence names a repository without its owner, leave it out and say so in a note.
     - agentAsks, agentFinishes, agentFails: something happens to an agent Redcar runs. An agent that stops to ask its user something, also "what should I do next?" after finishing its work, is agentAsks. agentFinishes is ending without a question. `about` is a phrase, not a sentence: no capital letter, no full stop. For agentAsks it completes "When an agent asks …", for example "what to do next after reviewing a pull request" or "whether to run the full tests before committing". For agentFinishes and agentFails it says what the agent’s last message is about, for example "a review that found nothing serious". Null means every such moment, so only use null if the sentence says any or every. `fromTrigger` limits it to agents that one existing trigger started. Set it if the sentence names that trigger, or if exactly one existing trigger starts the kind of agent it describes.
     - schedule: `time` is 24-hour "HH:MM" and `weekdays` lists the days. Every day is all seven, "weekday" or "every morning before work" is mon to fri. Once a day is the most it can do.
-    - script: a last resort, for things the others can’t see. `script` is for /bin/sh and prints one JSON object per line for each thing that matches now: {"id": "...", "title": "...", "url": "...", "details": "..."}; `id` must stay the same for the same thing. `everyMinutes` is how often it runs. It must only read, never change anything, contain no secrets, and use only tools a Mac with Homebrew has, such as gh, git, curl and jq. Build the JSON with jq or gh --jq (use `tojson` or `@json`) so quotes in titles can’t break it. It must end with an error if any step fails, also inside a pipe, a loop or $(…): an empty list means that nothing matches now, and everything then counts as new at the next check. So begin with `set -e` and put what a command prints in a variable before using it: `found=$(gh search prs …)` and then `printf '%s\\n' "$found" | jq …`. The script runs with pipefail, so write `{ grep … || true; }` where finding nothing is fine, and never use anything that stops reading early, such as `head`, `grep -m` or `grep -q` after a pipe: it makes the command before it fail. Use `sed -n 1p` instead of `head -1`. To do something several times a day, print one line whose id is the current time slot, for example: date '+{"id":"%Y-%m-%d %H","title":"Hourly"}'. Add a note that says in a few words what the script does.
+    - script: a last resort, for things the others can’t see. `script` is for /bin/sh and prints one JSON object per line for each thing that matches now: {"id": "...", "title": "...", "url": "...", "details": "..."}; `id` must stay the same for the same thing. Where the script knows them, add "repo", "key", "number" and "author". `repo` is the GitHub repository the thing belongs to, always as owner/name, and the agent then works there; leave it out if it can’t be known. `everyMinutes` is how often it runs. It must only read, never change anything, contain no secrets, and use only tools a Mac with Homebrew has, such as gh, git, curl and jq. Build the JSON with jq or gh --jq (use `tojson` or `@json`) so quotes in titles can’t break it. It must end with an error if any step fails, also inside a pipe, a loop or $(…): an empty list means that nothing matches now, and everything then counts as new at the next check. So begin with `set -e` and put what a command prints in a variable before using it: `found=$(gh search prs …)` and then `printf '%s\\n' "$found" | jq …`. The script runs with pipefail, so write `{ grep … || true; }` where finding nothing is fine, and never use anything that stops reading early, such as `head`, `grep -m` or `grep -q` after a pipe: it makes the command before it fail. Use `sed -n 1p` instead of `head -1`. To do something several times a day, print one line whose id is the current time slot, for example: date '+{"id":"%Y-%m-%d %H","title":"Hourly"}'. Add a note that says in a few words what the script does.
 
     # Actions
     - startAgent: `text` is the agent’s whole prompt. Write it as a good engineer would brief a colleague: what to do, how to know it is done, and to ask if something important is unclear. Two to eight sentences, no headings. Put in what identifies the thing ({{key}}, {{title}}, {{url}}) and, for tickets and issues, {{details}} on a line of its own. The agent can use git, gh and the project’s tools. For a pull request it only reads, tell it to use `gh pr checkout {{number}} --detach`, and for one it is to change, `gh pr checkout {{number}}`.
@@ -121,15 +121,18 @@ public struct TriggerWriter: TriggerWriting {
     - notify: `text` is one short line, for example "Checks failed on {{key}}: {{title}}".
     - morningSummary: a summary for standup of what the user and their agents did and what needs them. Only with schedule. Use it for any standup, morning or daily summary of the user’s own work.
 
-    Placeholders, filled in when it fires. jira: {{key}} {{title}} {{url}} {{author}} {{number}} {{details}}. github: {{key}} {{title}} {{url}} {{author}} {{number}} {{repo}} {{details}}. script: {{title}} {{url}} {{details}}. Agent events: {{title}} is what the agent was working on, {{details}} is what it said; a reply rarely needs them. schedule: none. Use no others.
+    Placeholders, filled in when it fires. jira: {{key}} {{title}} {{url}} {{author}} {{number}} {{details}}. github: {{key}} {{title}} {{url}} {{author}} {{number}} {{repo}} {{details}}. script: {{title}} {{url}} {{details}}, and {{key}} {{number}} {{author}} {{repo}} if the script prints them. Agent events: {{title}} is what the agent was working on, {{details}} is what it said; a reply rarely needs them. schedule: none. Use no others.
 
     # Settings for startAgent
-    - `project`: the project the sentence names, also if it is named loosely. If it names none, or none fits, use null; an agent for a github event then works in the project of that pull request or issue. Never guess from the subject.
+    - `project` and `repository` say where the agent works. Both null means that Redcar finds the project each time the trigger fires, from the ticket, pull request or whatever it is about, and clones it if it isn’t on this Mac. That is right unless the sentence itself says where to work; never guess from the subject.
+      `project`: the one of the projects above that the sentence names, also if it is named loosely or as owner/name.
+      `repository`: a GitHub repository that the sentence names and that is none of the projects, as owner/name. Take both parts from the sentence or from a github.com address in it. If it names a repository or project that isn’t above and gives no owner, use null for both and say in a note that Redcar needs its owner/name to always work there, and finds the project each time until then. Never make up an owner.
+      At most one of the two. A repository that only says which pull requests or issues to watch belongs in `query`: the agent works in it anyway. "In whichever project it belongs to" or "find the project each time" is null for both, also when the trigger to change has one.
     - `model`, `effort`, `permissionMode`, `ownWorktree`, `asksFirst`: null unless the sentence says something about them. "Ask me before starting" is asksFirst true. "Just make a plan" or "don’t change anything" is permissionMode plan. "Work directly in my folder" is ownWorktree false.
 
     # Name and notes
     - `name`: a few plain words that say what it does, such as "Implement tickets assigned to me". No ending period.
-    - `notes`: short sentences, one for each thing you had to assume that could be wrong, for example "I assumed the status is called In Progress in your Jira." Don’t repeat what the trigger does. Say nothing about a missing project or about turning it on; the app does. An empty list is normal.
+    - `notes`: short sentences, one for each thing you had to assume that could be wrong, for example "I assumed the status is called In Progress in your Jira." Don’t repeat what the trigger does. Don’t mention that Redcar finds the project or that the trigger has to be turned on; the app does. An empty list is normal.
     - If an existing trigger already does the same, say so in a note. Name a difference only if you can see it above; long texts are cut off with “…”, so what you can’t see is no difference. Call projects and triggers by their names in notes, never p1 or t1: the user doesn’t know those.
     - If the sentence asks for something Redcar can’t do, write the closest useful trigger and let the first note say plainly what it can’t do. Redcar can’t watch Slack, email or calendars, can’t send messages to people, has no condition for "nothing happened", and one trigger has one event and one action. It never answers a permission request, a plan or a wish to start by trigger: those always go to the user, and agentAsks is only for questions. If the sentence is about allowing agents to run or change something, the first note must say that this trigger won’t do it, and that Always Allow on the permission request itself does.
     """
@@ -169,6 +172,8 @@ struct WrittenTrigger: Codable, Hashable, Sendable {
     var action: Act
     var text: String?
     var project: String?
+    /// `owner/name`, for a place that isn't one of the projects.
+    var repository: String?
     var model: String?
     var effort: Effort?
     var permissionMode: PermissionMode?
@@ -182,6 +187,18 @@ struct WrittenTrigger: Codable, Hashable, Sendable {
         var projects: [Project]
         var triggers: [Trigger]
         var settings: HostSettings
+
+        init(revising: Trigger? = nil, projects: [Project], triggers: [Trigger], settings: HostSettings) {
+            self.revising = revising
+            self.projects = projects
+            self.triggers = triggers
+            self.settings = settings
+            // A folder that is no project (any more) needs a name too, or Claude couldn't keep it.
+            if case .startAgent(let plan)? = revising?.then, case .folder(let path)? = Place(plan.projectPath), !projects.contains(where: { $0.path == path }) {
+                self.projects.append(Project(path: path, isGitRepository: true))
+            }
+        }
+
         var projectNames: [String] { projects.indices.map { "p\($0 + 1)" } }
         var triggerNames: [String] { triggers.indices.map { "t\($0 + 1)" } }
 
@@ -215,6 +232,7 @@ struct WrittenTrigger: Codable, Hashable, Sendable {
             "action": ["type": "string", "enum": Act.allCases.map(\.rawValue)],
             "text": text(6000),
             "project": choice(context.projectNames),
+            "repository": text(140),
             "model": text(80),
             "effort": choice(Effort.allCases.map(\.rawValue)),
             "permissionMode": choice(PermissionMode.allCases.map(\.rawValue)),
@@ -264,8 +282,8 @@ struct WrittenTrigger: Codable, Hashable, Sendable {
         if let text, action != .morningSummary {
             let allowed: Set<String> = switch event {
             case .jira: ["key", "title", "url", "author", "number", "details"]
-            case .github: Set(PromptTemplate.placeholders)
-            case .script, .agentAsks, .agentFinishes, .agentFails: ["title", "url", "details"]
+            case .github, .script: Set(PromptTemplate.placeholders)
+            case .agentAsks, .agentFinishes, .agentFails: ["title", "url", "details"]
             case .schedule: []
             }
             let used = Set(text.matches(of: /\{\{\s*([A-Za-z_]+)\s*\}\}/).map { $0.output.1.lowercased() })
@@ -274,6 +292,10 @@ struct WrittenTrigger: Codable, Hashable, Sendable {
         }
         if fromTrigger != nil, context.trigger(fromTrigger) == nil { problems.append("There is no trigger “\(fromTrigger ?? "")”.") }
         if project != nil, context.project(project) == nil { problems.append("There is no project “\(project ?? "")”.") }
+        if let repository = Self.name(repository) {
+            if project != nil { problems.append("Use `project` or `repository`, not both.") }
+            if !Place.isRepository(repository) { problems.append("`repository` must be owner/name, such as acme/tools. If the sentence doesn’t give the owner, use null and say so in a note.") }
+        }
         return problems
     }
 
@@ -297,7 +319,7 @@ struct WrittenTrigger: Codable, Hashable, Sendable {
     /// Only for something `problems` found nothing wrong with.
     func draft(_ context: Context) -> TriggerDraft {
         let old = context.revising
-        var notes = notes.map { context.spellingOutNames(in: PromptTemplate.oneLine($0)) }.filter { !$0.isEmpty }
+        let notes = notes.map { context.spellingOutNames(in: PromptTemplate.oneLine($0)) }.filter { !$0.isEmpty }
         let when: Trigger.Condition = switch event {
         case .jira: .jira(query: Self.trimmed(query))
         case .github: .github(query: PromptTemplate.oneLine(query ?? "", limit: 1000))
@@ -316,15 +338,13 @@ struct WrittenTrigger: Codable, Hashable, Sendable {
             var plan = AgentPlan(prompt: "", projectPath: "", model: context.settings.defaultModel, effort: context.settings.defaultEffort, permissionMode: context.settings.defaultPermissionMode, usesWorktree: context.settings.defaultUsesWorktree)
             if case .startAgent(let before)? = old?.then { plan = before }
             plan.prompt = Self.trimmed(text)
-            if let project = context.project(project) { plan.projectPath = project.path }
-            else if plan.projectPath.isEmpty, event != .github, context.projects.count == 1 { plan.projectPath = context.projects[0].path }
+            // Claude saw the place the trigger had, so nothing here means that it should go.
+            plan.projectPath = context.project(project)?.path ?? Self.name(repository) ?? ""
             if let model, !model.isEmpty { plan.model = model }
             if let effort { plan.effort = effort }
             if let permissionMode { plan.permissionMode = permissionMode }
             if let ownWorktree { plan.usesWorktree = ownWorktree }
             if let asksFirst { plan.asksFirst = asksFirst }
-            // An agent for a pull request or issue works in the project it is in.
-            if plan.projectPath.isEmpty, event != .github { notes.append("Choose the project the agent should work in.") }
             then = .startAgent(plan)
         }
         let name = PromptTemplate.oneLine(name, limit: 80)
@@ -357,6 +377,12 @@ struct WrittenTrigger: Codable, Hashable, Sendable {
             phrase = phrase.prefix(1).lowercased() + phrase.dropFirst()
         }
         return phrase
+    }
+
+    /// Nil for a blank, which means the same as null.
+    private static func name(_ text: String?) -> String? {
+        let name = trimmed(text)
+        return name.isEmpty ? nil : name
     }
 
     private static func trimmed(_ text: String?) -> String { (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -392,6 +418,7 @@ struct WrittenTrigger: Codable, Hashable, Sendable {
             action = .startAgent
             text = plan.prompt
             project = context.projects.firstIndex { $0.path == plan.projectPath }.map { context.projectNames[$0] }
+            if case .repository(let name)? = Place(plan.projectPath) { repository = name }
             model = plan.model
             effort = plan.effort
             permissionMode = plan.permissionMode

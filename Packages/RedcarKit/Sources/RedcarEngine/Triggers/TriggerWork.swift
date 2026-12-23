@@ -8,7 +8,8 @@ public struct TriggerEvent: Codable, Hashable, Sendable {
     public var id: String
     public var title: String
     public var url: URL?
-    /// `key`, `repo`, `number`, `author`, `details`.
+    /// `key`, `repo`, `number`, `author`, `details`. From Jira also `project`, `components`, `labels`, `parent` and
+    /// `type`, which only help to find the project and can't be put in a prompt.
     public var fields: [String: String]
     /// One line for the UI: "SHOP-148 moved to In Progress".
     public var summary: String

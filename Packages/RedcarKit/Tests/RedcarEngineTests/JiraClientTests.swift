@@ -122,5 +122,27 @@ import Testing
         #expect(detailed[0].fields["details"] == "Why\nAsk @Sam\nhttps://example.com\n- One\nStill here")
         #expect(detailed[1].fields["details"] == nil)
     }
+
+    @Test func readsWhatTellsTheProject() async throws {
+        let http = StubHTTP { _ in .init(body: """
+        {"isLast":true,"issues":[
+          {"key":"SHOP-148","fields":{"description":"Slow","project":{"id":"1","key":"SHOP","name":"Corner shop"},"components":[{"name":"Checkout"},{"id":"no name"},{"name":"Pay\\nments"}],
+            "labels":["web","ios"],"parent":{"id":"2","key":"SHOP-100","fields":{"summary":"Faster checkout"}},"issuetype":{"name":"Bug"}}},
+          {"key":"SHOP-149","fields":{"description":"Odd","project":"SHOP","components":{"name":"x"},"labels":[5,"web",null],"parent":{"key":"SHOP-100"},"issuetype":{"name":7}}},
+          {"key":"SHOP-150","fields":{"project":{"key":"SHOP"},"components":[],"labels":null,"parent":null}}]}
+        """) }
+        let items = [148, 149, 150, 151].map { FoundItem(id: "SHOP-\($0)", title: "", fields: ["key": "SHOP-\($0)"], summary: "") }
+        let detailed = try await JiraClient(http: http, secrets: try StubSecrets.signedIn()).addingDetails(to: items)
+        #expect(detailed.map(\.fields) == [
+            ["key": "SHOP-148", "details": "Slow", "project": "Corner shop (SHOP)", "components": "Checkout, Pay ments", "labels": "web, ios", "parent": "SHOP-100: Faster checkout", "type": "Bug"],
+            ["key": "SHOP-149", "details": "Odd", "labels": "web", "parent": "SHOP-100"],
+            ["key": "SHOP-150", "project": "SHOP"],
+            ["key": "SHOP-151"],
+        ])
+        let body = try #require(try JSONSerialization.jsonObject(with: http.requests.first?.httpBody ?? Data()) as? [String: Any])
+        #expect(Set(body["fields"] as? [String] ?? []) == ["description", "project", "components", "labels", "parent", "issuetype"])
+        // They are for choosing the project; a prompt can't ask for them.
+        #expect(PromptTemplate.prompt("{{project}} {{labels}}", for: detailed[0].event) == "{{project}} {{labels}}")
+    }
 }
 #endif
