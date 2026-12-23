@@ -21,6 +21,8 @@ extension Engine {
                 return search.isEmpty ? nil : search
             }),
             services: Services(jira: jira),
+            repositories: NoRepositories(),
+            finder: ProjectFinder(claude: claude),
             starters: StarterTriggers.make(),
             hostName: hostName,
             appVersion: appVersion,
@@ -45,6 +47,15 @@ extension Engine {
         case .morningSummary: ""
         }
     }
+}
+
+/// Stands in for what asks GitHub and clones, until that is there.
+private struct NoRepositories: RepositoryKeeping {
+    func clones(in folders: [String]) async -> [LocalClone] { [] }
+    func reachable() async throws -> [Repository] { throw HostError("Not built yet.") }
+    func facts(_ name: String) async throws -> RepositoryFacts { throw HostError("Not built yet.") }
+    func mentioning(_ text: String) async -> [String] { [] }
+    func clone(_ name: String, into folder: String) async throws -> String { throw HostError("Not built yet.") }
 }
 
 /// Lets what the engine is made of see its settings as they are now.

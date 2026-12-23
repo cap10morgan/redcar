@@ -292,7 +292,8 @@ import Testing
             let bad = [
                 trigger(.jira(query: "x"), .reply(text: "Yes")),
                 trigger(.jira(query: "x"), .reply(text: "Yes"), isOn: false),
-                trigger(.jira(query: "x"), .startAgent(AgentPlan(prompt: "x", projectPath: ""))),
+                trigger(.jira(query: "x"), .startAgent(AgentPlan(prompt: "x", projectPath: "tools"))),
+                trigger(.jira(query: "x"), .startAgent(AgentPlan(prompt: "x", projectPath: "acme/../tools"))),
                 trigger(.jira(query: "x"), .startAgent(AgentPlan(prompt: "x", projectPath: "/no/such/folder"))),
                 trigger(.jira(query: "x"), .startAgent(AgentPlan(prompt: " ", projectPath: host.project))),
                 trigger(.github(query: " "), .notify(text: "x")),
@@ -303,9 +304,16 @@ import Testing
             for trigger in bad { await #expect(throws: HostError.self) { try await host.add(trigger) } }
             #expect(host.engine.state.triggers.isEmpty)
             // Unfinished is fine as long as it is off.
-            let draft = try await host.add(trigger(.jira(query: "x"), .startAgent(AgentPlan(prompt: "x", projectPath: "")), isOn: false))
+            let draft = try await host.add(trigger(.jira(query: "x"), .startAgent(AgentPlan(prompt: " ", projectPath: "tools")), isOn: false))
             #expect(host.engine.state.triggers.map(\.trigger) == [draft])
             _ = try await host.client.perform(.deleteTrigger(draft.id))
+            // Without a project it is found each time, and a repository stays what it is.
+            for (place, saved) in [("", ""), (" acme/tools ", "acme/tools"), ("https://github.com/acme/tools.git", "acme/tools"), (host.project + "/", host.project)] {
+                let trigger = try await host.add(trigger(.jira(query: "x"), .startAgent(AgentPlan(prompt: "x", projectPath: place))))
+                guard case .startAgent(let plan)? = host.engine.state.triggers.first?.trigger.then else { Issue.record("Not saved"); return }
+                #expect(plan.projectPath == saved)
+                _ = try await host.client.perform(.deleteTrigger(trigger.id))
+            }
             #expect(host.engine.state.triggers.isEmpty)
         }
     }
@@ -386,34 +394,6 @@ import Testing
             host.watcher.onFire?(trigger, pull("acme/shop"))
             try await host.wait("the agent") { host.engine.state.agents.first?.state == .finished }
             #expect(host.engine.state.agents.first?.projectPath == host.project)
-        }
-    }
-
-    @Test func withoutAProjectForItAnAgentWaits() async throws {
-        try await withHost(TestHost()) { host in
-            _ = try await host.client.perform(.addProject(path: host.project))
-            host.git.set { $0.repositories = [host.project: ["sam/shop"]] }
-            let trigger = try await host.add(Trigger(name: "Review", isOn: true, when: .github(query: "x"), then: .startAgent(AgentPlan(prompt: "say Reviewed", projectPath: ""))))
-            host.watcher.shown = TriggerPreview(matches: ["sam/shop", "acme/tools"].map { .init(id: $0, title: $0, url: URL(string: "https://github.com/\($0)/pull/1")) })
-            guard case .preview(let preview) = try await host.client.perform(.previewTrigger(trigger)) else { Issue.record("No preview"); return }
-            #expect(preview.matches.map(\.note) == [nil, "acme/tools isn’t one of your projects"])
-            host.watcher.onFire?(trigger, pull("acme/tools"))
-            try await host.wait("the agent") { !host.engine.state.agents.isEmpty }
-            let id = host.engine.state.agents[0].id
-            #expect(host.agent(id).state == .waiting && host.agent(id).activity == "Add acme/tools as a project first")
-            await #expect(throws: HostError.self) { try await host.reply(id, .allow) }
-            #expect(host.agent(id).state == .waiting && host.launches.isEmpty)
-
-            let tools = host.root.appending(path: "tools").path
-            try FileManager.default.createDirectory(atPath: tools, withIntermediateDirectories: true)
-            host.git.set { $0.repositories[tools] = ["acme/tools"] }
-            _ = try await host.client.perform(.addProject(path: tools))
-            // The row and the card no longer ask for what is there.
-            try await host.wait("the project") { host.agent(id).activity == "Wants to start" }
-            #expect(host.agent(id).missingRepository == nil && host.agent(id).projectPath == tools && host.launches.isEmpty)
-            try await host.reply(id, .allow)
-            try await host.wait(id, .finished)
-            #expect(host.agent(id).projectPath == tools && host.agent(id).workingPath.hasPrefix(tools))
         }
     }
 

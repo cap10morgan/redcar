@@ -26,7 +26,7 @@ extension Engine {
         var trigger = trigger
         trigger.name = AgentWords.oneLine(trigger.name)
         if case .startAgent(var plan) = trigger.then {
-            plan.projectPath = Self.standardPath(plan.projectPath)
+            plan.projectPath = Self.place(plan.projectPath)?.text ?? Self.standardPath(plan.projectPath)
             trigger.then = .startAgent(plan)
         }
         try Self.validate(trigger)
@@ -85,9 +85,8 @@ extension Engine {
         switch trigger.then {
         case .startAgent(let plan):
             guard !plan.prompt.trimmed.isEmpty else { throw HostError("Say what the agent should do before turning this on.") }
-            if case .github = trigger.when, plan.projectPath.isEmpty { break }
-            guard !plan.projectPath.isEmpty else { throw HostError("Choose a project before turning this on.") }
-            try requireFolder(plan.projectPath)
+            // Without one, Redcar finds the project each time.
+            if !plan.projectPath.isEmpty { _ = try requirePlace(plan.projectPath) }
         case .reply(let text):
             guard !text.trimmed.isEmpty else { throw HostError("Write the answer before turning this on.") }
         case .notify(let text):
@@ -108,22 +107,14 @@ extension Engine {
         markFired(trigger.id)
         switch trigger.then {
         case .startAgent(var plan):
-            let id = UUID()
+            let id = UUID(), template = plan.prompt, destination = destination(of: plan, trigger, event)
             record(.fired, event.summary, agent: id, trigger: trigger.id, url: event.url)
             plan.prompt = render(trigger, event)
             var title = AgentWords.title(for: event)
             // Two agents with the same name would be hard to tell apart.
             if event.agentID != nil { title = AgentWords.short("\(trigger.name): \(title)", 80) }
             let reason = Agent.Reason.trigger(id: trigger.id, name: trigger.name, event: event.summary, url: event.url)
-            guard plan.projectPath.isEmpty, let repository = event.fields["repo"] else {
-                return launch(id: id, title: title, plan, images: [], reason: reason, event: event, lineage: lineage)
-            }
-            Task { [plan, title] in
-                var plan = plan
-                plan.projectPath = await project(for: repository) ?? ""
-                guard !isShuttingDown else { return }
-                launch(id: id, title: title, plan, images: [], reason: reason, event: event, lineage: lineage)
-            }
+            launch(id: id, title: title, plan, images: [], reason: reason, job: .init(plan: plan, template: template, event: event), lineage: lineage, to: destination)
         case .notify:
             let activity = record(.fired, render(trigger, event), agent: event.agentID, trigger: trigger.id, url: event.url)
             onNotify?(activity)
@@ -134,31 +125,17 @@ extension Engine {
         }
     }
 
-    func preview(_ trigger: Trigger) async -> TriggerPreview {
-        var preview = await watcher.preview(trigger)
-        guard case .github = trigger.when, case .startAgent(let plan) = trigger.then, plan.projectPath.isEmpty else { return preview }
-        var known: [String: Bool] = [:]
-        for i in preview.matches.indices {
-            // https://github.com/owner/name/pull/212
-            guard let parts = preview.matches[i].url?.pathComponents, parts.count > 2 else { continue }
-            let repository = "\(parts[1])/\(parts[2])"
-            if known[repository] == nil { known[repository] = await project(for: repository) != nil }
-            if known[repository] == false { preview.matches[i].note = "\(repository) isn’t one of your projects" }
-        }
-        return preview
-    }
-
     /// The project that is a checkout of this repository, by its origin first and then by its other remotes.
     func project(for repository: String) async -> String? {
         var second: String?
-        for project in state.projects where project.isGitRepository {
+        for project in state.projects where project.isGitRepository && Self.isFolder(project.path) {
             let remotes = await git.repositories(at: project.path).map { $0.lowercased() }
             if remotes.first == repository.lowercased() { return project.path }
             if second == nil, remotes.contains(repository.lowercased()) { second = project.path }
         }
         if let second { return second }
         // The repository or its owner may have been renamed since it was cloned.
-        for project in state.projects where project.isGitRepository {
+        for project in state.projects where project.isGitRepository && Self.isFolder(project.path) {
             if currentNames[project.path].map({ $0.at.addingTimeInterval(600) < now() }) ?? true, let name = await git.currentRepository(at: project.path) {
                 currentNames[project.path] = (name.lowercased(), now())
             }

@@ -151,6 +151,7 @@ final class AgentSession {
     /// question can be answered, only by a different road (see `answerAfterRestart`).
     private func recover() {
         syncQueuedMessages()
+        askInsteadOfWaitingForProject()
         if let request = agent.request { answerWasSought(requestID: request.id) }
         update(touching: false) { $0.isScheduled = nil }
         // With a copy of these files, it may be at work for the Redcar that has the originals.
@@ -166,6 +167,21 @@ final class AgentSession {
             $0.state = .stopped
             $0.request = nil
             $0.activity = "Redcar quit while it was working"
+        }
+    }
+
+    /// 1.0 had agents wait until someone added the project for their repository.
+    private func askInsteadOfWaitingForProject() {
+        guard let repository = work.start?.repository else { return }
+        let place = Place.isRepository(repository) ? Place.repository(repository) : nil
+        work.start?.repository = nil
+        setPlace(place, search: .init(asksFirst: true))
+        guard case .start(let prompt)? = agent.request?.kind else { return }
+        let why = "\(repository) wasn’t one of your projects. Redcar can clone it now, or work somewhere else."
+        let request = Agent.Request(kind: .place(.init(prompt: prompt, why: why, suggestions: place.map { [.init($0)] } ?? [])))
+        update(touching: false) {
+            $0.request = request
+            $0.activity = AgentWords.asking(request)
         }
     }
 
@@ -211,21 +227,42 @@ final class AgentSession {
     }
 
     func retitle(_ title: String) { update(touching: false) { $0.title = title } }
-    /// The project for `work.start?.repository`, now that there is one.
-    func setProject(_ path: String) {
-        work.start?.repository = nil
+    /// Whether it still has no folder, without which it can't begin.
+    var needsPlace: Bool { work.start?.search != nil }
+
+    /// Where it is to work, as far as that is known. `search` is what counts until that is a folder.
+    func setPlace(_ place: Place?, because reason: String? = nil, search: PendingWork.Search? = nil) {
+        work.start?.search = search
         update(touching: false) {
-            $0.projectPath = path
-            $0.workingPath = path
-            if let request = $0.request { $0.activity = AgentWords.asking(request) }
+            $0.projectPath = place?.text ?? ""
+            $0.workingPath = $0.projectPath
+            $0.projectReason = reason
+            if let request = $0.request {
+                $0.activity = AgentWords.asking(request, in: place)
+            } else if $0.state == .queued {
+                $0.activity = queuedActivity
+            }
         }
         save()
     }
+
+    /// What is done about its place while it is queued.
+    func showSearch(_ activity: String) {
+        guard agent.state == .queued else { return }
+        update(touching: false) { $0.activity = activity }
+    }
+
+    func askWhere(_ question: Agent.PlaceQuestion) { ask(Agent.Request(kind: .place(question))) }
+    func askToStart() { ask(Agent.Request(kind: .start(prompt: work.start?.prompt ?? ""))) }
+    /// Another agent does its job somewhere else now, which is enough once.
+    func wasStartedOver() { update(touching: false) { $0.projectReason = nil } }
+    /// Someone said yes to starting it, wherever that will be.
+    func startIsWanted() { work.start?.search?.asksFirst = false }
     func markRead() { update(touching: false) { $0.isUnread = false } }
     func setChanges(_ changes: Agent.ChangeCount?) { update(touching: false) { $0.changes = changes } }
     func setUnpushed(_ unpushed: Agent.Unpushed?) { update(touching: false) { $0.unpushed = unpushed } }
     /// Whether `agent.workingPath` is where it works: not before it has started, and has its worktree.
-    var isInItsFolder: Bool { work.start.map { !$0.needsWorktree && agent.state == .working } ?? true }
+    var isInItsFolder: Bool { agent.workingPath.hasPrefix("/") && work.start.map { !$0.needsWorktree && agent.state == .working } ?? true }
     func setPullRequest(_ pull: Agent.PullRequest?) { update(touching: false) { $0.pullRequest = pull } }
 
     /// No standing answer came of it, so the question is the person's.
@@ -236,7 +273,12 @@ final class AgentSession {
     }
 
     private func recordAsked() {
-        owner?.record(.asked, "\(agent.title) is waiting for you", agent: agent.id, trigger: nil)
+        let words = switch agent.request?.kind {
+        case .start: "wants to start"
+        case .place: "needs to know which project to work in"
+        default: "is waiting for you"
+        }
+        owner?.record(.asked, "\(agent.title) \(words)", agent: agent.id, trigger: nil)
     }
 
     func countAutomaticAnswer(by trigger: Trigger.ID) {
@@ -255,10 +297,12 @@ final class AgentSession {
         update {
             $0.state = .queued
             $0.request = nil
-            $0.activity = "Waiting for another agent to finish"
+            $0.activity = queuedActivity
             $0.limitedUntil = nil
         }
     }
+
+    private var queuedActivity: String { AgentWords.queued(needsPlace: needsPlace) }
 
     /// Starts, or carries on where it was cut off.
     func begin() {
@@ -436,6 +480,11 @@ final class AgentSession {
         syncQueuedMessages()
         save()
         if agent.state == .queued || isAsking { return }
+        // The engine finds its place first.
+        if needsPlace {
+            startIsWanted()
+            return enqueue()
+        }
         // A permission or plan is still waiting for its yes or no; the message comes after it.
         if !isBusy || agent.state == .waiting && prompts.isEmpty { setWorking(process == nil ? "Starting Claude Code" : "Thinking") }
         wake()
@@ -502,6 +551,7 @@ final class AgentSession {
             throw HostError("Claude Code no longer has this conversation, so it can’t be continued. Start a new agent instead.")
         }
         personSpoke(actor, inWords: false)
+        startIsWanted()
         // With messages still unsent there is no need for a made-up one.
         if work.start == nil, work.outbox.isEmpty {
             work.outbox.append(.init(text: Self.carryOn, isInTranscript: true))
@@ -523,8 +573,12 @@ final class AgentSession {
     /// anything else is refused: a yes must never land on a question the person didn't see.
     func reply(_ reply: Reply, requestID: String?, from actor: Requester) throws {
         let gone = HostError("That request is no longer open. It was answered or withdrawn in the meantime.")
-        if case .start = agent.request?.kind, requestID == nil {
-            throw HostError("This agent hasn’t started yet. Choose whether to start it first.")
+        if requestID == nil {
+            switch agent.request?.kind {
+            case .start: throw HostError("This agent hasn’t started yet. Choose whether to start it first.")
+            case .place: throw HostError("This agent hasn’t started yet. Choose its project first.")
+            default: break
+            }
         }
         guard let requestID else {
             guard case .text(let text, let images) = reply else { throw gone }
@@ -687,7 +741,7 @@ final class AgentSession {
         update {
             $0.state = .waiting
             $0.request = request
-            $0.activity = AgentWords.asking(request)
+            $0.activity = AgentWords.asking(request, in: $0.place)
         }
     }
 

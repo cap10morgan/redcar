@@ -4,7 +4,7 @@ import Foundation
 /// Where Redcar keeps its files. Tests pass a temporary folder.
 ///
 ///     ~/Library/Application Support/io.github.cap10morgan.Redcar/
-///       host.json  settings.json  projects.json  triggers.json  recent.json  summaries.json  trust.json
+///       host.json  settings.json  projects.json  triggers.json  recent.json  summaries.json  trust.json  choices.json
 ///       agents/<id>/agent.json       the Agent
 ///       agents/<id>/transcript.jsonl one TranscriptItem per line; the last line for an id wins
 ///       triggers/<id>.json           what each trigger has already seen

@@ -96,7 +96,7 @@ public final class TriggerWatcher: TriggerWatching {
     public func preview(_ trigger: Trigger) async -> TriggerPreview {
         func shown(_ result: Result<FoundList, CheckFailure>?) -> TriggerPreview {
             switch result {
-            case .success(let list): TriggerPreview(matches: list.items.map { .init(id: $0.id, title: $0.title, url: $0.url) })
+            case .success(let list): TriggerPreview(matches: list.items.map { .init(id: $0.id, title: $0.title, url: $0.url, place: $0.event.repository.map(Place.repository)) })
             case .failure(let failure): TriggerPreview(problem: failure.message)
             case nil: TriggerPreview(problem: "Couldn’t check this.")
             }
