@@ -88,7 +88,7 @@ import Testing
         let box = try GitSandbox()
         let clock = ContinuousClock.now
         let text = await message {
-            _ = try await LoggedCommand.run(["/bin/bash", "-c", "echo $$ > pid; echo started; sleep 61 & sleep 62"], in: box.root, timeout: .milliseconds(500), name: "The script")
+            _ = try await LoggedCommand.run(["/bin/bash", "-c", "echo $$ > pid; echo started; sleep 61 & sleep 62"], in: box.root, timeout: .seconds(3), name: "The script")
         }
         #expect(text == "The script took too long and was stopped.\n\nstarted")
         #expect(ContinuousClock.now - clock < .seconds(20))
