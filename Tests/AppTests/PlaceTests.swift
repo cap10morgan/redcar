@@ -15,7 +15,9 @@ private func question(_ places: Place...) -> Agent.Request.Kind {
 
 @Suite struct PlaceWordsTests {
     @Test func theButtonSaysWhatItDoes() {
-        #expect([shop, tools, nil].map(PlaceWords.start) == ["Start in shop", "Clone and Start", "Start"])
+        #expect([shop, tools, nil].map { PlaceWords.start(in: $0, isMissing: true) } == ["Start in shop", "Clone and Start", "Start"])
+        // Chosen by someone who can't know whether it is there.
+        #expect([shop, tools].map { PlaceWords.start(in: $0, isMissing: false) } == ["Start in shop", "Start in acme/tools"])
     }
 
     @Test func aCloneIsAlwaysAnnounced() {
@@ -23,6 +25,7 @@ private func question(_ places: Place...) -> Agent.Request.Kind {
         #expect(detail(shop) == "" && detail(shop, "You chose it before") == "You chose it before")
         #expect(detail(tools) == "Not on Studio yet, so it’s cloned first")
         #expect(detail(tools, "Prints labels") == "Prints labels. Not on Studio yet, so it’s cloned first")
+        #expect(detail(tools, "It prints labels.") == "It prints labels. Not on Studio yet, so it’s cloned first")
         #expect(detail(tools, "Clones it again") == "Clones it again")
     }
 
@@ -37,8 +40,9 @@ private func question(_ places: Place...) -> Agent.Request.Kind {
     }
 
     @Test func startingOverSaysWhatBecomesOfBoth() {
-        for (place, start) in [(shop, "A new agent starts in shop"), (tools, "Redcar clones acme/tools")] {
-            #expect(PlaceWords.startingOver(in: place).hasPrefix(start) && PlaceWords.startingOver(in: place).contains("This one is stopped and kept"))
+        for (place, start) in [(shop, "A new agent starts in shop with the same task. This"), (tools, "A new agent starts in acme/tools with the same task. Redcar clones it first, if it isn’t on Studio. This")] {
+            let words = PlaceWords.startingOver(in: place, here: "Studio")
+            #expect(words.hasPrefix(start) && words.contains("This one is stopped and kept"))
         }
     }
 

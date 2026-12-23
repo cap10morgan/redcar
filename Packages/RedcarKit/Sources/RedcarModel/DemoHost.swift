@@ -56,9 +56,12 @@ public actor DemoHost: HostClient {
             return .agent(agent.id)
         case .startOver(let id, let place):
             let old = try agent(id)
+            guard old.projectReason != nil else { throw HostError("Redcar didn’t choose this agent’s project, so it can’t start it over. Start a new agent instead.") }
+            guard place != old.place else { throw HostError("It already works in \(place.name). Choose another project.") }
             let new = Agent(title: old.title, reason: old.reason, state: .queued, activity: "Starting", projectPath: place.text, model: old.model, effort: old.effort, permissionMode: old.permissionMode)
             transcripts[new.id] = (transcripts[id] ?? []).filter { if case .user = $0.kind { true } else { false } }.prefix(1).map { TranscriptItem(kind: $0.kind) }
-            try change(id) { $0.request = nil; $0.state = .stopped; $0.activity = "Started over in \(place.name)" }
+            try change(id) { $0.request = nil; $0.state = .stopped; $0.activity = "Stopped by you"; $0.projectReason = nil }
+            append(id, .note("Started over in \(place.name)"))
             send(.agent(new))
             try work(new.id, in: place)
             return .agent(new.id)
@@ -72,7 +75,7 @@ public actor DemoHost: HostClient {
             return .done
         case .reply(let id, .allow, _) where try agent(id).isAskingWhere: throw HostError("Choose a project first.")
         case .reply(let id, .deny, _) where try agent(id).isAskingWhere:
-            try change(id) { $0.request = nil; $0.state = .stopped; $0.activity = "Not started" }
+            try change(id) { $0.request = nil; $0.state = .stopped; $0.activity = "Not started: you said no" }
             return .done
         case .reply(let id, let reply, _):
             try change(id) { $0.request = nil; $0.state = .working; $0.activity = "Thinking" }
@@ -323,7 +326,7 @@ extension DemoHost {
 
     private static let placeQuestion = Agent.PlaceQuestion(
         prompt: "Implement SHOP-153: Print gift receipts\nhttps://example.com/browse/SHOP-153\n\nA gift receipt shows what was bought, but no prices.",
-        why: "The ticket doesn’t say whether the receipt is made by the shop or by the label printer.",
+        why: "Redcar isn’t sure which project this belongs in. The ticket doesn’t say whether the receipt is made by the shop or by the label printer.",
         suggestions: [.init(.folder(shop), detail: "You chose it for SHOP-148"), .init(.repository("acme/label-printer"), detail: "Prints receipts and price tags")]
     )
 

@@ -5,20 +5,24 @@ import RedcarModel
 enum PlaceWords {
     static let whichProject = "Which project should this be in?"
 
-    /// What the button that starts an agent does.
-    static func start(in place: Place?) -> String {
+    /// What the button that starts an agent does. `isMissing` if the host has looked and doesn't have the repository.
+    static func start(in place: Place?, isMissing: Bool) -> String {
         switch place {
-        case .folder: "Start in \(place?.name ?? "")"
-        case .repository: "Clone and Start"
+        case .repository where isMissing: "Clone and Start"
+        case let place?: "Start in \(place.name)"
         case nil: "Start"
         }
     }
+
+    /// About a repository that someone chose. Only the host can tell whether it has it.
+    static func clonedIfMissing(here: String) -> String { "Cloned first, if it isn’t on \(here)" }
 
     /// Below something to choose: what is known about it, and always that it would be cloned.
     static func detail(_ suggestion: Agent.PlaceQuestion.Suggestion, here: String) -> String {
         guard case .repository = suggestion.place, !suggestion.detail.localizedCaseInsensitiveContains("clone") else { return suggestion.detail }
         let clones = "Not on \(here) yet, so it’s cloned first"
-        return suggestion.detail.isEmpty ? clones : "\(suggestion.detail). \(clones)"
+        guard let last = suggestion.detail.last else { return clones }
+        return suggestion.detail + (".!?…".contains(last) ? " " : ". ") + clones
     }
 
     /// What a trigger's choice of project means. Nil for a folder, which says it all.
@@ -51,11 +55,11 @@ enum PlaceWords {
     }
 
     /// What starting an agent over does, before anyone chooses that.
-    static func startingOver(in place: Place?) -> String {
+    static func startingOver(in place: Place?, here: String) -> String {
         let start = switch place {
         case nil: "A new agent starts there with the same task."
         case .folder: "A new agent starts in \(place?.name ?? "") with the same task."
-        case .repository(let name): "Redcar clones \(name), and a new agent starts there with the same task."
+        case .repository(let name): "A new agent starts in \(name) with the same task. Redcar clones it first, if it isn’t on \(here)."
         }
         return start + " This one is stopped and kept, with everything it did."
     }

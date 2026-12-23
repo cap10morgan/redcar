@@ -151,7 +151,7 @@ struct ProjectChooser: View {
             } header: {
                 Text("On GitHub")
             } footer: {
-                Text("Cloned to \(host.here) when an agent starts there. For any other repository, type owner/name or paste its address.")
+                Text("Cloned when an agent starts there, if it isn’t on \(host.here). For any other repository, type owner/name or paste its address.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .lineLimit(nil)

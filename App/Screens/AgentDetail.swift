@@ -129,7 +129,7 @@ private struct AgentPage: View {
             if let startedOver { app.open(startedOver, on: host.id) }
             startedOver = nil
         } content: {
-            ProjectChooser(host: host, title: "Another Project", confirm: "Start Over", consequence: PlaceWords.startingOver) { place, isUnsure in
+            ProjectChooser(host: host, title: "Another Project", confirm: "Start Over", consequence: { PlaceWords.startingOver(in: $0, here: host.here) }) { place, isUnsure in
                 if case .agent(let id) = try await host.perform(.startOver(agent.id, in: place), whenUnsure: isUnsure) { startedOver = id }
             }
         }

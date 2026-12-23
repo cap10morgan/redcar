@@ -63,5 +63,7 @@ import Testing
         let agents = try #require(await state(demo)?.agents), old = try #require(agents.first { $0.id == DemoHost.searchAgent }), new = try #require(agents.first { $0.id == id })
         #expect(old.state == .stopped && new.title == old.title && new.reason == old.reason)
         #expect(new.state == .queued && new.activity == "Cloning acme/warehouse" && new.projectReason == nil)
+        // As with the real thing, once is enough.
+        for id in [old.id, id] { await #expect(throws: HostError.self) { try await demo.perform(.startOver(id, in: .folder("/Users/sam/code/shop-website"))) } }
     }
 }

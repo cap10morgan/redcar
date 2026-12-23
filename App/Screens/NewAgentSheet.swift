@@ -55,7 +55,7 @@ struct NewAgentSheet: View {
                     VStack(alignment: .leading, spacing: 4) {
                         ProjectPicker(host: host, path: $choices.projectPath)
                         if case .repository = place {
-                            Text("Cloned first, if it isn’t on \(host.here).").font(.callout).foregroundStyle(.secondary)
+                            Text("\(PlaceWords.clonedIfMissing(here: host.here)).").font(.callout).foregroundStyle(.secondary)
                         }
                     }
                 }

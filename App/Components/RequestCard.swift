@@ -420,14 +420,15 @@ private struct StartRequest: View {
                     Text("Redcar chose the project. \(reason)").font(.callout).fixedSize(horizontal: false, vertical: true)
                 }
                 if case .repository(let name) = another ?? agent.place {
-                    Text("\(name) isn’t on \(host.here) yet, so it’s cloned first.").font(.callout).fixedSize(horizontal: false, vertical: true)
+                    Text(another == nil ? "\(name) isn’t on \(host.here) yet, so it’s cloned first." : "\(PlaceWords.clonedIfMissing(here: host.here)).")
+                        .font(.callout).fixedSize(horizontal: false, vertical: true)
                 }
                 HowItWorks(agent: agent)
             }
             ReadingBox(maxHeight: 160) { LongText(pieces: ChangeText.pieces(of: prompt)).font(.callout) }
         } actions: {
             RequestButtons {
-                Button(PlaceWords.start(in: another ?? agent.place)) { send(another.map(Reply.start) ?? .allow) }
+                Button(PlaceWords.start(in: another ?? agent.place, isMissing: another == nil)) { send(another.map(Reply.start) ?? .allow) }
                     .primaryButton()
                 Button("Another Project…") { isChoosing = true }
                 Button("Don’t Start") { send(.deny(reason: nil)) }
@@ -472,7 +473,7 @@ private struct PlaceRequest: View {
             ReadingBox(maxHeight: 160) { LongText(pieces: ChangeText.pieces(of: question.prompt)).font(.callout) }
         } actions: {
             RequestButtons {
-                Button(PlaceWords.start(in: chosen)) { if let chosen { send(.start(in: chosen)) } }
+                Button(PlaceWords.start(in: chosen, isMissing: question.suggestions.contains { $0.place == chosen })) { if let chosen { send(.start(in: chosen)) } }
                     .primaryButton()
                     .disabled(chosen == nil)
                 Button("Don’t Start") { send(.deny(reason: nil)) }
@@ -484,6 +485,7 @@ private struct PlaceRequest: View {
     /// What Redcar suggests, and what was chosen beside that.
     private var rows: [Agent.PlaceQuestion.Suggestion] {
         guard let place, !question.suggestions.contains(where: { $0.place == place }) else { return question.suggestions }
+        if case .repository = place { return question.suggestions + [.init(place, detail: PlaceWords.clonedIfMissing(here: host.here))] }
         return question.suggestions + [.init(place)]
     }
 }
