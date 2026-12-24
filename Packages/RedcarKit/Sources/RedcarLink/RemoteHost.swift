@@ -451,7 +451,7 @@ public actor RemoteHost: HostClient {
                 while true {
                     try await Task.sleep(for: timing.ping)
                     continuation.yield(Self.ping)
-                    if channel.lastHeard.duration(to: .now) > timing.silence { throw LinkError.timedOut }
+                    if channel.silentSince.duration(to: .now) > timing.silence { throw LinkError.timedOut }
                 }
             }
             defer {

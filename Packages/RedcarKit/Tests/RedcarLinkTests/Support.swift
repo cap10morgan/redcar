@@ -72,11 +72,11 @@ final class TestHost: Sendable {
     }
 
     /// A device that speaks the protocol by hand and can break its rules.
-    func raw(_ device: DeviceIdentity, begins: Bool = true) async throws -> LinkChannel {
+    func raw(_ device: DeviceIdentity, via proxy: NWEndpoint? = nil, begins: Bool = true) async throws -> LinkChannel {
         let queue = DispatchQueue(label: "test.raw")
         let key = identity.fingerprint
         let parameters = try LinkTLS.parameters(identity: device, queue: queue) { $0 == key }
-        let channel = try await LinkChannel.open(NWConnection(to: endpoint, using: parameters), on: queue, timeout: .seconds(10))
+        let channel = try await LinkChannel.open(NWConnection(to: proxy ?? endpoint, using: parameters), on: queue, timeout: .seconds(10))
         guard begins else { return channel }
         _ = try Wire.decode(Welcome.self, from: await channel.receive())
         try await channel.send(Wire.encode(Version()))

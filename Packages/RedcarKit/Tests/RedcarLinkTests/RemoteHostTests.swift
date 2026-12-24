@@ -328,10 +328,10 @@ struct RemoteHostTests {
 
     @Test func aLongUploadOnASlowConnectionIsNotMistakenForSilence() async throws {
         let host = try await TestHost().start()
-        let proxy = try Proxy(to: host.endpoint, delay: .milliseconds(20))
+        let proxy = try Proxy(to: host.endpoint, delay: .milliseconds(25))
         var timing = RemoteHost.Timing.fast
         timing.ping = .milliseconds(200)
-        timing.silence = .milliseconds(1500)
+        timing.silence = .seconds(3)
         let remote = await host.remote(host.newDevice(), via: try await proxy.start(), timing: timing)
         await eventually("it connects") { await remote.connection == .connected }
         let start = ContinuousClock.now
@@ -340,6 +340,27 @@ struct RemoteHostTests {
         #expect(start.duration(to: .now) > timing.silence, "or this shows nothing")
         #expect(host.served.all.count == 1, "over one connection")
         await remote.stop()
+        proxy.stop()
+    }
+
+    /// The last of a large message is still on its way when the system has taken it.
+    @Test func theEndOfASlowUploadGetsTheTimeItNeeds() async throws {
+        let host = try await TestHost().start()
+        let proxy = try Proxy(to: host.endpoint, delay: .milliseconds(20))
+        let channel = try await host.raw(host.newDevice(), via: try await proxy.start())
+        let command = DeviceMessage.command(UUID(), .startAgent(title: "Photo", AgentPlan(prompt: "Look", projectPath: "/tmp"), images: [Data(count: 4 * 1024 * 1024)]))
+        let frame = try Wire.encode(command), start = ContinuousClock.now
+        try await channel.send(frame)
+        let taken = start.duration(to: .now)
+        #expect(taken > .milliseconds(500), "or this shows nothing")
+        #expect(start.duration(to: channel.silentSince) > taken * 1.25)
+        channel.close()
+
+        // Small ones are gone at once, whether anybody is there or not.
+        let other = try await host.raw(host.newDevice())
+        try await other.send(Wire.encode(DeviceMessage.ping))
+        #expect(other.silentSince <= .now)
+        other.close()
         proxy.stop()
     }
 

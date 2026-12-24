@@ -11,6 +11,7 @@ final class LinkChannel: Sendable {
     private let connection: NWConnection
     private let maxFrame: Int
     private let heard = Mutex(ContinuousClock.now)
+    private let busyUntil = Mutex(ContinuousClock.now)
 
     private init(_ connection: NWConnection, peer: Fingerprint, maxFrame: Int) {
         self.connection = connection
@@ -51,23 +52,33 @@ final class LinkChannel: Sendable {
     /// large message included, or it took in part of a large message from us.
     var lastHeard: ContinuousClock.Instant { heard.withLock { $0 } }
 
+    /// Since when the peer has had no reason to be silent. After a large message that is later than `lastHeard`: the last
+    /// part of it is still on its way when the system has taken it, and nothing comes back before the peer has it all.
+    var silentSince: ContinuousClock.Instant { max(lastHeard, busyUntil.withLock { $0 }) }
+
     /// Returns once the system took the data, so a slow peer slows its sender down. Call from one
     /// task at a time.
     func send(_ frame: Data) async throws {
         guard frame.count <= maxFrame else { throw LinkError.frameTooLarge }
         var rest = withUnsafeBytes(of: UInt32(frame.count).bigEndian) { Data($0) } + frame
+        let start = ContinuousClock.now
         while rest.count > Self.piece {
             try await sendRaw(rest.prefix(Self.piece))
             rest = rest.dropFirst(Self.piece)
             // Photos can take a minute on a slow connection, and the peer has nothing to say until
             // it has all of them. More goes out only as it takes data in, so that counts. A small
             // message doesn't: the system takes those even if nobody is there any more.
-            heard.withLock { $0 = .now }
+            let now = ContinuousClock.now
+            heard.withLock { $0 = now }
+            // What is still on its way goes no slower than what came before it, and is less.
+            busyUntil.withLock { $0 = now + min(start.duration(to: now), Self.longestTail) }
         }
         try await sendRaw(rest)
     }
 
     private static let piece = 256 * 1024
+    /// So that a peer that is gone is noticed at some point.
+    private static let longestTail = Duration.seconds(60)
 
     func sendRaw(_ bytes: Data) async throws {
         let sent = Promise<Void>()
