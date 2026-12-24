@@ -8,20 +8,58 @@ private func entry(_ number: Int) -> TranscriptItem {
     .init(id: "\(number)", date: .distantPast, kind: .assistant(text: "Message \(number). " + String(repeating: "Some more words. ", count: number % 7 * 8)))
 }
 
-/// Notes a value whenever the run loop is done and goes to sleep, as that is what gets drawn. In between, SwiftUI
-/// may put a view in the wrong place and correct it at once.
+/// Calls something whenever the run loop is done and goes to sleep, as what is there then gets drawn. In between,
+/// SwiftUI may put a view in the wrong place and correct it at once.
 @MainActor private final class Drawn {
-    private(set) var values: [CGFloat] = []
+    private(set) var count = 0
     private var observer: CFRunLoopObserver?
 
-    init(_ value: @escaping @MainActor () -> CGFloat) {
+    init(_ look: @escaping @MainActor () -> Void) {
         observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, .max) { [weak self] _, _ in
-            MainActor.assumeIsolated { self?.values.append(value()) }
+            MainActor.assumeIsolated {
+                self?.count += 1
+                look()
+            }
         }
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
     }
 
     func stop() { CFRunLoopObserverInvalidate(observer) }
+}
+
+/// Where the lines of text in a view begin, as drawn. The positions a scroll view reports won't do: the height of rows
+/// that aren't on screen is a guess, which changes while nothing seems to move, and the other way round.
+@MainActor private struct TextLines {
+    private let tops: [Double]
+    private let range: ClosedRange<Double>
+
+    /// Nil if there is hardly any text.
+    init?(_ view: NSView) {
+        guard view.bounds.width > 600, let picture = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
+        view.cacheDisplay(in: view.bounds, to: picture)
+        guard let data = picture.bitmapData else { return nil }
+        let scale = picture.pixelsWide / Int(view.bounds.width), samples = picture.samplesPerPixel
+        // In the middle, away from the bars at the top and bottom. The background is clear and text may be black, so
+        // how opaque a pixel is counts too.
+        let hasText = (150 * scale..<picture.pixelsHigh - 250 * scale).map { y in
+            (150 * scale * samples..<270 * scale * samples).contains { data[y * picture.bytesPerRow + $0] > 60 }
+        }
+        tops = hasText.indices.dropFirst().filter { hasText[$0] && !hasText[$0 - 1] }.map { Double($0) / Double(scale) }
+        range = 0...Double(hasText.count) / Double(scale)
+        guard tops.count > 5 else { return nil }
+    }
+
+    /// How many points the text went down since then. Nil if this is other text. Every row is put on a whole pixel by
+    /// itself, so one point more or less is no difference.
+    func moved(since old: Self) -> Double? {
+        func isSame(_ by: Double) -> Bool {
+            func fits(_ some: [Double], _ others: [Double], _ by: Double) -> Bool {
+                some.allSatisfy { top in !range.contains(top + by - 2) || !range.contains(top + by + 2) || others.contains { abs($0 - top - by) <= 1 } }
+            }
+            return fits(old.tops, tops, by) && fits(tops, old.tops, -by)
+        }
+        return (0...Int(range.upperBound / 2)).lazy.flatMap { [Double($0), -Double($0)] }.first(where: isSame)
+    }
 }
 
 /// A conversation on another Mac arrives newest first.
@@ -69,7 +107,7 @@ private func entry(_ number: Int) -> TranscriptItem {
         #expect(host.problem == nil && !host.hasWholeTranscript(agent.id) && !host.isLoadingTranscript(agent.id))
     }
 
-    @Test(arguments: [0, 700]) func theViewStaysPutWhenTheRestArrives(up: CGFloat) async throws {
+    @Test(arguments: [0, 350, 700, 1400]) func theViewStaysPutWhenTheRestArrives(up: CGFloat) async throws {
         let gate = Gate(), (agent, client) = arriving(gate)
         let window = TestWindow(client) { AgentDetail(host: $0, agentID: agent.id) }
         await eventually { await client.commands.contains(.openTranscript(agent.id)) }
@@ -92,32 +130,62 @@ private func entry(_ number: Int) -> TranscriptItem {
         }
         let place = await atRest(), before = place[0], short = place[1]
         #expect(before > up - 100)
+        let text = try #require(TextLines(scroll))
         await gate.open()
-        let seen = Drawn(toEnd)
+        var moves: [Double?] = []
+        let seen = Drawn { moves.append(TextLines(scroll)?.moved(since: text)) }
         await eventually(within: .seconds(20)) { height() > short + 2000 }
         _ = await atRest()
         seen.stop()
         #expect(height() > short + 2000)
-        let moved = seen.values.enumerated().filter { abs($0.element - before) >= 10 }.map { "\($0.offset): \($0.element)" }
-        #expect(seen.values.count > 5)
-        #expect(moved.isEmpty, "\(before) from the end at first, \(toEnd()) at last, \(seen.values.count) times drawn")
+        #expect(seen.count > 5)
+        #expect(moves.allSatisfy { $0 == 0 }, "\(moves), and from \(before) to \(toEnd()) from the end")
         window.close()
     }
 
-    @Test func aPersonWhoScrollsMeanwhileIsNotHeldBack() {
+    /// The rows above arrive, and the height of all of them is guessed anew each time one is measured.
+    @Test(arguments: [false, true]) func aRowOnScreenIsWhatStays(isRowFirst: Bool) {
         var follower = BottomFollower()
-        /// Where the view has to go, after everything that hears of a position has.
-        func moved(_ offset: CGFloat, _ distance: CGFloat) -> CGFloat? {
-            let position = BottomFollower.Position(offset: offset, distanceToEnd: distance)
+        func moved(_ offset: CGFloat, _ distance: CGFloat, _ first: String) -> CGFloat? {
+            let position = BottomFollower.Position(offset: offset, distanceToEnd: distance, firstRow: first)
             defer { _ = follower.moved(to: position) }
-            return follower.offsetAfterGrowth(to: position)
+            return follower.offsetToStay(at: position)
         }
-        #expect(moved(1000, 0) == nil && moved(800, 200) == nil)
-        #expect(moved(800, 5200) == 5800)
-        // The rows there turn out to be higher.
-        #expect(moved(5800, 230) == 5830)
-        #expect(moved(5830, 200) == nil)
-        #expect(moved(5700, 330) == nil)
-        #expect(moved(5700, 340) == 5710)
+        func row(_ id: String, _ top: CGFloat, _ first: String) -> CGFloat? { follower.offsetToStay(with: id, at: .init(top: top, firstRow: first)) }
+        #expect(row("far", 100, "c") == nil && row("near", 1150, "c") == nil)
+        #expect(moved(1000, 0, "c") == nil && moved(800, 200, "c") == nil)
+        if isRowFirst {
+            #expect(row("near", 6100, "a") == 5750)
+            #expect(moved(800, 5200, "a") == 5750)
+        } else {
+            // The row isn't there yet, so this is as good as it gets.
+            #expect(moved(800, 5200, "a") == 5800)
+            #expect(moved(5800, 200, "a") == nil)
+            #expect(row("near", 6100, "a") == 5750)
+        }
+        #expect(moved(5750, 250, "a") == nil)
+        // Rows further down, which nobody sees, turn out to be higher.
+        #expect(moved(5750, 330, "a") == nil)
+        // And one above.
+        #expect(row("near", 6130, "a") == 5780)
+        #expect(moved(5780, 330, "a") == nil)
+        // From here on the person decides.
+        #expect(moved(5700, 410, "a") == nil)
+        #expect(row("near", 6140, "a") == nil && moved(5700, 420, "a") == nil)
+    }
+
+    /// A row can become part of a group when more of the group arrives.
+    @Test func newMessagesDoNotMoveTheViewWhenItsRowIsGone() {
+        var follower = BottomFollower()
+        func moved(_ offset: CGFloat, _ distance: CGFloat, _ first: String) -> CGFloat? {
+            let position = BottomFollower.Position(offset: offset, distanceToEnd: distance, firstRow: first)
+            defer { _ = follower.moved(to: position) }
+            return follower.offsetToStay(at: position)
+        }
+        _ = follower.offsetToStay(with: "gone", at: .init(top: 1150, firstRow: "c"))
+        #expect(moved(1000, 0, "c") == nil && moved(800, 200, "c") == nil)
+        #expect(moved(800, 5200, "a") == 5800)
+        #expect(moved(5800, 200, "a") == nil)
+        #expect(moved(5800, 260, "a") == nil && moved(5800, 320, "a") == nil)
     }
 }

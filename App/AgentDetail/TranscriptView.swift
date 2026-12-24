@@ -10,9 +10,11 @@ struct TranscriptView: View {
     var compose: () -> Void
 
     private static let end = "end-of-conversation"
+    private nonisolated static let content = "conversation"
     @State private var isScrolling = false
     @State private var follower = BottomFollower()
     @State private var position = ScrollPosition()
+    @State private var topInset: CGFloat = 0
     @State private var showsJump = false
     @State private var isTakingBack = false
 
@@ -56,12 +58,19 @@ struct TranscriptView: View {
 
     private func conversation(_ rows: [TranscriptRow]) -> some View {
         let opening = model.hasEarlier ? nil : TranscriptRow.opening(of: rows)
+        let first = rows.first?.id
         return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if model.hasEarlier { earlier }
                     ForEach(rows) { row in
                         TranscriptRowView(row: row, startedAgent: row.id == opening, model: model) { follower.hold() }
+                            .onGeometryChange(for: BottomFollower.Place.self) { geometry in
+                                .init(top: geometry.frame(in: .named(Self.content)).minY, firstRow: first)
+                            } action: { place in
+                                if let offset = follower.offsetToStay(with: row.id, at: place) { position.scrollTo(y: offset + topInset) }
+                            }
+                            .onDisappear { follower.forget(row.id) }
                     }
                     // A running tool says what is going on by itself.
                     if agent.state == .working && rows.last?.isRunning != true || agent.isGettingItsProject { WorkingLine(activity: agent.activity) }
@@ -72,6 +81,7 @@ struct TranscriptView: View {
                 }
                 .readingColumn()
                 .padding(.top, 12)
+                .coordinateSpace(.named(Self.content))
             }
             #if os(iOS)
             .onTapGesture { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
@@ -84,9 +94,10 @@ struct TranscriptView: View {
                 let end = geometry.contentSize.height + geometry.contentInsets.bottom
                 // Short conversations never reach the end of the view.
                 let isShort = geometry.contentSize.height <= geometry.visibleRect.height - geometry.contentInsets.top - geometry.contentInsets.bottom
-                return .init(offset: geometry.visibleRect.minY, distanceToEnd: isShort ? 0 : end - geometry.visibleRect.maxY, topInset: geometry.contentInsets.top)
+                return .init(offset: geometry.visibleRect.minY, distanceToEnd: isShort ? 0 : end - geometry.visibleRect.maxY, topInset: geometry.contentInsets.top, firstRow: first)
             } action: { _, new in
-                if model.growsUpwards, let offset = follower.offsetAfterGrowth(to: new) { position.scrollTo(y: offset + new.topInset) }
+                if topInset != new.topInset { topInset = new.topInset }
+                if let offset = follower.offsetToStay(at: new) { position.scrollTo(y: offset + new.topInset) }
                 if follower.moved(to: new, isScrolling: isScrolling) { proxy.scrollTo(Self.end, anchor: .bottom) }
                 if showsJump == follower.isFollowing { showsJump = !follower.isFollowing }
             }
