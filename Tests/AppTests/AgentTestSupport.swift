@@ -124,6 +124,22 @@ final class TestWindow {
         return views(type).first(where: isRight)
     }
 
+    /// Return without Shift, also if someone at this Mac just pressed Shift: the message box asks for the app's latest
+    /// event, which can be theirs.
+    static func pressReturn(in view: NSTextView) async {
+        func isShifted() -> Bool { NSApp.currentEvent?.modifierFlags.contains(.shift) == true }
+        if isShifted() {
+            changeKeys(to: [])
+            await eventually { !isShifted() }
+        }
+        view.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    }
+
+    private static func changeKeys(to modifiers: NSEvent.ModifierFlags) {
+        guard let event = NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 56) else { return }
+        NSApp.postEvent(event, atStart: false)
+    }
+
     func click(_ point: CGPoint) { Self.click(point, in: window) }
 
     /// Also in a sheet.

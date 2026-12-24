@@ -229,7 +229,7 @@ import Testing
         // Between two key presses.
         view.undoManager?.endUndoGrouping()
         view.undoManager?.beginUndoGrouping()
-        view.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        await TestWindow.pressReturn(in: view)
         await eventually { view.string.isEmpty }
         #expect(view.string.isEmpty)
         #expect(await client.commands.contains(.reply(agent.id, .text("Hello there"), requestID: nil)))
@@ -267,7 +267,7 @@ import Testing
             let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: window.window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
             #expect(window.window.performKeyEquivalent(with: event))
         } else {
-            editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+            await TestWindow.pressReturn(in: editor)
         }
         await eventually(within: .seconds(2)) { await !client.commands.isEmpty }
         #expect(await client.commands == [.reply(agent.id, .answers(["Which one?": ["Green"]]), requestID: agent.request?.id)])
@@ -288,7 +288,7 @@ import Testing
         #expect(window.window.firstResponder === editor)
         editor.insertText("Green", replacementRange: NSRange(location: NSNotFound, length: 0))
         await window.settle(0.2)
-        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        await TestWindow.pressReturn(in: editor)
         await eventually(within: .seconds(2)) { await client.commands.contains { if case .reply = $0 { true } else { false } } }
         #expect(await client.commands.contains(.reply(agent.id, .answers(["Which one?": ["Green"]]), requestID: agent.request?.id)))
     }
