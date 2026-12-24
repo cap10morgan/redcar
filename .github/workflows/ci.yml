@@ -8,25 +8,22 @@ on:
 permissions:
   contents: read
 
+# One job, as GitHub is often short of machines with Xcode 27 and then cancels a job that got none in 15 minutes.
+# Every check runs, also after another one failed.
 jobs:
-  package:
+  checks:
     # macos-26 has no Xcode 27.
     runs-on: xcode-27
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       # Hundreds of tests start git or a stand-in for Claude. All at once, that is too much for the few cores here.
-      - run: swift test --experimental-maximum-parallelization-width 6
+      - name: Test the package
+        run: swift test --experimental-maximum-parallelization-width 6
         working-directory: Packages/RedcarKit
-  app:
-    runs-on: xcode-27
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - action: test
-            destination: platform=macOS
-          - action: build
-            destination: generic/platform=iOS Simulator
-    steps:
-      - uses: actions/checkout@v5
-      - run: xcodebuild ${{ matrix.action }} -project Redcar.xcodeproj -scheme Redcar -destination "${{ matrix.destination }}"
+      - name: Test the app on macOS
+        if: ${{ !cancelled() }}
+        run: xcodebuild test -project Redcar.xcodeproj -scheme Redcar -destination platform=macOS
+      - name: Build the app for iOS
+        if: ${{ !cancelled() }}
+        run: xcodebuild build -project Redcar.xcodeproj -scheme Redcar -destination 'generic/platform=iOS Simulator'
